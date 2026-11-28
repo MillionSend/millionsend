@@ -8,8 +8,10 @@ import {
   type MonitorDeps,
   monitorRowWithHistory,
 } from "../src/abuse-monitor.js";
+import { DEFAULT_ABUSE_RULES, setAbuseRulesForTests } from "../src/abuse-rules.js";
 import { MONITOR_SETTING_DEFAULTS } from "../src/monitor-settings.js";
 import {
+  keepsOperatorClearance,
   releaseWaitingEmails,
   SCREEN_RETRIES,
   screenBeforeSend,
@@ -476,6 +478,36 @@ describe("a site's notice to its own mailbox", () => {
         reasons: ["harvests_secrets"],
       }),
     ).toBe(false);
+    for (const category of ["malware", "scam", "a_category_added_later"]) {
+      expect(
+        selfRelay(mail("form@shop.example", ["contact@shop.example"]), verified, {
+          categories: [category],
+          reasons: ["impersonation"],
+        }),
+      ).toBe(false);
+    }
+  });
+});
+
+describe("keepsOperatorClearance", () => {
+  it("revokes a name under a revocable platform the rules add, though it is no major platform", () => {
+    expect(keepsOperatorClearance("my-page.pages-host.example")).toBe(true);
+    try {
+      setAbuseRulesForTests({
+        ...DEFAULT_ABUSE_RULES,
+        lists: {
+          ...DEFAULT_ABUSE_RULES.lists,
+          revocablePlatforms: [
+            ...DEFAULT_ABUSE_RULES.lists.revocablePlatforms,
+            "pages-host.example",
+          ],
+        },
+      });
+      expect(keepsOperatorClearance("my-page.pages-host.example")).toBe(false);
+      expect(keepsOperatorClearance("shop.example")).toBe(true);
+    } finally {
+      setAbuseRulesForTests();
+    }
   });
 });
 

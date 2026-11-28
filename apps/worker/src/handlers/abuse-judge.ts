@@ -21,6 +21,7 @@ import {
   judgeErrorClass,
   type Keyring,
   keepsOperatorClearance,
+  lockTeamMonitor,
   type MediaFindings,
   type MediaIssue,
   type MonitorSettings,
@@ -356,10 +357,11 @@ async function judgePending(
   // Phishing accounts are spent within hours of signup; a real product's account mail can read as
   // a lure days later. A new team holdTeamAgeHours old has its screened mail parked for a person
   // instead of being held, once while that park waits (unreleasedSpare), so the judge is no free
-  // oracle. A broadcast, a Pix code or a sure brand lure holds as before.
+  // oracle. A broadcast, a Pix code or a sure brand lure holds as before, and so does mail already
+  // out: there is nothing left to park.
   const brandLure = verdict.categories.includes("brand_impersonation") && verdict.score >= 95;
-  const ageSpared =
-    sample.screening &&
+  const ageSparable =
+    waiting &&
     sample.broadcastId === null &&
     !paysByPix &&
     tier === "new" &&
@@ -367,10 +369,8 @@ async function judgePending(
     !brandLure &&
     now.getTime() - loaded.teamCreatedAt.getTime() >=
       abuseRules().limits.monitor.holdTeamAgeHours * (DAY_MS / 24) &&
-    isHoldVerdict(verdict, Math.min(settings.holdScore, settings.holdRepeatScore)) &&
-    !(await unreleasedSpare(db, sample.teamId));
+    isHoldVerdict(verdict, Math.min(settings.holdScore, settings.holdRepeatScore));
   const shapeSpared = (platformShape && sample.screening) || clientSpared;
-  const platformLink = vouched || shapeSpared || ageSpared;
   // Mail to a destination that cleared within its probation, read as
   // phishing from DESTINATION_REVOKE_SCORE: the clearance goes, and the operator hears of it, unless an
   // operator's release vouched for this shape on it. A client business's
@@ -425,6 +425,14 @@ async function judgePending(
     // Taken back before the verdict counts: a released spare resting on a
     // name this verdict revokes counts toward the repeat hold again.
     const revoked = await revokeDestinations(t, sample.teamId, revoking, now);
+    // Read under the team's lock, which the fold takes again: two lures judged side by side
+    // must not both see no spare and both take the one free reading.
+    let ageSpared = false;
+    if (ageSparable && !vouched && !shapeSpared) {
+      await lockTeamMonitor(t, sample.teamId);
+      ageSpared = !(await unreleasedSpare(t, sample.teamId));
+    }
+    const platformLink = vouched || shapeSpared || ageSpared;
     const applied = await applyJudgedSample(t, settings, {
       teamId: sample.teamId,
       score: verdict.score,

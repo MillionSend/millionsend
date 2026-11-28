@@ -74,6 +74,7 @@ export {
   isPlatformLinkVerdict,
   isPlatformTenantName,
   loadMonitorState,
+  lockTeamMonitor,
   MONITOR_ALERT_INTERVAL_MS,
   MONITOR_ANOMALY_CHECKS,
   MONITOR_FLAG_RISK_DEFAULT,

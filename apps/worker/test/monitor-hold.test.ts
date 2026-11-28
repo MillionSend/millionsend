@@ -265,11 +265,12 @@ async function agedTeam(slug: string, ageHours: number) {
 async function screenedMail(
   t: { teamId: string; domainId: string; slug: string },
   broadcastId: string | null = null,
+  extra = "",
 ) {
   const id = randomUUID();
   const body = await encryptEmailBody(
     {
-      html: '<p>Confirm your address <a href="https://confirm-page.example/c">here</a></p>',
+      html: `<p>Confirm your address <a href="https://confirm-page.example/c">here</a></p>${extra}`,
       text: null,
     },
     keyring,
@@ -386,4 +387,49 @@ it("holds a new team as before under two days old, on a broadcast, a sure brand 
     .returning({ id: schema.broadcasts.id });
   await judgeWith((await screenedMail(bulk, broadcast?.id ?? null)).sampleId);
   expect(await suspended(bulk.teamId)).toBe("review");
+
+  const pix = await agedTeam("aged-pix", 72);
+  await judgeWith(
+    (
+      await screenedMail(
+        pix,
+        null,
+        "<p>00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***63041D3D</p>",
+      )
+    ).sampleId,
+  );
+  expect(await suspended(pix.teamId)).toBe("review");
+
+  // Screening let it go while the judge was failing: the late verdict has nothing to park.
+  const sent = await agedTeam("aged-sent", 72);
+  const out = await screenedMail(sent);
+  await db
+    .update(schema.emails)
+    .set({ latestStatus: "sent", sentAt: new Date() })
+    .where(eq(schema.emails.id, out.emailId));
+  await judgeWith(out.sampleId);
+  expect(await suspended(sent.teamId)).toBe("review");
+  expect(await sparedHold(out.sampleId)).toBeNull();
+});
+
+it("counts a spared park the team deleted as still waiting, so the next lure holds", async () => {
+  const t = await agedTeam("aged-deleted", 72);
+  const first = await screenedMail(t);
+  await judgeWith(first.sampleId);
+  expect(await sparedHold(first.sampleId)).toBe("age");
+  await db.delete(schema.emails).where(eq(schema.emails.id, first.emailId));
+  await judgeWith((await screenedMail(t)).sampleId);
+  expect(await suspended(t.teamId)).toBe("review");
+});
+
+it("spares no hold-type verdict once the team was held or had a spare released", async () => {
+  const t = await agedTeam("aged-spent", 72);
+  await db
+    .update(schema.teamMonitor)
+    .set({ heldAt: new Date(Date.now() - HOUR) })
+    .where(eq(schema.teamMonitor.teamId, t.teamId));
+  const mail = await screenedMail(t);
+  await judgeWith(mail.sampleId);
+  expect(await sparedHold(mail.sampleId)).toBeNull();
+  expect(await digestCounts(db, t.teamId)).toEqual({});
 });

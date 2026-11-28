@@ -610,3 +610,57 @@ it("keeps an operator's clearance through its probation, but for a sure brand lu
   await judgeTo("https://judged-only.example/login", lure(["phishing_credentials"], 92));
   expect(await revoked("judged-only.example")).toBe(true);
 });
+
+it("notes no parked destination for a site's notice to its own mailbox, but does for a lure there", async () => {
+  const team = await createTeam(db, "relay-team");
+  await db.insert(schema.teamMonitor).values({
+    teamId: team,
+    sentTotal: 20_000,
+    firstSendAt: new Date(NOW.getTime() - 200 * 86_400_000),
+  });
+  await db.insert(schema.domains).values({
+    teamId: team,
+    name: "shop.example",
+    region: "us-east-1",
+    status: "verified",
+    verifiedAt: NOW,
+  });
+  const judgeRelay = async (categories: string[], link: string) => {
+    const id = randomUUID();
+    const body = await encryptEmailBody(
+      { html: `<a href="https://${link}/x">x</a>`, text: null },
+      keyring,
+      { teamId: team, rowId: id },
+    );
+    await db.insert(schema.emails).values({
+      id,
+      teamId: team,
+      from: "Site <form@shop.example>",
+      to: ["contact@shop.example"],
+      subject: "New message from the contact form",
+      latestStatus: "queued",
+      bodyCiphertext: body.ciphertext,
+      bodyIv: body.iv,
+      bodyWrappedDek: body.wrappedDek,
+      bodyKeyVersion: body.keyVersion,
+    });
+    const sampleId = await insertSample({ teamId: team, emailId: id, screening: true });
+    const judge: AbuseJudge = {
+      provider: "typesafe",
+      model: "fake-model",
+      judge: async () => ({
+        score: 92,
+        verdict: "abuse",
+        categories,
+        reasons: ["impersonation"],
+        impersonatedBrand: null,
+        language: "en",
+      }),
+    };
+    expect(await judgeSample(db, deps(judge), { sampleId })).toBe("judged");
+  };
+  await judgeRelay(["unsolicited_bulk"], "relay-link.example");
+  expect(await digestCounts(db, team)).toEqual({});
+  await judgeRelay(["phishing_credentials"], "lure-link.example");
+  expect(await digestCounts(db, team)).toEqual({ destination_parked: 1 });
+});

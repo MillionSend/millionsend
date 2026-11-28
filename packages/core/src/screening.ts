@@ -892,19 +892,21 @@ export async function reachesOnlyTeam(
   );
 }
 
-/** What a verdict names that no notice to the team's own mailbox excuses: a lure aimed at its staff. */
-const SELF_RELAY_BARRED = new Set([
-  "phishing_credentials",
-  "payment_redirect",
-  "brand_impersonation",
-  "harvests_secrets",
-]);
+/**
+ * The categories a notice to the team's own mailbox may carry. An allow-list,
+ * so a category the judge or a hold key adds later fails closed: a lure aimed
+ * at the team's staff (credentials, payment, a brand, malware, a scam) never
+ * passes as a site's own notice.
+ */
+const SELF_RELAY_CATEGORIES = new Set(["clean", "unsolicited_bulk", "other_abuse"]);
+/** The reasons no notice to the team's own mailbox excuses. */
+const SELF_RELAY_BARRED_REASONS = new Set(["harvests_secrets", "payment_redirect"]);
 
 /**
  * Whether an email is a site's notice to its own mailbox, as a contact form
  * relays: not a broadcast's copy, one recipient, on exactly the From host,
- * which is a verified domain of the team, and a verdict naming no
- * credential, payment or brand lure. The host must match exactly: a team
+ * which is a verified domain of the team, and a verdict naming no lure
+ * aimed at its staff. The host must match exactly: a team
  * that verified a subdomain must not reach its organisation's staff this
  * way. Such mail to a new destination does not park for it.
  */
@@ -921,9 +923,8 @@ export function selfRelay(
     recipients.length === 1 &&
     recipientDomain(recipients[0] ?? "") === host &&
     verifiedDomains.includes(host) &&
-    ![...(verdict.categories ?? []), ...(verdict.reasons ?? [])].some((key) =>
-      SELF_RELAY_BARRED.has(key),
-    )
+    (verdict.categories ?? []).every((key) => SELF_RELAY_CATEGORIES.has(key)) &&
+    !(verdict.reasons ?? []).some((key) => SELF_RELAY_BARRED_REASONS.has(key))
   );
 }
 
