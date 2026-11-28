@@ -139,6 +139,8 @@ export const abuseRulesSchema = z
         pauseVerdictScore: score,
         holdRepeatDays: count,
         youngDomainDays: count,
+        // Defaulted: a rules file replaces the whole block, and one written before this key must still load.
+        holdTeamAgeHours: z.number().positive().default(48),
       }),
       screening: z.strictObject({
         outstandingMax: z.number().int().min(1),

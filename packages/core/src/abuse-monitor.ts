@@ -1,7 +1,20 @@
 import { createHmac, hkdfSync } from "node:crypto";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { JudgeBlockInput } from "./abuse-judge/block.js";
 import { opaqueFacts } from "./abuse-judge/body.js";
 import type { JudgeVerdict } from "./abuse-judge/types.js";
@@ -1017,6 +1030,29 @@ async function releasedSpares(
   );
   return spared.filter((v) => released.has(v.emailId) && v.names.every((d) => cleared.has(d)))
     .length;
+}
+
+/**
+ * Whether a spare of the team's still waits on an operator: its mail parked
+ * and not released. A spare the team's age alone gives is one free reading
+ * of the judge, not one per lure tried, so the next hold-type verdict holds.
+ */
+export async function unreleasedSpare(db: Db, teamId: string): Promise<boolean> {
+  const e = schema.emails;
+  const [row] = await db
+    .select({ id: ms.id })
+    .from(ms)
+    .innerJoin(e, eq(e.id, ms.emailId))
+    .where(
+      and(
+        eq(ms.teamId, teamId),
+        isNotNull(ms.sparedHold),
+        notInArray(ms.sparedHold, ["vouched", "burst"]),
+        isNull(e.screenReleasedAt),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 /**

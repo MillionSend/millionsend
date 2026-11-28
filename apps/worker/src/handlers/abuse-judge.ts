@@ -20,6 +20,7 @@ import {
   type JudgeVerdict,
   judgeErrorClass,
   type Keyring,
+  keepsOperatorClearance,
   type MediaFindings,
   type MediaIssue,
   type MonitorSettings,
@@ -34,6 +35,7 @@ import {
   revokeDestinations,
   SCREEN_JUDGE_TIMEOUT_MS,
   screeningTeam,
+  selfRelay,
   sendingDomainYoung,
   spareWaitingSamples,
   TRANSIENT_JUDGE_ERRORS,
@@ -42,6 +44,7 @@ import {
   teamMonitorRow,
   teamOwnDomains,
   UNNAMED_ATTACHMENT,
+  unreleasedSpare,
   utcDay,
   type VerdictOutcome,
   verdictClearsDestinations,
@@ -350,7 +353,24 @@ async function judgePending(
     isHoldVerdict(verdict, Math.min(settings.holdScore, settings.holdRepeatScore)) &&
     (destinations.length === 0 || linkYoung === false) &&
     (await deps.linkDomainAged?.(standing.all, now)) === true;
-  const platformLink = vouched || (platformShape && sample.screening) || clientSpared;
+  // Phishing accounts are spent within hours of signup; a real product's account mail can read as
+  // a lure days later. A new team holdTeamAgeHours old has its screened mail parked for a person
+  // instead of being held, once while that park waits (unreleasedSpare), so the judge is no free
+  // oracle. A broadcast, a Pix code or a sure brand lure holds as before.
+  const brandLure = verdict.categories.includes("brand_impersonation") && verdict.score >= 95;
+  const ageSpared =
+    sample.screening &&
+    sample.broadcastId === null &&
+    !paysByPix &&
+    tier === "new" &&
+    !holdSpent &&
+    !brandLure &&
+    now.getTime() - loaded.teamCreatedAt.getTime() >=
+      abuseRules().limits.monitor.holdTeamAgeHours * (DAY_MS / 24) &&
+    isHoldVerdict(verdict, Math.min(settings.holdScore, settings.holdRepeatScore)) &&
+    !(await unreleasedSpare(db, sample.teamId));
+  const shapeSpared = (platformShape && sample.screening) || clientSpared;
+  const platformLink = vouched || shapeSpared || ageSpared;
   // Mail to a destination that cleared within its probation, read as
   // phishing from DESTINATION_REVOKE_SCORE: the clearance goes, and the operator hears of it, unless an
   // operator's release vouched for this shape on it. A client business's
@@ -361,7 +381,13 @@ async function judgePending(
     !paysByPix &&
     isPlatformLinkVerdict(verdict, standing.probation) &&
     standing.probation.every((d) => vouchedNames.has(d));
-  const probation = standing.probation.filter((d) => d !== clientSite || !vouchedNames.has(d));
+  // A name an operator released mail to keeps its clearance through its probation, but for a
+  // Pix code, a sure brand lure, or a name strangers' pages share (keepsOperatorClearance).
+  const keepsClearance = (d: string) =>
+    vouchedNames.has(d) && !paysByPix && !brandLure && keepsOperatorClearance(d);
+  const probation = standing.probation.filter(
+    (d) => !(d === clientSite && vouchedNames.has(d)) && !keepsClearance(d),
+  );
   // An operator's vouch for the team keeps every clearance: the verdict only counts.
   const revoking =
     !teamVouched &&
@@ -416,7 +442,7 @@ async function judgePending(
       // The park rests on every name the spare rests on; releasing it clears them.
       await t
         .update(ms)
-        .set({ sparedHold: applied.spared.rule, destinations: standing.all })
+        .set({ sparedHold: shapeSpared ? applied.spared.rule : "age", destinations: standing.all })
         .where(eq(ms.id, sample.id));
       await spareWaitingSamples(t, {
         teamId: sample.teamId,
@@ -440,7 +466,15 @@ async function judgePending(
       (sample.screening &&
         destinations.length > 0 &&
         outcome.tier !== "new" &&
-        destinationVerdictParks({ ...verdict, linkYoung }, settings)));
+        destinationVerdictParks({ ...verdict, linkYoung }, settings) &&
+        !(
+          loaded.email &&
+          selfRelay(
+            { ...loaded.email, broadcastId: sample.broadcastId, from: loaded.input.from },
+            loaded.input.team.verifiedDomains,
+            verdict,
+          )
+        )));
   if (destinationParks) {
     await noteForDigest(db, sample.teamId, "destination_parked");
   }
@@ -539,10 +573,14 @@ async function loadBlockInput(
   sendingDomain: { domainId?: string | null; name?: string | null };
   files: EmailAttachment[];
   waiting: boolean;
-  email: { id: string; teamId: string; parkReason: string | null } | null;
+  email: Pick<
+    typeof schema.emails.$inferSelect,
+    "id" | "teamId" | "parkReason" | "to" | "cc" | "bcc"
+  > | null;
+  teamCreatedAt: Date;
 } | null> {
   const [team] = await db
-    .select({ name: schema.teams.name, plan: schema.teams.plan })
+    .select({ name: schema.teams.name, plan: schema.teams.plan, createdAt: schema.teams.createdAt })
     .from(schema.teams)
     .where(eq(schema.teams.id, sample.teamId));
   if (!team) return null;
@@ -590,6 +628,7 @@ async function loadBlockInput(
       files: [],
       waiting: true,
       email: null,
+      teamCreatedAt: team.createdAt,
     };
   }
   if (!sample.emailId) return null;
@@ -632,7 +671,15 @@ async function loadBlockInput(
     sendingDomain: { domainId: email.domainId },
     files,
     waiting: email.latestStatus === "queued" && !email.sentAt,
-    email: { id: email.id, teamId: email.teamId, parkReason: email.parkReason },
+    email: {
+      id: email.id,
+      teamId: email.teamId,
+      parkReason: email.parkReason,
+      to: email.to,
+      cc: email.cc,
+      bcc: email.bcc,
+    },
+    teamCreatedAt: team.createdAt,
   };
 }
 

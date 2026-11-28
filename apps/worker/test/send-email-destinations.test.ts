@@ -943,12 +943,25 @@ it("parks a client's notice that also links a carrier, and its release vouches f
   expect(await suspension(t.teamId)).toBe("review");
 });
 
-it("keeps a released client site's clearance when its notice links a new carrier, and takes it back on a lure", async () => {
-  for (const [answer, kept] of [
+it("keeps a released client site's clearance when its notice links a new carrier, and takes it back on a sure brand lure", async () => {
+  const sureLure: AbuseJudge = {
+    ...verdict(96),
+    judge: async () => ({
+      score: 96,
+      verdict: "abuse",
+      categories: ["brand_impersonation", "phishing_credentials"],
+      reasons: ["impersonation", "harvests_secrets"],
+      impersonatedBrand: null,
+      language: "pt-BR",
+    }),
+  };
+  const cases: [AbuseJudge, boolean][] = [
     [clientBrand(85), true],
-    [verdict(92), false],
-  ] as const) {
-    const t = await team(`store-carrier-${kept}`, "new", "example");
+    [verdict(92), true],
+    [sureLure, false],
+  ];
+  for (const [i, [answer, kept]] of cases.entries()) {
+    const t = await team(`store-carrier-${i}`, "new", "example");
     const first = await clientNotice(t);
     await sendEmail(db, sendDeps, { emailId: first });
     await judge((await sampleOf(first))?.id ?? "", clientBrand(93));
@@ -956,7 +969,7 @@ it("keeps a released client site's clearance when its notice links a new carrier
     const shipped = await clientNotice(t, { extra: tracking() });
     await sendEmail(db, sendDeps, { emailId: shipped });
     await judge((await sampleOf(shipped))?.id ?? "", answer);
-    expect(await sampleOf(shipped), `${kept}`).toMatchObject({ sparedHold: null });
+    expect(await sampleOf(shipped), `${i}`).toMatchObject({ sparedHold: null });
     const [site] = await db
       .select()
       .from(schema.teamDestinations)
@@ -966,13 +979,13 @@ it("keeps a released client site's clearance when its notice links a new carrier
           eq(schema.teamDestinations.domain, CLIENT_SITE),
         ),
       );
-    expect(site?.revokedAt === null, `${kept}`).toBe(kept);
+    expect(site?.revokedAt === null, `${i}`).toBe(kept);
     // A lure from 90 holds a new team on its own.
-    expect(await suspension(t.teamId), `${kept}`).toBe(kept ? null : "review");
+    expect(await suspension(t.teamId), `${i}`).toBe(i === 0 ? null : "review");
   }
 });
 
-it("takes back a released carrier beside the client's site when a new one joins it, and keeps the site", async () => {
+it("keeps a released carrier and the client's site when a new carrier joins them", async () => {
   const t = await team("store-two-carriers", "new", "example");
   const first = await clientNotice(t, { extra: tracking() });
   await sendEmail(db, sendDeps, { emailId: first });
@@ -991,7 +1004,7 @@ it("takes back a released carrier beside the client's site when a new one joins 
     .from(schema.teamDestinations)
     .where(eq(schema.teamDestinations.teamId, t.teamId));
   expect(rows.find((r) => r.domain === CLIENT_SITE)?.revokedAt).toBeNull();
-  expect(rows.find((r) => r.domain === TRACKER)?.revokedAt).not.toBeNull();
+  expect(rows.find((r) => r.domain === TRACKER)?.revokedAt).toBeNull();
 });
 
 it("counts released spares again on the verdict that takes their site's release back", async () => {

@@ -572,6 +572,7 @@ export const DEFAULT_ABUSE_RULES = {
       pauseVerdictScore: 90,
       holdRepeatDays: 7,
       youngDomainDays: 7,
+      holdTeamAgeHours: 48,
     },
     screening: {
       outstandingMax: 20,

@@ -222,7 +222,7 @@ it("keeps a first-window email waiting for its verdict past the team's daily cap
   expect(sesCalls).toEqual([]);
 });
 
-it("takes a platform name's clearance back unless an operator gave it, and then only for a lure that claims a brand", async () => {
+it("takes a platform name's clearance back unless an operator gave it, and then only for a sure brand lure", async () => {
   const t = await team("platform-probation", "established");
   // A name only a verdict cleared: a credential-only verdict in its probation revokes it, as any.
   const laundered = await email(t, link("laundered.vercel.app"));
@@ -250,7 +250,22 @@ it("takes a platform name's clearance back unless an operator gave it, and then 
   expect((await digestCounts(db, t.teamId)).destination_revoked).toBe(1);
   const branded = await email(t, link("my-app.vercel.app"));
   expect(await sendEmail(db, sendDeps(), { emailId: branded })).toBe("sent");
+  // A phishing verdict on a name the operator released keeps the clearance; a sure brand lure does not.
   await judge((await sampleOf(branded))?.id ?? "", verdict(92));
+  expect(await clearance(t.teamId, "my-app.vercel.app")).toMatchObject({ revokedAt: null });
+  const brandLure = await email(t, link("my-app.vercel.app"));
+  expect(await sendEmail(db, sendDeps(), { emailId: brandLure })).toBe("sent");
+  await judge((await sampleOf(brandLure))?.id ?? "", {
+    ...verdict(96),
+    judge: async () => ({
+      score: 96,
+      verdict: "abuse",
+      categories: ["brand_impersonation"],
+      reasons: ["impersonation"],
+      impersonatedBrand: null,
+      language: "en",
+    }),
+  });
   expect((await clearance(t.teamId, "my-app.vercel.app"))?.revokedAt).not.toBeNull();
   expect((await digestCounts(db, t.teamId)).destination_revoked).toBe(2);
 });

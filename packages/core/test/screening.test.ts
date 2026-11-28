@@ -13,6 +13,7 @@ import {
   releaseWaitingEmails,
   SCREEN_RETRIES,
   screenBeforeSend,
+  selfRelay,
   sendingDomainYoung,
 } from "../src/screening.js";
 import { DAY_MS, utcDay } from "../src/utc-day.js";
@@ -351,6 +352,130 @@ describe("the review list", () => {
       screenReleasedAt: NOW,
     });
     expect(rows.find((r) => r.id === held)).toMatchObject({ parkReason: "review" });
+  });
+
+  it("spends the team's hold when it releases mail the team's age spared from one", async () => {
+    const release = async (slug: string, sparedHold: string) => {
+      const teamId = await newTeam(slug);
+      const [row] = await db
+        .insert(schema.emails)
+        .values({
+          teamId,
+          from: "App <hi@app.example>",
+          to: ["member@example.org"],
+          subject: "Confirm your e-mail",
+          latestStatus: "queued_quota",
+          parkReason: "destination",
+        })
+        .returning({ id: schema.emails.id });
+      await db.insert(schema.monitorSamples).values({
+        teamId,
+        emailId: row?.id,
+        kind: "first_sends",
+        screening: true,
+        status: "judged",
+        sparedHold,
+      });
+      await releaseWaitingEmails(db, { teamId, emailIds: [row?.id ?? ""], holdLine: 80, now: NOW });
+      return (await monitorRowWithHistory(db, teamId, NOW)).heldAt;
+    };
+    expect(await release("release-age", "age")).toEqual(NOW);
+    expect(await release("release-platform", "score")).toBeNull();
+  });
+});
+
+describe("a site's notice to its own mailbox", () => {
+  const monitor: MonitorDeps = {
+    samplingKey: Buffer.alloc(32),
+    settings: async () => S,
+    enqueueJudge: async () => {},
+  };
+  const RELAY = { categories: ["unsolicited_bulk"], reasons: ["impersonation"] };
+  const mail = (from: string, to: string[], broadcastId: string | null = null) => ({
+    broadcastId,
+    from: `Site <${from}>`,
+    to,
+    cc: null,
+    bcc: null,
+  });
+
+  it("is not parked for its new link unless the verdict names a credential, payment or brand lure", async () => {
+    const teamId = await createTeam(db, "relay-site");
+    await db.insert(schema.teamMonitor).values({
+      teamId,
+      sentTotal: 20_000,
+      firstSendAt: new Date(NOW.getTime() - 200 * DAY_MS),
+    });
+    await db
+      .insert(schema.domains)
+      .values({ teamId, name: "shop.example", region: "us-east-1", status: "verified" });
+    const gate = async (verdict: { categories: string[]; reasons: string[] }) => {
+      const [row] = await db
+        .insert(schema.emails)
+        .values({ teamId, ...mail("form@shop.example", ["contact@shop.example"]), subject: "s" })
+        .returning();
+      if (!row) throw new Error("email insert failed");
+      const [sample] = await db
+        .insert(schema.monitorSamples)
+        .values({
+          teamId,
+          emailId: row.id,
+          kind: "destination",
+          screening: true,
+          status: "judged",
+          judgedAt: NOW,
+          score: 88,
+          verdict: "abuse",
+          ...verdict,
+          destinations: ["relay-link.example"],
+          linkYoung: null,
+        })
+        .returning({ id: schema.monitorSamples.id });
+      const decision = await screenBeforeSend(db, monitor, {
+        email: row,
+        body: { html: '<a href="https://relay-link.example/x">x</a>', text: null },
+        sharedInboxDomain: null,
+        now: NOW,
+      });
+      return { decision, sampleId: sample?.id };
+    };
+    const sent = await gate(RELAY);
+    expect(sent.decision).toEqual({
+      action: "send",
+      sample: { id: sent.sampleId, unjudged: false },
+    });
+    expect(
+      (await gate({ categories: ["phishing_credentials"], reasons: ["impersonation"] })).decision,
+    ).toEqual({ action: "park", reason: "destination" });
+  });
+
+  it("is one recipient on exactly the From host, a verified domain of the team, and no broadcast", () => {
+    const verified = ["shop.example", "mkt.shop.example"];
+    expect(selfRelay(mail("form@shop.example", ["contact@shop.example"]), verified, RELAY)).toBe(
+      true,
+    );
+    expect(selfRelay(mail("form@mkt.shop.example", ["staff@shop.example"]), verified, RELAY)).toBe(
+      false,
+    );
+    expect(
+      selfRelay(
+        mail("form@shop.example", ["contact@shop.example", "sales@shop.example"]),
+        verified,
+        RELAY,
+      ),
+    ).toBe(false);
+    expect(selfRelay(mail("form@other.example", ["contact@other.example"]), verified, RELAY)).toBe(
+      false,
+    );
+    expect(
+      selfRelay(mail("form@shop.example", ["contact@shop.example"], "b-1"), verified, RELAY),
+    ).toBe(false);
+    expect(
+      selfRelay(mail("form@shop.example", ["contact@shop.example"]), verified, {
+        categories: [],
+        reasons: ["harvests_secrets"],
+      }),
+    ).toBe(false);
   });
 });
 
