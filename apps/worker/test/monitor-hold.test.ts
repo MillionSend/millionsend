@@ -225,3 +225,211 @@ it("replays the first phishing campaign: held on its 5th message, or its 10th by
     "This verdict held the team as its phishing-type verdict number 5 at or above 80 within 7 days.",
   );
 });
+
+const HOUR = 3_600_000;
+const CONFIRM_LURE: JudgeVerdict = {
+  score: 93,
+  verdict: "abuse",
+  categories: ["phishing_credentials"],
+  impersonatedBrand: null,
+  reasons: ["harvests_secrets"],
+  language: "en",
+};
+
+/** A new team created `ageHours` ago, sending from an aged verified domain. */
+async function agedTeam(slug: string, ageHours: number) {
+  const now = Date.now();
+  const teamId = await createTeam(db, slug);
+  await db
+    .update(schema.teams)
+    .set({ createdAt: new Date(now - ageHours * HOUR) })
+    .where(eq(schema.teams.id, teamId));
+  await db
+    .insert(schema.teamMonitor)
+    .values({ teamId, sentTotal: 1, firstSendAt: new Date(now - HOUR) });
+  const [domain] = await db
+    .insert(schema.domains)
+    .values({
+      teamId,
+      name: `${slug}.example`,
+      region: "us-east-1",
+      status: "verified",
+      verifiedAt: new Date(now),
+      registeredAt: new Date(now - 900 * 24 * HOUR),
+    })
+    .returning({ id: schema.domains.id });
+  return { teamId, domainId: domain?.id ?? "", slug };
+}
+
+/** A queued confirmation email waiting on its screening verdict. */
+async function screenedMail(
+  t: { teamId: string; domainId: string; slug: string },
+  broadcastId: string | null = null,
+  extra = "",
+) {
+  const id = randomUUID();
+  const body = await encryptEmailBody(
+    {
+      html: `<p>Confirm your address <a href="https://confirm-page.example/c">here</a></p>${extra}`,
+      text: null,
+    },
+    keyring,
+    { teamId: t.teamId, rowId: id },
+  );
+  await db.insert(schema.emails).values({
+    id,
+    teamId: t.teamId,
+    domainId: t.domainId,
+    broadcastId,
+    from: `App <hi@${t.slug}.example>`,
+    to: ["member@example.org"],
+    subject: "Confirm your e-mail",
+    latestStatus: "queued",
+    bodyCiphertext: body.ciphertext,
+    bodyIv: body.iv,
+    bodyWrappedDek: body.wrappedDek,
+    bodyKeyVersion: body.keyVersion,
+  });
+  const [sample] = await db
+    .insert(schema.monitorSamples)
+    .values({
+      teamId: t.teamId,
+      emailId: id,
+      broadcastId,
+      kind: broadcastId ? "broadcast_copy" : "first_sends",
+      screening: true,
+    })
+    .returning({ id: schema.monitorSamples.id });
+  return { emailId: id, sampleId: sample?.id ?? "" };
+}
+
+const judgeWith = (sampleId: string, verdict: JudgeVerdict = CONFIRM_LURE, screening = true) =>
+  db
+    .update(schema.monitorSamples)
+    .set({ screening })
+    .where(eq(schema.monitorSamples.id, sampleId))
+    .then(() =>
+      judgeSample(
+        db,
+        {
+          judge: { provider: "typesafe", model: "fake-model", judge: async () => verdict },
+          keyring,
+          settings: async () => MONITOR_SETTING_DEFAULTS,
+        },
+        { sampleId },
+      ),
+    );
+const suspended = async (teamId: string) =>
+  (await db.select().from(schema.teams).where(eq(schema.teams.id, teamId)))[0]?.suspensionReason ??
+  null;
+const sparedHold = async (sampleId: string) =>
+  (
+    await db
+      .select({ sparedHold: schema.monitorSamples.sparedHold })
+      .from(schema.monitorSamples)
+      .where(eq(schema.monitorSamples.id, sampleId))
+  )[0]?.sparedHold;
+
+it("parks a new team's screened mail instead of holding it once the team is two days old", async () => {
+  const t = await agedTeam("aged-notices", 72);
+  const first = await screenedMail(t);
+  expect(await judgeWith(first.sampleId)).toBe("judged");
+  expect(await suspended(t.teamId)).toBeNull();
+  expect(await sparedHold(first.sampleId)).toBe("age");
+  expect(await digestCounts(db, t.teamId)).toEqual({ destination_parked: 1 });
+  const ses = {
+    sendRaw: async () => {
+      throw new Error("a parked email reached SES");
+    },
+  };
+  const monitor = {
+    samplingKey: Buffer.alloc(32, 7),
+    settings: async () => MONITOR_SETTING_DEFAULTS,
+    enqueueJudge: async () => {},
+  };
+  expect(await sendEmail(db, { keyring, ses, monitor }, { emailId: first.emailId })).toBe("parked");
+  const [parked] = await db.select().from(schema.emails).where(eq(schema.emails.id, first.emailId));
+  expect(parked).toMatchObject({ latestStatus: "queued_quota", parkReason: "destination" });
+
+  // While that park waits on a person, the next lure holds the team.
+  const second = await screenedMail(t);
+  await judgeWith(second.sampleId);
+  expect(await suspended(t.teamId)).toBe("review");
+});
+
+it("holds a new team as before under two days old, on a broadcast, a sure brand lure or mail already sent", async () => {
+  const young = await agedTeam("aged-young", 24);
+  await judgeWith((await screenedMail(young)).sampleId);
+  expect(await suspended(young.teamId)).toBe("review");
+
+  const brand = await agedTeam("aged-brand", 72);
+  await judgeWith((await screenedMail(brand)).sampleId, {
+    ...CONFIRM_LURE,
+    score: 96,
+    categories: ["brand_impersonation"],
+  });
+  expect(await suspended(brand.teamId)).toBe("review");
+
+  const after = await agedTeam("aged-after", 72);
+  await judgeWith((await screenedMail(after)).sampleId, CONFIRM_LURE, false);
+  expect(await suspended(after.teamId)).toBe("review");
+
+  const bulk = await agedTeam("aged-broadcast", 72);
+  const [broadcast] = await db
+    .insert(schema.broadcasts)
+    .values({
+      teamId: bulk.teamId,
+      from: "App <news@aged-broadcast.example>",
+      subject: "News",
+      html: "<p>Hi</p>",
+      status: "sending",
+    })
+    .returning({ id: schema.broadcasts.id });
+  await judgeWith((await screenedMail(bulk, broadcast?.id ?? null)).sampleId);
+  expect(await suspended(bulk.teamId)).toBe("review");
+
+  const pix = await agedTeam("aged-pix", 72);
+  await judgeWith(
+    (
+      await screenedMail(
+        pix,
+        null,
+        "<p>00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***63041D3D</p>",
+      )
+    ).sampleId,
+  );
+  expect(await suspended(pix.teamId)).toBe("review");
+
+  // Screening let it go while the judge was failing: the late verdict has nothing to park.
+  const sent = await agedTeam("aged-sent", 72);
+  const out = await screenedMail(sent);
+  await db
+    .update(schema.emails)
+    .set({ latestStatus: "sent", sentAt: new Date() })
+    .where(eq(schema.emails.id, out.emailId));
+  await judgeWith(out.sampleId);
+  expect(await suspended(sent.teamId)).toBe("review");
+  expect(await sparedHold(out.sampleId)).toBeNull();
+});
+
+it("counts a spared park the team deleted as still waiting, so the next lure holds", async () => {
+  const t = await agedTeam("aged-deleted", 72);
+  const first = await screenedMail(t);
+  await judgeWith(first.sampleId);
+  expect(await sparedHold(first.sampleId)).toBe("age");
+  await db.delete(schema.emails).where(eq(schema.emails.id, first.emailId));
+  await judgeWith((await screenedMail(t)).sampleId);
+  expect(await suspended(t.teamId)).toBe("review");
+});
+
+it("spares no hold-type verdict once the team was held or had a spare released", async () => {
+  const t = await agedTeam("aged-spent", 72);
+  await db
+    .update(schema.teamMonitor)
+    .set({ heldAt: new Date(Date.now() - HOUR) })
+    .where(eq(schema.teamMonitor.teamId, t.teamId));
+  const mail = await screenedMail(t);
+  await judgeWith(mail.sampleId);
+  expect(await sparedHold(mail.sampleId)).toBeNull();
+  expect(await digestCounts(db, t.teamId)).toEqual({});
+});

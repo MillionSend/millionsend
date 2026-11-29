@@ -1,7 +1,20 @@
 import { createHmac, hkdfSync } from "node:crypto";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { JudgeBlockInput } from "./abuse-judge/block.js";
 import { opaqueFacts } from "./abuse-judge/body.js";
 import type { JudgeVerdict } from "./abuse-judge/types.js";
@@ -1020,6 +1033,36 @@ async function releasedSpares(
 }
 
 /**
+ * Whether a spare of the team's still waits on an operator: its mail parked
+ * and not released. A spare the team's age alone gives is one free reading
+ * of the judge, not one per lure tried, so the next hold-type verdict holds.
+ * A spare whose mail the team deleted counts as unreleased: otherwise
+ * deleting the parked lure would buy a fresh reading.
+ */
+export async function unreleasedSpare(db: Db, teamId: string): Promise<boolean> {
+  const e = schema.emails;
+  const [row] = await db
+    .select({ id: ms.id })
+    .from(ms)
+    .leftJoin(e, eq(e.id, ms.emailId))
+    .where(
+      and(
+        eq(ms.teamId, teamId),
+        isNotNull(ms.sparedHold),
+        notInArray(ms.sparedHold, ["vouched", "burst"]),
+        or(isNull(e.id), isNull(e.screenReleasedAt)),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/** The team's monitor lock, held to the end of the caller's transaction: verdicts fold one at a time. */
+export async function lockTeamMonitor(tx: Db, teamId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${teamId}))`);
+}
+
+/**
  * A judged sample's score folded into the team's risk, then the thresholds.
  * The flag itself is the safety cron's (it reads the risk off the
  * standings); this writes the alert stamp and, for a new team, the policies:
@@ -1060,7 +1103,7 @@ export async function applyJudgedSample(
   // to a stale read and the alert and pause fire once.
   const outcome = await db.transaction(async (tx) => {
     const t = tx as unknown as Db;
-    await t.execute(sql`select pg_advisory_xact_lock(hashtext(${input.teamId}))`);
+    await lockTeamMonitor(t, input.teamId);
     const row = await teamMonitorRow(t, input.teamId);
     const next = foldRisk(row, input.score, now);
     await t

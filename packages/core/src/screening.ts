@@ -280,21 +280,32 @@ function mayBeOwnDomain(name: string): boolean {
   );
 }
 
+/**
+ * Whether an operator's release of mail to this name outlasts a later
+ * verdict on it in its probation: only for a name that may be the team's own
+ * (mayBeOwnDomain) and serves no pages strangers publish
+ * (lists.revocablePlatforms), whose next lure would otherwise ride the
+ * clearance.
+ */
+export function keepsOperatorClearance(name: string): boolean {
+  return mayBeOwnDomain(name) && !ruleSets().revocablePlatforms.has(ownerDomain(name));
+}
+
 /** The owner domains of the team's verified sending domains, sorted, each once. */
 async function heldDomains(db: Db, teamId: string): Promise<string[]> {
+  return [
+    ...new Set((await verifiedDomainNames(db, teamId)).filter(mayBeOwnDomain).map(ownerDomain)),
+  ].sort();
+}
+
+/** The names of the team's verified sending domains. */
+async function verifiedDomainNames(db: Db, teamId: string): Promise<string[]> {
   const d = schema.domains;
-  const verified = await db
+  const rows = await db
     .select({ name: d.name })
     .from(d)
     .where(and(eq(d.teamId, teamId), eq(d.status, "verified")));
-  return [
-    ...new Set(
-      verified
-        .map((row) => row.name)
-        .filter(mayBeOwnDomain)
-        .map(ownerDomain),
-    ),
-  ].sort();
+  return rows.map((row) => row.name);
 }
 
 /**
@@ -881,6 +892,42 @@ export async function reachesOnlyTeam(
   );
 }
 
+/**
+ * The categories a notice to the team's own mailbox may carry. An allow-list,
+ * so a category the judge or a hold key adds later fails closed: a lure aimed
+ * at the team's staff (credentials, payment, a brand, malware, a scam) never
+ * passes as a site's own notice.
+ */
+const SELF_RELAY_CATEGORIES = new Set(["clean", "unsolicited_bulk", "other_abuse"]);
+/** The reasons no notice to the team's own mailbox excuses. */
+const SELF_RELAY_BARRED_REASONS = new Set(["harvests_secrets", "payment_redirect"]);
+
+/**
+ * Whether an email is a site's notice to its own mailbox, as a contact form
+ * relays: not a broadcast's copy, one recipient, on exactly the From host,
+ * which is a verified domain of the team, and a verdict naming no lure
+ * aimed at its staff. The host must match exactly: a team
+ * that verified a subdomain must not reach its organisation's staff this
+ * way. Such mail to a new destination does not park for it.
+ */
+export function selfRelay(
+  email: Pick<ScreenedEmail, "broadcastId" | "from" | "to" | "cc" | "bcc">,
+  verifiedDomains: readonly string[],
+  verdict: { categories: readonly string[] | null; reasons: readonly string[] | null },
+): boolean {
+  if (email.broadcastId !== null) return false;
+  const recipients = recipientKeys(email);
+  const host = parseSingleSender(email.from)?.domain;
+  return (
+    host !== undefined &&
+    recipients.length === 1 &&
+    recipientDomain(recipients[0] ?? "") === host &&
+    verifiedDomains.includes(host) &&
+    (verdict.categories ?? []).every((key) => SELF_RELAY_CATEGORIES.has(key)) &&
+    !(verdict.reasons ?? []).some((key) => SELF_RELAY_BARRED_REASONS.has(key))
+  );
+}
+
 /** What screening reads of one email before SES. */
 export interface ScreeningRead {
   /** Why it is judged before SES; empty when it is not. */
@@ -1361,7 +1408,12 @@ export async function screenBeforeSend(
   }
   if (!isHoldVerdict(sample, s.holdRepeatScore)) return { action: "send", sample: screened };
   const destinations = sample.destinations?.length ?? 0;
-  if (destinations > 0 && destinationVerdictParks(sample, s) && team.tier !== "new") {
+  if (
+    destinations > 0 &&
+    destinationVerdictParks(sample, s) &&
+    team.tier !== "new" &&
+    !selfRelay(email, await verifiedDomainNames(db, email.teamId), sample)
+  ) {
     return { action: "park", reason: "destination" };
   }
   if (shared && team.tier !== "exempt" && (await coldSharedSend(db, email))) {
@@ -1565,6 +1617,14 @@ export async function releaseWaitingEmails(
       now,
       { operator: true },
     );
+    // A person released what the team's age spared from the hold: as after a
+    // reinstatement, no hold follows, or its every next notice would park again.
+    if (samples.some((row) => row.sparedHold === "age")) {
+      await db
+        .update(schema.teamMonitor)
+        .set({ heldAt: now })
+        .where(and(eq(schema.teamMonitor.teamId, input.teamId), isNull(schema.teamMonitor.heldAt)));
+    }
   }
   return { parked: parked.length, queued: queued.map((row) => row.id) };
 }

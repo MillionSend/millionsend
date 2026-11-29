@@ -12,7 +12,7 @@ import {
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { createTeam, createTestDb, digestCounts } from "@millionsend/test-utils";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import sharp from "sharp";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
@@ -540,4 +540,127 @@ it("keeps a vouched team's clearances, and alerts on each payment lure past the 
     .where(eq(schema.teamDestinations.teamId, team));
   expect(kept?.revokedAt).toBeNull();
   expect(await digestCounts(db, team)).toEqual({});
+});
+
+it("keeps an operator's clearance through its probation, but for a sure brand lure, a Pix code or a name strangers' pages share", async () => {
+  const team = await createTeam(db, "cleared-team");
+  await db.insert(schema.teamMonitor).values({
+    teamId: team,
+    sentTotal: 20_000,
+    firstSendAt: new Date(NOW.getTime() - 200 * 86_400_000),
+  });
+  const yesterday = new Date(NOW.getTime() - 86_400_000);
+  const names = [
+    "kept-site.example",
+    "brand-site.example",
+    "pix-site.example",
+    "telegra.ph",
+    "google.com",
+    "judged-only.example",
+  ];
+  await db.insert(schema.teamDestinations).values(
+    names.map((domain) => ({
+      teamId: team,
+      domain,
+      clearedAt: yesterday,
+      operatorClearedAt: domain === "judged-only.example" ? null : yesterday,
+    })),
+  );
+  const lure = (categories: string[], score: number): AbuseJudge => ({
+    provider: "typesafe",
+    model: "fake-model",
+    judge: async () => ({
+      score,
+      verdict: "abuse",
+      categories,
+      reasons: ["impersonation"],
+      impersonatedBrand: null,
+      language: "en",
+    }),
+  });
+  const judgeTo = async (url: string, judge: AbuseJudge, extra = "") => {
+    const emailId = await insertEmail(`<p><a href="${url}">Open</a></p>${extra}`, { team });
+    const id = await insertSample({ teamId: team, emailId, kind: "tier" });
+    expect(await judgeSample(db, deps(judge), { sampleId: id })).toBe("judged");
+  };
+  const revoked = async (domain: string) =>
+    (
+      await db
+        .select({ revokedAt: schema.teamDestinations.revokedAt })
+        .from(schema.teamDestinations)
+        .where(
+          and(eq(schema.teamDestinations.teamId, team), eq(schema.teamDestinations.domain, domain)),
+        )
+    )[0]?.revokedAt != null;
+
+  await judgeTo("https://kept-site.example/withdraw", lure(["phishing_credentials"], 92));
+  expect(await revoked("kept-site.example")).toBe(false);
+  await judgeTo("https://brand-site.example/login", lure(["brand_impersonation"], 96));
+  expect(await revoked("brand-site.example")).toBe(true);
+  await judgeTo(
+    "https://pix-site.example/pay",
+    lure(["phishing_credentials"], 92),
+    "<p>00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***63041D3D</p>",
+  );
+  expect(await revoked("pix-site.example")).toBe(true);
+  await judgeTo("https://telegra.ph/a-page", lure(["phishing_credentials"], 92));
+  expect(await revoked("telegra.ph")).toBe(true);
+  await judgeTo("https://docs.google.com/forms/x", lure(["phishing_credentials"], 92));
+  expect(await revoked("google.com")).toBe(true);
+  await judgeTo("https://judged-only.example/login", lure(["phishing_credentials"], 92));
+  expect(await revoked("judged-only.example")).toBe(true);
+});
+
+it("notes no parked destination for a site's notice to its own mailbox, but does for a lure there", async () => {
+  const team = await createTeam(db, "relay-team");
+  await db.insert(schema.teamMonitor).values({
+    teamId: team,
+    sentTotal: 20_000,
+    firstSendAt: new Date(NOW.getTime() - 200 * 86_400_000),
+  });
+  await db.insert(schema.domains).values({
+    teamId: team,
+    name: "shop.example",
+    region: "us-east-1",
+    status: "verified",
+    verifiedAt: NOW,
+  });
+  const judgeRelay = async (categories: string[], link: string) => {
+    const id = randomUUID();
+    const body = await encryptEmailBody(
+      { html: `<a href="https://${link}/x">x</a>`, text: null },
+      keyring,
+      { teamId: team, rowId: id },
+    );
+    await db.insert(schema.emails).values({
+      id,
+      teamId: team,
+      from: "Site <form@shop.example>",
+      to: ["contact@shop.example"],
+      subject: "New message from the contact form",
+      latestStatus: "queued",
+      bodyCiphertext: body.ciphertext,
+      bodyIv: body.iv,
+      bodyWrappedDek: body.wrappedDek,
+      bodyKeyVersion: body.keyVersion,
+    });
+    const sampleId = await insertSample({ teamId: team, emailId: id, screening: true });
+    const judge: AbuseJudge = {
+      provider: "typesafe",
+      model: "fake-model",
+      judge: async () => ({
+        score: 92,
+        verdict: "abuse",
+        categories,
+        reasons: ["impersonation"],
+        impersonatedBrand: null,
+        language: "en",
+      }),
+    };
+    expect(await judgeSample(db, deps(judge), { sampleId })).toBe("judged");
+  };
+  await judgeRelay(["unsolicited_bulk"], "relay-link.example");
+  expect(await digestCounts(db, team)).toEqual({});
+  await judgeRelay(["phishing_credentials"], "lure-link.example");
+  expect(await digestCounts(db, team)).toEqual({ destination_parked: 1 });
 });
