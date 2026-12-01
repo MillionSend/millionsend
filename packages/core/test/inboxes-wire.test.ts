@@ -119,6 +119,7 @@ const membership = {
   reasons: [],
   injectionScore: 3,
   phishingScore: null,
+  warning: null,
   readAt: null,
 };
 const received = {
@@ -257,6 +258,10 @@ describe("wire serializers", () => {
       screeningWire(membership, { chars: 1, preview_chars: 1, invisible_chars: 2, flags: [] })
         .hidden_text_removed,
     ).toBe(true);
+    expect(
+      screeningWire({ ...membership, verdict: "suspicious", warning: "credential_lure" }, null)
+        .warning,
+    ).toBe("credential_lure");
   });
 
   it("Draft and DraftListItem", () => {

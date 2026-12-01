@@ -718,6 +718,68 @@ describe("ingest into inboxes", () => {
     ).toBeNull();
   });
 
+  it("holds a risky attachment no scan read in agent inboxes, flags it for people", async () => {
+    const agentBox = await addInbox(acme, "files@in.acme.test", acmeDomain, {
+      safety: { accept_from: "anyone" },
+    });
+    const humanBox = await addInbox(acme, "desk-files@in.acme.test", acmeDomain, {
+      kind: "human",
+    });
+    const withScript = () => {
+      seq++;
+      return Buffer.from(
+        [
+          "From: Sender <sender@sender.example>",
+          "To: files@in.acme.test",
+          `Subject: Invoice ${seq}`,
+          `Message-ID: <m${seq}-${randomUUID()}@sender.example>`,
+          "Date: Mon, 12 Oct 2026 12:00:00 +0000",
+          "MIME-Version: 1.0",
+          'Content-Type: multipart/mixed; boundary="b1"',
+          "",
+          "--b1",
+          "Content-Type: text/plain; charset=utf-8",
+          "",
+          "See attached.",
+          "--b1",
+          'Content-Type: application/octet-stream; name="invoice.js"',
+          'Content-Disposition: attachment; filename="invoice.js"',
+          "Content-Transfer-Encoding: base64",
+          "",
+          Buffer.from("WScript.Echo(1)").toString("base64"),
+          "--b1--",
+          "",
+        ].join("\r\n"),
+      );
+    };
+    const id = await ingestOne(withScript(), ["files@in.acme.test", "desk-files@in.acme.test"]);
+    expect((await rowOf(id)).virusVerdict).toBeNull();
+    const byInbox = new Map((await memberships(id)).map((m) => [m.inboxId, m]));
+    expect(byInbox.get(agentBox)).toMatchObject({
+      verdict: "quarantined",
+      quarantineReason: "risky_attachment",
+    });
+    expect(byInbox.get(humanBox)).toMatchObject({ verdict: "suspicious" });
+    expect(byInbox.get(humanBox)?.deliveredAt).toEqual(NOW);
+
+    // A scan that passed lets it through; the policy can also deliver everywhere.
+    const scanned = await ingestOne(withScript(), ["files@in.acme.test"], {
+      scanVirus: async () => ({ verdict: "pass" }),
+    });
+    // Suspicious either way: the spam score counts a script attachment too.
+    expect((await memberships(scanned))[0]).toMatchObject({
+      verdict: "suspicious",
+      deliveredAt: NOW,
+    });
+    const delivered = await ingestOne(withScript(), ["files@in.acme.test"], {
+      unscannedPolicy: "deliver",
+    });
+    expect((await memberships(delivered))[0]).toMatchObject({
+      verdict: "suspicious",
+      deliveredAt: NOW,
+    });
+  });
+
   it("delivers when the scanner fails, marked suspicious and reported (D16)", async () => {
     await addInbox(acme, "scan@in.acme.test", acmeDomain, { safety: { accept_from: "anyone" } });
     const reportScanFailure = vi.fn();

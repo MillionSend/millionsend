@@ -188,6 +188,7 @@ export async function markDelivered(
         | "reasons"
         | "injectionScore"
         | "phishingScore"
+        | "warning"
         | "judge"
         | "releasedAt"
         | "releasedBy"
@@ -510,7 +511,7 @@ async function judgeBeforeRelease(
         retries: 1,
         backoffMs: 250,
       },
-      { row, tier: held.senderTrust, inboxId: p.inboxId, now: p.now },
+      { row, tier: held.senderTrust, kind: held.kind, inboxId: p.inboxId, now: p.now },
     );
     return { reason, run };
   } catch (err) {

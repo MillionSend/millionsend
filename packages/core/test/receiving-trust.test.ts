@@ -368,6 +368,36 @@ describe("decideScreening", () => {
     }
   });
 
+  it("holds a risky attachment no scan cleared where UNSCANNED_ATTACHMENTS says, from any tier", () => {
+    const risky = (kind: "agent" | "human", p: Parameters<typeof decide>[0] = {}) =>
+      decide({
+        kind,
+        safety: kind === "agent" ? agent() : human(),
+        tier: "owner",
+        virus: null,
+        riskyAttachment: true,
+        ...p,
+      });
+    const held = { action: "quarantine", reason: "risky_attachment", verdict: "quarantined" };
+    // Default hold_agents: agents hold, people get it delivered and flagged.
+    expect(risky("agent")).toEqual(held);
+    expect(risky("agent", { virus: "processing_failed" })).toEqual(held);
+    expect(risky("human")).toEqual({ action: "deliver", verdict: "suspicious" });
+    expect(risky("human", { unscannedPolicy: "hold" })).toEqual(held);
+    expect(risky("agent", { unscannedPolicy: "deliver" })).toEqual({
+      action: "deliver",
+      verdict: "suspicious",
+    });
+    // A scan that passed clears it; a virus is still a virus.
+    expect(risky("agent", { virus: "pass" })).toEqual({ action: "deliver", verdict: "clean" });
+    expect(risky("human", { virus: "fail" }).reason).toBe("virus");
+    // No risky file, nothing changes.
+    expect(risky("agent", { riskyAttachment: false })).toEqual({
+      action: "deliver",
+      verdict: "clean",
+    });
+  });
+
   it("judges forwarded content from owners, and delivers when screening is off or no judge runs", () => {
     expect(decide({ tier: "owner", forwardedContent: true }).action).toBe("judge");
     expect(
@@ -377,16 +407,36 @@ describe("decideScreening", () => {
     expect(decide({})).toEqual({ action: "judge", verdict: "pending" });
   });
 
-  it("delivers anything to a people's inbox open to anyone, a failed sender into spam", () => {
+  it("judges strangers' mail to a people's inbox, sends a failed sender to spam when open to anyone", () => {
     expect(decide({ kind: "human", safety: human(), tier: "failed" })).toEqual({
       action: "spam",
       verdict: "suspicious",
     });
-    // A people's inbox never waits on the judge.
+    for (const tier of ["external", "unauthenticated"] as const) {
+      expect(decide({ kind: "human", safety: human(), tier })).toEqual({
+        action: "judge",
+        verdict: "pending",
+      });
+    }
+    // Team members, known correspondents and the allowlist skip the judge, as for agents.
+    for (const tier of ["owner", "known_thread", "allowlisted"] as const) {
+      expect(decide({ kind: "human", safety: human(), tier }).action).toBe("deliver");
+    }
+    // Forwarded content inherits no trust.
+    expect(
+      decide({ kind: "human", safety: human(), tier: "owner", forwardedContent: true }).action,
+    ).toBe("judge");
+    // Screening off, or no judge, delivers as before.
+    expect(
+      decide({ kind: "human", safety: human({ screening: false }), tier: "external" }).action,
+    ).toBe("deliver");
+    expect(
+      decide({ kind: "human", safety: human(), tier: "external", judgeAvailable: false }),
+    ).toEqual({ action: "deliver", verdict: "clean" });
     expect(
       decide({ kind: "human", safety: human({ accept_from: "verified" }), tier: "external" })
         .action,
-    ).toBe("deliver");
+    ).toBe("judge");
     expect(
       decide({ kind: "human", safety: human({ accept_from: "verified" }), tier: "failed" }).reason,
     ).toBe("failed_auth");

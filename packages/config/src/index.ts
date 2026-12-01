@@ -55,5 +55,8 @@ export {
   supportViewEnabled,
   trackingCnameTarget,
   trackingSubdomainsSupported,
+  UNSCANNED_ATTACHMENT_POLICIES,
+  type UnscannedAttachmentPolicy,
+  unscannedAttachmentPolicy,
   unsubscribeBaseUrl,
 } from "./env.js";

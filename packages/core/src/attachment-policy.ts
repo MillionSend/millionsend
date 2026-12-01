@@ -201,6 +201,9 @@ function entryFlags(
       if (archive && fileExtensions(name).some((ext) => ARCHIVE_EXTENSIONS.has(ext))) {
         flags.push("nested_archive");
       }
+      if (archive && fileExtensions(name).some((ext) => PARKED_EXTENSIONS.get(ext) === "macros")) {
+        flags.push("macros");
+      }
     }
   }
   return flags;
@@ -337,4 +340,29 @@ export function attachmentVerdict(
     if (bytes.includes(OLE_ENCRYPTED)) flags.add("encrypted");
   }
   return { action: flags.size > 0 ? "park" : "allow", kind, flags: [...flags] };
+}
+
+const UNLISTED_FLAGS: readonly AttachmentFlag[] = [
+  "macros",
+  "nested_archive",
+  "encrypted",
+  "over_caps",
+  "unreadable",
+];
+
+/**
+ * Whether received mail that no virus scan cleared is held for this file
+ * (UNSCANNED_ATTACHMENTS): an executable or script by name, type or bytes,
+ * a macro-enabled Office file, a ZIP holding either, or any archive whose
+ * contents can't all be listed. Only a top-level ZIP directory is read, so
+ * RAR, 7z, tar, a ZIP inside a ZIP and an encrypted or oversized ZIP could
+ * hide a program.
+ */
+export function riskyUnscanned(file: AttachmentFile): boolean {
+  const verdict = attachmentVerdict(file);
+  return (
+    verdict.action === "reject" ||
+    verdict.flags.some((flag) => UNLISTED_FLAGS.includes(flag)) ||
+    (verdict.flags.includes("archive") && verdict.kind !== "zip")
+  );
 }

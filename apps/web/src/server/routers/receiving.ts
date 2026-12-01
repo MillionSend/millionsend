@@ -64,8 +64,9 @@ const verdictFilter: Record<(typeof VERDICT_FILTERS)[number], SQL> = {
   quarantined: membershipWhere(sql`m.verdict = 'quarantined'`),
   suspicious: membershipWhere(sql`m.verdict = 'suspicious'`),
   // Clean as the row's tile reads it (lib/received-state.ts): a scanner that
-  // failed is not clean, and no scanner at all is.
-  clean: sql`(${r.virusVerdict} is null or ${r.virusVerdict} = 'pass') and ${r.spamVerdict} is distinct from 'fail' and not ${membershipWhere(sql`m.verdict in ('pending', 'suspicious', 'quarantined')`)}`,
+  // failed is not clean, nor are attachments no scanner read; no scanner on
+  // mail without attachments is.
+  clean: sql`(${r.virusVerdict} = 'pass' or (${r.virusVerdict} is null and ${r.attachmentCount} = 0)) and ${r.spamVerdict} is distinct from 'fail' and not ${membershipWhere(sql`m.verdict in ('pending', 'suspicious', 'quarantined')`)}`,
 };
 
 const recipients = z.array(z.email()).max(50);
@@ -169,6 +170,7 @@ export const receivingRouter = router({
         reasons: m.reasons,
         injectionScore: m.injectionScore,
         phishingScore: m.phishingScore,
+        warning: m.warning,
         deliveredAt: m.deliveredAt,
         quarantinedAt: m.quarantinedAt,
         releasedAt: m.releasedAt,

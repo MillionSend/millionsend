@@ -559,7 +559,14 @@ export async function createInbox(
   if (p.onlyDomainId && (plan.shared || plan.domainId !== p.onlyDomainId)) {
     return fail(OUTSIDE_KEY_DOMAIN);
   }
-  const defaults = defaultSafety(kind, plan.shared);
+  const [team] =
+    kind === "human"
+      ? await db
+          .select({ flagAction: schema.teams.inboxFlagAction })
+          .from(schema.teams)
+          .where(eq(schema.teams.id, p.teamId))
+      : [];
+  const defaults = defaultSafety(kind, plan.shared, team?.flagAction);
   const requested = setKeys(input.safety ?? {});
   // A new team may not send openly yet, so its default steps down to what it may use.
   if (

@@ -1,5 +1,13 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { buildInboundJudgeBlock, composeInboundVerdict } from "../src/abuse-judge/inbound.js";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  buildInboundJudgeBlock,
+  composeInboundVerdict,
+  inboundJudgeState,
+  inboundQuestions,
+} from "../src/abuse-judge/inbound.js";
+import { type AbuseRules, abuseRules, setAbuseRulesForTests } from "../src/abuse-rules.js";
+import { DEFAULT_ABUSE_RULES } from "../src/abuse-rules-defaults.js";
+import { inboxWarning } from "../src/receiving/screen.js";
 
 beforeAll(() => {
   vi.stubGlobal("fetch", () => {
@@ -96,5 +104,95 @@ describe("composeInboundVerdict", () => {
   it("calls a missing is_injection a parse error", () => {
     expect(() => composeInboundVerdict({ is_phishing: noul(0.9) })).toThrow(/is_injection/);
     expect(() => composeInboundVerdict(null)).toThrow();
+  });
+});
+
+describe("a people's inbox", () => {
+  const noul = (n: number) => ({ type: "noul", noul: n });
+  afterEach(() => setAbuseRulesForTests());
+
+  it("asks the phishing questions under the person policy, never the injection ones", () => {
+    const questions = Object.keys(inboundQuestions("human"));
+    expect(questions).toContain("is_phishing");
+    expect(questions).toContain("credential_lure");
+    expect(questions).not.toContain("is_injection");
+    expect(questions).not.toContain("targets_agent");
+    expect(inboundJudgeState("block", "human").policy).toBe(
+      abuseRules().judge.inbound.personPolicy,
+    );
+    expect(inboundJudgeState("block").policy).toBe(abuseRules().judge.inbound.policy);
+    expect(buildInboundJudgeBlock({ ...base, kind: "human", html: "<p>Hi</p>" })).toMatch(
+      /^Inbox: a person's inbox of team "Acme"/,
+    );
+  });
+
+  it("scores no injection and needs is_phishing", () => {
+    expect(
+      composeInboundVerdict(
+        { is_phishing: noul(0.3), credential_lure: noul(0.9), unsafe_action: noul(0.7) },
+        { kind: "human" },
+      ),
+    ).toMatchObject({
+      injectionScore: 0,
+      phishingScore: 80,
+      reasons: ["unsafe_action", "credential_lure"],
+    });
+    expect(() => composeInboundVerdict({ is_injection: noul(0.9) }, { kind: "human" })).toThrow(
+      /is_phishing/,
+    );
+  });
+
+  it("lifts phishing on an image lure, only on a call that showed images", () => {
+    const rules = structuredClone(DEFAULT_ABUSE_RULES) as AbuseRules;
+    rules.judge.vision = {
+      ...rules.judge.vision,
+      questions: { login_form: { type: "noul", instructions: "Do the images show a login form?" } },
+      holdKeys: ["login_form"],
+      limit: 0.7,
+      category: "phishing",
+    };
+    setAbuseRulesForTests(rules);
+    const answers = { is_phishing: noul(0.1), image__login_form: noul(0.9) };
+    expect(composeInboundVerdict(answers, { kind: "human", images: true })).toMatchObject({
+      phishingScore: 80,
+      reasons: ["image_lure"],
+    });
+    expect(composeInboundVerdict(answers, { kind: "human" })).toMatchObject({
+      phishingScore: 10,
+      reasons: [],
+    });
+  });
+
+  it("lists what the images showed in the block", () => {
+    const block = buildInboundJudgeBlock({
+      ...base,
+      kind: "human",
+      html: "<p>See attached</p>",
+      media: {
+        imageText: [{ label: "attachment scan.png", text: "Sign in to your bank" }],
+        brands: ["Bank"],
+        images: { read: 1, notRead: 0, why: [], forms: 1, addressedToAi: 0 },
+        qr: { seen: 0, decoded: 0 },
+        fileText: [],
+        links: [{ source: "QR code", url: "https://login.evil.example/x" }],
+        pix: [],
+        files: [],
+      },
+    });
+    expect(block).toContain('[attachment scan.png] "Sign in to your bank"');
+    expect(block).toContain("1 showing a login or payment form");
+    expect(block).toContain("(QR code) -> evil.example");
+  });
+});
+
+describe("inboxWarning", () => {
+  const verdict = (reasons: string[], category: string | null = null) => ({ reasons, category });
+  it("names the most telling reason, else the category, else phishing", () => {
+    expect(inboxWarning(verdict(["unsafe_action", "credential_lure"]))).toBe("credential_lure");
+    expect(inboxWarning(verdict(["image_lure"]))).toBe("image_lure");
+    expect(inboxWarning(verdict(["unsafe_action"], "scam"))).toBe("scam");
+    expect(inboxWarning(verdict(["unsafe_action"], "phishing"))).toBe("payment_request");
+    expect(inboxWarning(verdict(["concealed"]))).toBe("hidden_text");
+    expect(inboxWarning(verdict([], "phishing"))).toBe("phishing");
   });
 });

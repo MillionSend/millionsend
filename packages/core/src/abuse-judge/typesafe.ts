@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { AbuseJudgeConfig } from "@millionsend/config";
 import { abuseRules } from "../abuse-rules.js";
-import { composeInboundVerdict, inboundJudgeState } from "./inbound.js";
+import type { InboxKind } from "../inboxes/types.js";
+import { composeInboundVerdict, inboundJudgeState, inboundQuestions } from "./inbound.js";
 import { composeJudgeVerdict, imageQuestions, judgeState } from "./questions.js";
 import {
   type AbuseJudge,
@@ -108,23 +109,26 @@ const OUTBOUND: QuestionSpec<JudgeVerdict> = {
   compose: composeJudgeVerdict,
 };
 
-const INBOUND: QuestionSpec<InboundJudgeVerdict> = {
-  questions: () => abuseRules().judge.inbound.questions,
-  state: inboundJudgeState,
-  compose: composeInboundVerdict,
-};
+function inboundSpec(kind: InboxKind, images: boolean): QuestionSpec<InboundJudgeVerdict> {
+  return {
+    questions: () => inboundQuestions(kind),
+    state: (block) => inboundJudgeState(block, kind),
+    compose: (answers) => composeInboundVerdict(answers, { kind, images }),
+  };
+}
 
 /**
- * The outbound call with images: each a fresh ref the state's `images` names,
- * and the rules' image questions beside the outbound ones. An image TypeSafe
- * refuses fails the whole request; the caller asks again as text alone.
+ * A call with images: each a fresh ref the state's `images` names, and the
+ * rules' image questions beside the set's own. An image TypeSafe refuses
+ * fails the whole request; the caller asks again as text alone.
  */
-async function judgeWithImages(
+async function askWithImages<V extends object>(
   opts: TypesafeOptions,
+  spec: QuestionSpec<V>,
   block: string,
   images: readonly Uint8Array[],
   signal: AbortSignal,
-): Promise<JudgeVerdict> {
+): Promise<V> {
   const refs = images.map(() => randomUUID());
   const assets = Object.fromEntries(
     images.map((jpeg, i) => [
@@ -135,16 +139,21 @@ async function judgeWithImages(
   const json = await askTypesafe(
     opts,
     {
-      state: { ...judgeState(block), images: refs.join(" ") },
-      questions: { ...OUTBOUND.questions(), ...imageQuestions() },
+      state: { ...spec.state(block), images: refs.join(" ") },
+      questions: { ...spec.questions(), ...imageQuestions() },
       assets,
     },
     signal,
   );
-  const verdict = composeJudgeVerdict(json.answers, { images: true });
+  const verdict = spec.compose(json.answers);
   const model = answeredModel(json.model);
   return model ? { ...verdict, model } : verdict;
 }
+
+const OUTBOUND_WITH_IMAGES: QuestionSpec<JudgeVerdict> = {
+  ...OUTBOUND,
+  compose: (answers) => composeJudgeVerdict(answers, { images: true }),
+};
 
 async function ask<V extends object>(
   opts: TypesafeOptions,
@@ -169,8 +178,11 @@ export function createTypesafeJudge(opts: TypesafeOptions): AbuseJudge {
     model: opts.model,
     judge: (block, { signal, images }) =>
       images && images.length > 0
-        ? judgeWithImages(opts, block, images, signal)
+        ? askWithImages(opts, OUTBOUND_WITH_IMAGES, block, images, signal)
         : ask(opts, OUTBOUND, block, signal),
-    screen: (block, { signal }) => ask(opts, INBOUND, block, signal),
+    screen: (block, { signal, kind = "agent", images }) =>
+      images && images.length > 0
+        ? askWithImages(opts, inboundSpec(kind, true), block, images, signal)
+        : ask(opts, inboundSpec(kind, false), block, signal),
   };
 }

@@ -42,7 +42,13 @@ describe("releaseRights", () => {
   });
 
   it("lets an agent release only what isn't a content hold, and only on a verdict", () => {
-    expect([...CONTENT_HOLDS].sort()).toEqual(["failed_auth", "injection", "phishing", "virus"]);
+    expect([...CONTENT_HOLDS].sort()).toEqual([
+      "failed_auth",
+      "injection",
+      "phishing",
+      "risky_attachment",
+      "virus",
+    ]);
     for (const reason of QUARANTINE_REASONS) {
       const may = !CONTENT_HOLDS.includes(reason);
       expect(rights(reason, AGENT)).toEqual({ release: may, trust: false, needsVerdict: may });
@@ -80,7 +86,12 @@ describe("screensOnRelease", () => {
     const screened = QUARANTINE_REASONS.filter((reason) =>
       screensOnRelease({ reason, kind: "agent", screening: true }),
     );
-    expect(screened.sort()).toEqual(["failed_auth", "not_allowlisted", "unauthenticated_sender"]);
+    expect(screened.sort()).toEqual([
+      "failed_auth",
+      "not_allowlisted",
+      "risky_attachment",
+      "unauthenticated_sender",
+    ]);
     expect(screensOnRelease({ reason: "not_allowlisted", kind: "human", screening: true })).toBe(
       false,
     );

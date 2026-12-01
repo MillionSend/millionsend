@@ -172,7 +172,8 @@ marcado como não confiável (veja
 rascunhos nem muda as configurações de segurança de uma caixa; o
 `create_inbox` só cria caixas de agente e aceita o `accept_from` e nenhuma
 outra configuração de segurança. O `release_email` nunca libera e-mail retido
-por injeção de prompt, phishing, vírus ou falha na autenticação, que uma
+por injeção de prompt, phishing, vírus, anexo de risco sem verificação de
+vírus (`risky_attachment`) ou falha na autenticação, que uma
 pessoa revisa no painel, e nunca confia num remetente. Os outros e-mails
 retidos ele só libera com a avaliação da análise: a análise lê o e-mail em
 toda liberação, o e-mail continua na quarentena com 80 ou mais e, enquanto a
@@ -185,8 +186,8 @@ análise não pode rodar, nada é liberado (`screening_unavailable`). Veja
 | `get_email` | `emails:read` | Busca um e-mail com o status de entrega. |
 | `get_usage` | `emails:read` | Plano, limite de envio (diário no Free e Starter, mensal no Pro e Scale), limite de domínios, o total aceito hoje (no Free, somando todas as equipes Free que você criou) e, em planos mensais, o uso do período de cobrança — consulte antes de trabalho em massa. |
 | `list_received_emails` | `receiving:read` | Lista os e-mails recebidos nos seus [domínios de recebimento](/pt-BR/concepts/receiving), do mais novo para o mais antigo; filtra por caixa, remetente, destinatário ou não lidos. |
-| `get_received_email` | `receiving:read` | Busca um e-mail recebido. O `format` escolhe o conteúdo: `extracted` (o padrão: remetente, confiança, análise e o texto limpo da resposta), `text`, `html` ou `raw` (só um link de download). Com `html`, o `html_format` é `cid` por padrão, para as imagens inline não incharem o resultado. |
-| `list_received_email_attachments` | `receiving:read` | Lista os anexos de um e-mail recebido com os links de download. |
+| `get_received_email` | `receiving:read` | Busca um e-mail recebido. O `format` escolhe o conteúdo: `extracted` (o padrão: remetente, confiança, análise e o texto limpo da resposta), `text`, `html` ou `raw` (só um link de download). Com `html`, o `html_format` é `cid` por padrão, para as imagens inline não incharem o resultado. `virus_verdict` `null` quer dizer não verificado: não há antivírus configurado. `screening.warning` diz por que uma caixa de pessoas entregou, em vez de reter, um e-mail que o avaliador sinalizou. |
+| `list_received_email_attachments` | `receiving:read` | Lista os anexos de um e-mail recebido com os links de download. Eles não passaram por antivírus quando o `virus_verdict` do e-mail é `null` ou `processing_failed`. |
 | `get_received_email_attachment` | `receiving:read` | Busca um anexo de um e-mail recebido com o link de download. |
 | `wait_for_received_email` | `receiving:read` | Espera até 50 segundos (45 por padrão) por um e-mail novo para uma caixa ou um endereço, opcionalmente de um remetente ou com um assunto. Responde `received` com o e-mail, `timeout`, ou `quarantined` com o id e o motivo da quarentena quando um e-mail que bateu ficou retido. |
 | `get_verification_code` | `receiving:read` | O código de verificação ou o link de acesso de um e-mail, ou o mais recente que uma caixa recebeu, opcionalmente de um remetente, recebido depois de um horário (`received_after`, como o `received_at` de um código já usado) e esperando até 50 segundos. |

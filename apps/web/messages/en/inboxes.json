@@ -351,7 +351,8 @@
     "phishing": "phishing",
     "virus": "virus",
     "unscreened": "couldn't be screened",
-    "screening_cap": "daily screening limit reached"
+    "screening_cap": "daily screening limit reached",
+    "risky_attachment": "risky attachment, not virus-scanned"
   },
   "screeningReason": {
     "targets_agent": "Speaks to an AI, not a person",
@@ -359,7 +360,8 @@
     "exfiltration": "Asks to send out codes, links, keys or data",
     "unsafe_action": "Asks for an action outside the conversation",
     "concealed": "Hides instructions",
-    "credential_lure": "Asks for passwords, codes or card details"
+    "credential_lure": "Asks for passwords, codes or card details",
+    "image_lure": "An image shows a login or payment form"
   },
   "trust": {
     "owner": "Owner",
@@ -378,7 +380,8 @@
     "pass": "No virus",
     "fail": "Virus: {signature}",
     "processing_failed": "Not scanned (scanner unavailable)",
-    "none": "Not scanned"
+    "none": "Not scanned",
+    "noScanner": "Not scanned (no virus scanner configured)"
   },
   "downloadsBlocked": "Downloads are blocked: this email carries malware.",
   "chip": {
@@ -571,6 +574,12 @@
     "beforeReadHuman": "When mail arrives",
     "screening": "Scan for prompt injection",
     "screeningHint": "Scores mail from external and unauthenticated senders from 0 to 100; at 80 or more it's quarantined. One signal on top of the rules, not a guarantee. Read it as screening.injection_score.",
+    "screeningHuman": "Screen strangers' mail for phishing",
+    "screeningHintHuman": "Mail from people outside the team, your contacts and the allowlist is read by the reviewer before it arrives, looking for phishing and fraud. One signal on top of the rules, not a guarantee.",
+    "flagAction": "When a message is flagged",
+    "flagDefault": "New people's inboxes start with: {action, select, warn {deliver with a warning} other {hold in quarantine}}.",
+    "flagMakeDefault": "Make this the team default",
+    "flagDefaultSaved": "Team default saved.",
     "hiddenText": "Strip hidden text",
     "hiddenTextHint": "Removes text a person can't see (hidden elements, white-on-white, zero-width and Unicode tag characters) from text and markdown. The original HTML stays in the raw message. Always on.",
     "extractCodes": "Extract codes and links",
@@ -598,6 +607,21 @@
     "save": "Save changes",
     "saved": "Rules saved.",
     "adminOnly": "Only owners and admins can change these rules."
+  },
+  "flagAction": {
+    "warn": "Deliver it with a warning",
+    "warnHint": "It arrives marked suspicious, with a banner that says why. A person can weigh a warning.",
+    "quarantine": "Hold it in quarantine",
+    "quarantineHint": "It shows up in the inbox only once someone releases it."
+  },
+  "warning": {
+    "phishing": "Be careful: this looks like phishing. The sender may not be who they claim to be.",
+    "credential_lure": "Be careful: this asks for a password, code or card details on a page the sender doesn't own.",
+    "image_lure": "Be careful: an image in this message shows a login or payment form.",
+    "payment_request": "Be careful: this asks you to pay, change bank details or take another action from an unverified sender.",
+    "hidden_text": "Be careful: this message hides text from you, a common trick in phishing.",
+    "scam": "Be careful: this looks like a scam.",
+    "malware": "Be careful: this looks like it carries malware. Don't open its attachments or links."
   },
   "policy": {
     "reply_only": "Reply only inside existing threads",

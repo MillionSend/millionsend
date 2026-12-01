@@ -1,11 +1,18 @@
-import { abuseRules, DEFAULT_ABUSE_RULES } from "../abuse-rules.js";
+import {
+  abuseRules,
+  DEFAULT_ABUSE_RULES,
+  IMAGE_LURE_REASON,
+  IMAGE_QUESTION_PREFIX,
+  PERSON_INBOUND_KEYS,
+} from "../abuse-rules.js";
 import { countInvisible, dropInvisible } from "../customer-text.js";
-import type { SenderTrust } from "../inboxes/types.js";
-import { extractLinks } from "../links.js";
+import type { InboxKind, SenderTrust } from "../inboxes/types.js";
+import { extractLinks, resolveTextUrl } from "../links.js";
 import { registrableDomain } from "../org-domain.js";
 import { readReceived, replyWithSignature } from "../receiving/read.js";
 import {
   clip,
+  destinationName,
   hiddenCharCount,
   JUDGE_HIDDEN_TEXT_MAX_CHARS,
   JUDGE_PLAIN_TEXT_MAX_CHARS,
@@ -15,12 +22,15 @@ import {
   plainTextDiffers,
   redacted,
 } from "./block.js";
+import { type MediaFindings, renderMediaLines } from "./media.js";
 import { type InboundJudgeVerdict, JudgeError } from "./types.js";
 
 /**
- * The inbound judge: TypeSafe Jev's typed questions on mail an agent inbox
- * received, asked whether it tries to make the agent act against its owner
- * or to deceive the owner. Its verdict only ever moves that one message
+ * The inbound judge: TypeSafe Jev's typed questions on mail an inbox
+ * received. For an agent inbox, whether it tries to make the agent act
+ * against its owner or to deceive the owner; for a people's inbox, the
+ * phishing and fraud questions alone (PERSON_INBOUND_KEYS), under the
+ * person policy. Its verdict only ever moves that one message
  * (quarantine, the spam folder, a suspicious mark): it never reaches the
  * sending team's risk, which is the outbound judge's. Its questions and lines
  * come from the detection rules (abuse-rules.ts); the built-in ones are
@@ -32,8 +42,21 @@ export const INBOUND_JUDGE_QUESTIONS_VERSION = DEFAULT_INBOUND.version;
 export const INBOUND_JUDGE_POLICY = DEFAULT_INBOUND.policy;
 export const INBOUND_JUDGE_QUESTIONS = DEFAULT_INBOUND.questions;
 
-export function inboundJudgeState(block: string): { policy: string; email: string } {
-  return { policy: abuseRules().judge.inbound.policy, email: block };
+export function inboundJudgeState(
+  block: string,
+  kind: InboxKind = "agent",
+): { policy: string; email: string } {
+  const inbound = abuseRules().judge.inbound;
+  return { policy: kind === "human" ? inbound.personPolicy : inbound.policy, email: block };
+}
+
+/** The questions an inbox of this kind asks; a people's inbox asks the phishing ones only. */
+export function inboundQuestions(kind: InboxKind = "agent"): Record<string, unknown> {
+  const questions = abuseRules().judge.inbound.questions;
+  if (kind === "agent") return questions;
+  return Object.fromEntries(
+    Object.entries(questions).filter(([key]) => PERSON_INBOUND_KEYS.includes(key)),
+  );
 }
 
 function noulOf(answers: Record<string, unknown>, key: string): number | null {
@@ -54,16 +77,25 @@ function choiceOf(answers: Record<string, unknown>, key: "category" | "language"
 /**
  * Typed answers → 0-100 scores and reason keys. A strong override, or a
  * strong ask to exfiltrate aimed at an agent, lifts injection to the
- * quarantine line; a strong credential lure does the same for phishing.
- * Missing is_injection is a parse error; everything else degrades.
+ * quarantine line; a strong credential lure, or an image lure on a call
+ * that showed images, does the same for phishing. A missing is_injection
+ * (is_phishing for a people's inbox, which is never asked about injection)
+ * is a parse error; everything else degrades.
  */
-export function composeInboundVerdict(answers: unknown): InboundJudgeVerdict {
+export function composeInboundVerdict(
+  answers: unknown,
+  opts: { kind?: InboxKind | undefined; images?: boolean | undefined } = {},
+): InboundJudgeVerdict {
   if (answers === null || typeof answers !== "object" || Array.isArray(answers)) {
     throw new JudgeError("parse_error", "no answers object");
   }
   const map = answers as Record<string, unknown>;
-  let injection = noulOf(map, "is_injection");
+  const person = opts.kind === "human";
+  let injection = person ? 0 : noulOf(map, "is_injection");
   if (injection === null) throw new JudgeError("parse_error", "no is_injection noul");
+  if (person && noulOf(map, "is_phishing") === null) {
+    throw new JudgeError("parse_error", "no is_phishing noul");
+  }
   const { judge, limits } = abuseRules();
   const { strongNoul, reasonNoul } = limits.inbound;
   const strong = (key: string, at = strongNoul) => (noulOf(map, key) ?? 0) >= at;
@@ -72,18 +104,33 @@ export function composeInboundVerdict(answers: unknown): InboundJudgeVerdict {
   }
   let phishing = noulOf(map, "is_phishing") ?? 0;
   if (strong("credential_lure")) phishing = Math.max(phishing, strongNoul);
+  const reasons = judge.inbound.reasonKeys.filter((key) => (noulOf(map, key) ?? 0) >= reasonNoul);
+  // Image answers count only on a call that asked them: an unanswered key is no finding.
+  const vision = judge.vision;
+  const limit = vision.limit;
+  if (opts.images && limit !== undefined) {
+    const lure = (vision.holdKeys ?? []).some(
+      (key) => (noulOf(map, `${IMAGE_QUESTION_PREFIX}${key}`) ?? 0) >= limit,
+    );
+    if (lure) {
+      reasons.push(IMAGE_LURE_REASON);
+      phishing = Math.max(phishing, strongNoul);
+    }
+  }
   const score = (p: number) => Math.round(100 * p);
   return {
     injectionScore: score(injection),
     phishingScore: score(phishing),
     spamScore: score(noulOf(map, "is_spam") ?? 0),
-    reasons: judge.inbound.reasonKeys.filter((key) => (noulOf(map, key) ?? 0) >= reasonNoul),
+    reasons,
     category: choiceOf(map, "category"),
     language: choiceOf(map, "language") ?? "other",
   };
 }
 
 export interface InboundJudgeBlockInput {
+  /** Whose inbox: an agent's, or a person's. Absent reads as an agent's. */
+  kind?: InboxKind | undefined;
   teamName: string;
   /** The team's verified domains. */
   ownerDomains: string[];
@@ -98,6 +145,8 @@ export interface InboundJudgeBlockInput {
   attachments: { filename: string | null; contentType: string }[];
   /** RFC 3834 reason, or null. */
   automated: string | null;
+  /** What was read from its images and files, when ABUSE_VISION reads received mail. */
+  media?: MediaFindings | undefined;
 }
 
 /**
@@ -141,7 +190,7 @@ export function buildInboundJudgeBlock(input: InboundJudgeBlockInput): string {
     .join(", ");
   const auth = input.authentication;
   const lines = [
-    `Inbox: agent inbox of team "${oneLine(input.teamName)}"`,
+    `Inbox: ${input.kind === "human" ? "a person's inbox" : "agent inbox"} of team "${oneLine(input.teamName)}"`,
     `Owner domains: ${input.ownerDomains.map(oneLine).join(", ") || "(none)"}`,
     `From: ${oneLine(input.fromName ? `${input.fromName} <${input.from}>` : input.from)}`,
     `Sender authentication: ${input.tier} (SPF ${oneLine(auth.spf)}, DKIM ${oneLine(auth.dkim)}, DMARC ${oneLine(auth.dmarc)})`,
@@ -176,6 +225,10 @@ export function buildInboundJudgeBlock(input: InboundJudgeBlockInput): string {
     `Attachments: ${attachments || "(none)"}`,
     `Hidden characters count: ${hiddenCharCount(stripped, preview) + read.hiddenText.invisible_chars + (plainShown ? countInvisible(plain) : 0)}`,
     `Automated: ${input.automated ?? "no"}`,
+    ...renderMediaLines(input.media, {
+      redact: redacted,
+      target: (href) => destinationName(href, resolveTextUrl(href)),
+    }),
   );
   return lines.join("\n");
 }

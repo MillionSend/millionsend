@@ -33,6 +33,12 @@ export type ScreeningVerdict = (typeof SCREENING_VERDICTS)[number];
 export const QUARANTINE_REASONS = schema.inboxQuarantineReasonEnum.enumValues;
 export type QuarantineReason = (typeof QUARANTINE_REASONS)[number];
 
+export const INBOX_WARNINGS = schema.inboxWarningEnum.enumValues;
+export type InboxWarning = (typeof INBOX_WARNINGS)[number];
+
+export const INBOX_FLAG_ACTIONS = schema.inboxFlagActionEnum.enumValues;
+export type InboxFlagAction = (typeof INBOX_FLAG_ACTIONS)[number];
+
 export type DraftType = (typeof schema.inboxDraftTypeEnum.enumValues)[number];
 export type DraftStatus = (typeof schema.inboxDraftStatusEnum.enumValues)[number];
 export type SpamVerdict = (typeof schema.receivedSpamVerdictEnum.enumValues)[number];
@@ -156,6 +162,8 @@ export interface ScreeningWire {
   injection_score: number | null;
   phishing_score: number | null;
   hidden_text_removed: boolean;
+  /** Why a people's inbox delivered this flagged message with a warning instead of holding it; null otherwise. */
+  warning: InboxWarning | null;
 }
 
 export interface ThreadEmailAttachmentWire {

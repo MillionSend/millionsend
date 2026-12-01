@@ -7,6 +7,7 @@ import {
   EnvKeyring,
   encryptEmailBody,
   openMediaReview,
+  parseReceivedMetadata,
   purgedEmailBodyColumns,
   UNNAMED_ATTACHMENT,
 } from "@millionsend/core";
@@ -22,6 +23,7 @@ import {
   type MediaReadDeps,
   prepareImage,
   readMediaForJudge,
+  receivedMediaReader,
   saveMediaReview,
 } from "../src/media/read.js";
 import {
@@ -580,5 +582,47 @@ describe("saveMediaReview", () => {
     await saveMediaReview(db, keyring, { id, teamId }, review);
     const [still] = await db.select().from(schema.emails).where(eq(schema.emails.id, id));
     expect(still?.media).toBeNull();
+  });
+});
+
+describe("receivedMediaReader", () => {
+  it("reads a received message's inline images and attached files, never fetching a remote image", async () => {
+    const boundary = "b1";
+    const raw = Buffer.from(
+      [
+        "From: Bank <alerts@bank-login.example>",
+        "To: ana@team.example",
+        "Subject: Verify",
+        "MIME-Version: 1.0",
+        `Content-Type: multipart/mixed; boundary="${boundary}"`,
+        "",
+        `--${boundary}`,
+        "Content-Type: text/html; charset=utf-8",
+        "",
+        `<p>Verify now</p><img src="https://tracker.example/open.png"><img src="ht&#9;tps://tracker.example/t.png"><img src="ht&#10;tps://tracker.example/n.png"><img src="&#1;https://tracker.example/c.png"><img src="${QR_DATA_URI}">`,
+        `--${boundary}`,
+        'Content-Type: application/pdf; name="Fatura.pdf"',
+        'Content-Disposition: attachment; filename="Fatura.pdf"',
+        "Content-Transfer-Encoding: base64",
+        "",
+        fixture("lure.pdf").toString("base64"),
+        `--${boundary}--`,
+        "",
+      ].join("\r\n"),
+    );
+    const vision = fakeReader((count) => ({
+      status: "ok",
+      reports: Array.from({ length: count }, () => report()),
+    }));
+    const fetchImage = vi.fn(async () => ({ bytes: fixture("qr.png"), contentType: "image/png" }));
+    const read = await receivedMediaReader(deps(vision, { fetchImage }))(
+      raw,
+      await parseReceivedMetadata(raw),
+    );
+    expect(fetchImage).not.toHaveBeenCalled();
+    expect(read?.findings.imageText.map((entry) => entry.label)).toEqual(
+      expect.arrayContaining(["image 1, inline", "attachment Fatura.pdf page 2"]),
+    );
+    expect(read?.findings.files.map((file) => file.filename)).toEqual(["Fatura.pdf"]);
   });
 });

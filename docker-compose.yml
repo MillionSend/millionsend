@@ -122,6 +122,15 @@ services:
     # clamd keeps its signatures in memory; ClamAV recommends 4 GiB of RAM. No
     # host port: clamd's protocol has neither authentication nor encryption.
     profiles: ["clamav"]
+    environment:
+      # The image writes CLAMD_CONF_<Option> into clamd.conf. Off, clamd swaps
+      # in the day's new signatures by pausing scans for the reload instead of
+      # holding two copies in memory at once (ClamAV: ~1.2 GiB vs ~2.4 GiB).
+      CLAMD_CONF_ConcurrentDatabaseReload: "no"
+    # One copy for clamd plus, briefly, the one freshclam loads to test each
+    # download. Past it the container is killed and restarts; meanwhile mail
+    # is delivered as processing_failed, risky attachments held by policy.
+    mem_limit: 3g
     volumes:
       # Without it, every restart downloads the whole signature set again.
       - clamav-db:/var/lib/clamav

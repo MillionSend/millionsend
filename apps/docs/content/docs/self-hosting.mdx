@@ -239,6 +239,7 @@ itself, so set those only for an MX on another host.
 | `MX_INGEST_SECRET` | Bearer secret the MX presents to the API, at least 32 characters (`openssl rand -hex 32`). Set it together with `RECEIVING_MX_HOST`: the app refuses to boot with only one of the two. The MX process needs the same value. |
 | `SHARED_INBOX_DOMAIN` | Optional domain for inboxes that need no DNS: each team gets a subdomain of it (see [Shared inbox domain](#shared-inbox-domain)). Its MX and wildcard MX must point at `RECEIVING_MX_HOST`, and an SES identity for it must exist in the default region. Needs `RECEIVING_MX_HOST`; unset hides the shared domain. What its addresses may send is set by `SHARED_INBOX_SEND`, `SHARED_INBOX_OPEN`, `SHARED_INBOX_TENANTS` and `SHARED_INBOX_TEAM_DAILY_CAP`, described there. |
 | `CLAMAV_HOST` | Optional clamd that scans every received message and every outgoing attachment, as `host[:port]` (port `3310` by default), e.g. `clamav:3310` for the compose service (see [Virus scanning](#virus-scanning)). Unset, nothing is scanned. |
+| `UNSCANNED_ATTACHMENTS` | What received mail no virus scan cleared does when it carries an executable, a script, a macro-enabled Office file, an archive holding one, or an archive whose contents can't all be listed: `hold_agents` (default: quarantined in agent inboxes, marked suspicious in people's), `hold` (quarantined everywhere) or `deliver` (marked suspicious only). See [When nothing scans](#when-nothing-scans). |
 | `MX_INGEST_URL` | MX process: your API's origin plus `/internal/mx` (e.g. `https://api.example.com/internal/mx`). |
 | `MX_HOSTNAME` | MX process: the name in its greeting and EHLO, normally the same as `RECEIVING_MX_HOST`. |
 | `MX_PORT` | MX process: listen port (default `2525`). Publish host port 25 to it. |
@@ -753,14 +754,73 @@ published for amd64 and arm64 (the Alpine-based `clamav/clamav` image is
 amd64 only). It keeps its signatures up to date by itself in the `clamav-db`
 volume. clamd listens on port 3310 inside the compose network only: its
 protocol has no authentication or encryption, so never publish the port.
-Give the host room: clamd keeps its signatures in memory, over 1 GiB and
-about twice that for a moment while it reloads them each day, and ClamAV
-recommends 4 GiB of RAM for it. After each start it takes up to a minute to
-load them.
+After each start it takes up to a minute to load its signatures.
 
-A clamd elsewhere works too, on a private network:
-`CLAMAV_HOST=scanner.internal:3310`. Messages are streamed to it with clamd's
-`INSTREAM` command, so its `StreamMaxLength` must be at least 40 MB.
+#### Memory
+
+These are ClamAV's published figures
+([ClamAV in Docker](https://docs.clamav.net/manual/Installing/Docker.html)),
+not measurements of this stack: loading the signatures takes upwards of
+1.2 GiB, a daily reload with the default `ConcurrentDatabaseReload yes`
+briefly upwards of 2.4 GiB, and ClamAV asks for at least 3 GiB, 4 GiB
+preferred (2 GiB "may be insufficient").
+
+The service sets `ConcurrentDatabaseReload no`
+(`CLAMD_CONF_ConcurrentDatabaseReload`, which the image writes into
+clamd.conf), so clamd keeps one copy and pauses scans while it reloads; a
+scan that waits past 30 seconds is `processing_failed`. freshclam still
+loads each new download once to test it, so the service is capped at
+`mem_limit: 3g`: plan for about 3 GiB on top of the rest of the stack.
+`FRESHCLAM_CONF_TestDatabases: "no"` saves that test load, at the risk
+ClamAV warns of: a broken download is kept. The limit is unmeasured: if
+`docker compose ps` shows the container restarting around the daily update,
+the two copies passed it, so raise `mem_limit` or turn the test load off.
+
+#### A scanner on another host
+
+`CLAMAV_HOST=host:port` (port 3310 by default) points at any clamd.
+Messages are streamed to it with clamd's `INSTREAM` command, so its
+`StreamMaxLength` must be at least 40 MB. clamd's protocol has no
+authentication and no encryption: whoever reaches the port can make it scan,
+and every message crosses in clear. Never publish it to the internet; reach
+it one of two ways.
+
+**A private network.** WireGuard or Tailscale between the two hosts, clamd's
+`TCPAddr` bound to the tunnel's address, and a firewall rule that lets only
+this host in: `CLAMAV_HOST=10.0.0.2:3310`, the scanner's tunnel address.
+
+**A TLS tunnel.** stunnel on both ends, each checking the other's
+certificate. On the scanner, clamd listens on `127.0.0.1:3310` and stunnel
+takes TLS on 3311, firewalled to this host's address:
+
+```ini
+; scanner: /etc/stunnel/clamd.conf
+[clamd]
+accept = 0.0.0.0:3311
+connect = 127.0.0.1:3310
+cert = /etc/stunnel/scanner.pem
+key = /etc/stunnel/scanner.key
+CAfile = /etc/stunnel/client-ca.pem
+verifyChain = yes
+```
+
+On this host, stunnel opens the tunnel and the API connects to its local end:
+`CLAMAV_HOST=127.0.0.1:3310`, or the stunnel container's name under compose.
+
+```ini
+; this host: /etc/stunnel/clamd.conf
+[clamd]
+client = yes
+accept = 127.0.0.1:3310
+connect = scanner.example.com:3311
+cert = /etc/stunnel/client.pem
+key = /etc/stunnel/client.key
+CAfile = /etc/stunnel/scanner-ca.pem
+verifyChain = yes
+checkHost = scanner.example.com
+```
+
+#### When nothing scans
 
 When clamd can't answer (stopped, still loading, slower than 30 seconds),
 received mail is delivered with `virus_verdict: "processing_failed"` and a
@@ -770,23 +830,53 @@ attachments is never sent unscanned: it stays queued and is retried with
 backoff, and fails with `retries_exhausted` if clamd is still down once its
 retries run out, one and a half to three hours later. Mail without attachments isn't affected.
 
-### Screening agent inboxes
+Without `CLAMAV_HOST`, `virus_verdict` is `null`, which means not scanned:
+the dashboard marks such mail, and each of its attachments, "Not scanned".
+Mail no scan cleared (`null` or `processing_failed`) that carries an
+executable or script (by name, declared type or content), a macro-enabled
+Office file, or an archive holding either follows `UNSCANNED_ATTACHMENTS`.
+Only a ZIP's own file list is read, so an archive whose contents can't all
+be listed counts too: RAR, 7z, tar, a ZIP inside a ZIP, and an encrypted,
+oversized or broken ZIP.
 
-Agent inboxes [screen](/concepts/agent-safety#prompt-injection-screening)
-mail from outside senders for prompt injection with the
-[content monitoring](#content-monitoring-optional) judge: with
+| Value | Agent inboxes | People's inboxes |
+| --- | --- | --- |
+| `hold_agents` (default) | Quarantined as `risky_attachment` | Delivered, marked suspicious |
+| `hold` | Quarantined as `risky_attachment` | Quarantined as `risky_attachment` |
+| `deliver` | Delivered, marked suspicious | Delivered, marked suspicious |
+
+An agent can't judge a file, and a person can. Only a person releases such a
+hold, in the dashboard; in an agent inbox that screens, the release asks the
+judge first. Catch-all mail, which reaches no inbox, is never held for it,
+and stripping the files to deliver the rest is not offered.
+
+### Screening received mail
+
+Inboxes [screen](/concepts/agent-safety#prompt-injection-screening) mail from
+outside senders with the [content monitoring](#content-monitoring-optional)
+judge: agent inboxes for prompt injection and phishing, people's inboxes
+([on by default](/concepts/agent-safety#peoples-inboxes)) for phishing. With
 `ABUSE_JUDGE=typesafe` screening runs, and with the judge off inboxes decide
 by their rules alone. It counts apart from content monitoring, under the same
 `MONITOR_TEAM_DAILY_CAP` and `MONITOR_INSTANCE_DAILY_CAP` values, plus 200
-messages per inbox per day; past any of them, mail that needs screening is
-quarantined rather than delivered unscreened. Its verdicts never touch a
-team's risk or hold its sending.
+messages per inbox per day. People's inboxes spend at most half of the team
+and instance values, so their mail never uses up what agent inboxes screen
+with. Past any cap, mail that needs screening is quarantined rather than
+delivered unscreened, except in a people's inbox that warns, which delivers
+it as its rules say, marked suspicious. Its verdicts never touch a team's
+risk or hold its sending.
 
 Each screened message sends TypeSafe the sender and its authentication
 results, the subject and visible text with codes masked and addresses cut to
 their domain, the hidden text that was removed, the links' text and domains
-(never fetched) and the attachment names. That is third parties' mail to your
-users: list it in your privacy notice before turning the judge on.
+(never fetched) and the attachment names. With image reading (`ABUSE_VISION`,
+under content monitoring) configured, the review also reads the message's inline and attached images
+and its attached documents: the images go to the reader (Bedrock, or
+TypeSafe with `ABUSE_VISION=typesafe`) and what it read goes to the judge;
+remote images are never fetched. That is third parties' mail to your users,
+and since people's inboxes are screened by default, much more of it than
+agent mail alone: list it in your privacy notice before turning the judge on,
+or before upgrading an instance that already runs one.
 
 ## Documentation site
 

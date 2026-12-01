@@ -76,6 +76,7 @@ describe("a received email's events strip", () => {
     reasons: [],
     injectionScore: null,
     phishingScore: null,
+    warning: null,
     deliveredAt: at(1200),
     quarantinedAt: null,
     releasedAt: null,
@@ -285,7 +286,8 @@ describe("the All received list", () => {
       { ...row, id: "s", spamVerdict: "fail", suspicious: true },
       { ...row, id: "x", suspicious: true },
       { ...row, id: "u", virusVerdict: "processing_failed" },
-      { ...row, id: "c" },
+      { ...row, id: "n" },
+      { ...row, id: "c", attachmentCount: 0 },
     ]);
     for (const label of [
       "Virus",
@@ -294,6 +296,7 @@ describe("the All received list", () => {
       "Spam",
       "Suspicious",
       "Not scanned (scanner unavailable)",
+      "Not scanned (no virus scanner configured)",
       "Clean",
     ]) {
       expect(
@@ -309,8 +312,8 @@ describe("the All received list", () => {
     // Spam is a warning, not an alarm, on the tile as on the badge.
     expect(html).toMatch(/aria-label="Spam" style="[^"]*color:var\(--ms-warn\)/);
     expect(html).toMatch(/aria-label="Virus" style="[^"]*color:var\(--ms-danger\)/);
-    // No virus verdict at all is no scanner, which reads as clean: no badge.
-    expect(html.match(/class="ms-badge /g)).toHaveLength(6);
+    // No scanner reads as not scanned where files came, and as clean, with no badge, where none did.
+    expect(html.match(/class="ms-badge /g)).toHaveLength(7);
     expect(tile(html, "Clean")).toContain('viewBox="0 0 16 16"');
   });
 

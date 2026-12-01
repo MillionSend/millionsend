@@ -105,6 +105,11 @@ const STATE_VIEW: Record<
     tip: "virus.processing_failed",
     badge: "virus.none",
   },
+  not_scanned: {
+    glyph: <ShieldHalfIcon {...LEAD_GLYPH} />,
+    tip: "virus.noScanner",
+    badge: "virus.none",
+  },
   clean: { glyph: <EnvelopeGlyph />, tip: "received.verdict.clean", badge: null },
 };
 

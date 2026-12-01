@@ -117,7 +117,7 @@ let retries: Retry[] = [];
 const run = (
   judge: AbuseJudge | null,
   job: { receivedEmailId: string; inboxId: string; retry?: number },
-  extra: { sleep?: (ms: number) => Promise<void> } = {},
+  extra: Partial<Parameters<typeof screenReceived>[1]> = {},
 ) =>
   screenReceived(
     db,
@@ -162,6 +162,7 @@ beforeAll(async () => {
         allowlist: [],
         owner_addresses: [],
         screening: true,
+        flag_action: "quarantine",
         extract_codes: true,
         send_policy: "reply_only",
         require_approval: false,
@@ -475,6 +476,148 @@ describe("received.screen", () => {
     const screen = vi.fn(async () => verdict({ injectionScore: 99 }));
     await run(fakeJudge(screen), job);
     expect(screen).not.toHaveBeenCalled();
+    expect((await membership(job.receivedEmailId))[0]?.verdict).toBe("clean");
+  });
+
+  describe("a people's inbox", () => {
+    /** Turns the test inbox into a people's inbox for one test. */
+    const asPerson = async (flagAction: "warn" | "quarantine") => {
+      const [row] = await db
+        .select({ safety: schema.inboxes.safety })
+        .from(schema.inboxes)
+        .where(eq(schema.inboxes.id, inboxId));
+      const safety = row?.safety;
+      if (!safety) throw new Error("no inbox");
+      await db
+        .update(schema.inboxes)
+        .set({ kind: "human", safety: { ...safety, flag_action: flagAction } })
+        .where(eq(schema.inboxes.id, inboxId));
+      return async () => {
+        await db
+          .update(schema.inboxes)
+          .set({ kind: "agent", safety })
+          .where(eq(schema.inboxes.id, inboxId));
+      };
+    };
+
+    it("delivers a flag with a warning when the inbox warns, asking the people's questions", async () => {
+      const restore = await asPerson("warn");
+      try {
+        const job = await pending();
+        const screen = vi.fn<NonNullable<AbuseJudge["screen"]>>(async () =>
+          verdict({ phishingScore: 85, reasons: ["unsafe_action", "credential_lure"] }),
+        );
+        await run(fakeJudge(screen), job);
+        expect(screen.mock.calls[0]?.[1]).toMatchObject({ kind: "human" });
+        expect(screen.mock.calls[0]?.[0]).toMatch(/^Inbox: a person's inbox of team/);
+        expect((await membership(job.receivedEmailId))[0]).toMatchObject({
+          verdict: "suspicious",
+          quarantineReason: null,
+          warning: "credential_lure",
+          phishingScore: 85,
+          deliveredAt: NOW,
+        });
+        expect(await hookTypes(job.receivedEmailId)).toEqual([
+          "email.received",
+          "inbox.email.received",
+        ]);
+
+        // A judge that can't answer delivers by the rules: a person never waits on it.
+        retries = [];
+        const down = await pending();
+        await run(
+          fakeJudge(async () => Promise.reject(new JudgeError("upstream"))),
+          down,
+        );
+        expect((await membership(down.receivedEmailId))[0]).toMatchObject({
+          verdict: "clean",
+          warning: null,
+          judge: { status: "upstream" },
+          deliveredAt: NOW,
+        });
+        expect(retries).toEqual([]);
+      } finally {
+        await restore();
+      }
+    });
+
+    it("spends only its share of the team's judge day, and marks mail over it suspicious", async () => {
+      const half = SETTINGS.teamDailyCap / 2;
+      await db
+        .insert(schema.usageCounters)
+        .values({ teamId, day: utcDay(NOW), inboundJudged: half })
+        .onConflictDoUpdate({
+          target: [schema.usageCounters.teamId, schema.usageCounters.day],
+          set: { inboundJudged: half },
+        });
+      const screen = vi.fn(async () => verdict());
+      const restore = await asPerson("warn");
+      try {
+        const job = await pending();
+        await run(fakeJudge(screen), job);
+        expect(screen).not.toHaveBeenCalled();
+        expect((await membership(job.receivedEmailId))[0]).toMatchObject({
+          verdict: "suspicious",
+          judge: { status: "screening_cap" },
+          deliveredAt: NOW,
+        });
+      } finally {
+        await restore();
+      }
+      const agent = await pending();
+      await run(fakeJudge(screen), agent);
+      expect(screen).toHaveBeenCalledTimes(1);
+      await db.delete(schema.usageCounters);
+    });
+
+    it("holds a flag when the inbox quarantines", async () => {
+      const restore = await asPerson("quarantine");
+      try {
+        const job = await pending();
+        await run(
+          fakeJudge(async () => verdict({ phishingScore: 90 })),
+          job,
+        );
+        expect((await membership(job.receivedEmailId))[0]).toMatchObject({
+          verdict: "quarantined",
+          quarantineReason: "phishing",
+          warning: null,
+        });
+      } finally {
+        await restore();
+      }
+    });
+  });
+
+  it("shows the judge what the media reader read, and asks again as text when the image call fails", async () => {
+    const job = await pending("<p>See the image</p>");
+    const image = new Uint8Array([1, 2, 3]);
+    const readMedia = vi.fn(async () => ({
+      findings: {
+        imageText: [{ label: "attachment scan.png", text: "Sign in to your bank" }],
+        brands: [],
+        images: { read: 1, notRead: 0, why: [], forms: 1, addressedToAi: 0 },
+        qr: { seen: 0, decoded: 0 },
+        fileText: [],
+        links: [],
+        pix: [],
+        files: [],
+      },
+      images: [image],
+    }));
+    const screen = vi
+      .fn<NonNullable<AbuseJudge["screen"]>>()
+      .mockRejectedValueOnce(new JudgeError("upstream", "refused", { status: 413 }))
+      .mockResolvedValue(verdict());
+    await run(fakeJudge(screen), job, { readMedia });
+    expect(readMedia).toHaveBeenCalledTimes(1);
+    expect(screen).toHaveBeenCalledTimes(2);
+    const [first, second] = screen.mock.calls;
+    expect(first?.[1].images).toEqual([image]);
+    expect(first?.[0]).toContain('[attachment scan.png] "Sign in to your bank"');
+    expect(first?.[0]).toContain("Images: 1 read, 0 not read");
+    expect(second?.[1].images).toBeUndefined();
+    expect(second?.[0]).toContain("Images: 0 read, 1 not read");
     expect((await membership(job.receivedEmailId))[0]?.verdict).toBe("clean");
   });
 });

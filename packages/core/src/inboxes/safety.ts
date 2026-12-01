@@ -58,6 +58,7 @@ export const inboxSafetySchema = z.strictObject({
   allowlist: z.array(allowlistEntry).max(INBOX_ALLOWLIST_MAX).transform(dedupe),
   owner_addresses: z.array(address).max(INBOX_OWNER_ADDRESSES_MAX).transform(dedupe),
   screening: z.boolean(),
+  flag_action: z.enum(["warn", "quarantine"]),
   extract_codes: z.boolean(),
   send_policy: z.enum(["reply_only", "allowlist", "open"]),
   require_approval: z.boolean(),
@@ -69,14 +70,23 @@ export const inboxSafetySchema = z.strictObject({
 /** A PATCH body: any subset of the fields, merged over the stored object before safetyProblem. */
 export const inboxSafetyPatchSchema = inboxSafetySchema.partial();
 
-/** What a new inbox gets: agents locked down, people's mailboxes open to anyone. */
-export function defaultSafety(kind: InboxKind, shared: boolean): InboxSafety {
+/**
+ * What a new inbox gets: agents locked down, people's mailboxes open to
+ * anyone with strangers' mail screened. A flag holds an agent's mail; a
+ * people's inbox does what the team's default says (teams.inbox_flag_action).
+ */
+export function defaultSafety(
+  kind: InboxKind,
+  shared: boolean,
+  teamFlagAction: InboxSafety["flag_action"] = "warn",
+): InboxSafety {
   const agent = kind === "agent";
   return {
     accept_from: agent ? "verified" : "anyone",
     allowlist: [],
     owner_addresses: [],
-    screening: agent,
+    screening: true,
+    flag_action: agent ? "quarantine" : teamFlagAction,
     extract_codes: true,
     send_policy: agent || shared ? "reply_only" : "open",
     require_approval: false,
@@ -118,8 +128,8 @@ export function safetyProblem(
       ? 'send_policy "open" is not available to a new team yet'
       : 'send_policy "open" is not available to a new team yet; use "allowlist" for now';
   }
-  if (s.screening && ctx.kind !== "agent") {
-    return "screening is available on agent inboxes only";
+  if (s.flag_action === "warn" && ctx.kind === "agent") {
+    return "flag_action \"warn\" is available on people's inboxes only: an agent can't weigh a warning";
   }
   // The shared domain is every team's: it forwards only to addresses a member proved.
   const owners = new Set([

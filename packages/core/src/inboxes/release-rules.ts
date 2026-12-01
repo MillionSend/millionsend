@@ -17,6 +17,7 @@ export const CONTENT_HOLDS: readonly QuarantineReason[] = [
   "phishing",
   "virus",
   "failed_auth",
+  "risky_attachment",
 ];
 
 /** Holds made before the judge read the message: releasing one asks the judge first. */
@@ -24,6 +25,7 @@ export const SCREENED_ON_RELEASE: readonly QuarantineReason[] = [
   "not_allowlisted",
   "unauthenticated_sender",
   "failed_auth",
+  "risky_attachment",
 ];
 
 /** Holds for what the judge or the virus scan found in the message: a release never screens one again. */

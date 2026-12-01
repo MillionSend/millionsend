@@ -1,6 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import {
   INBOX_ALLOWLIST_MAX,
+  INBOX_FLAG_ACTIONS,
   INBOX_FORWARD_TO_MAX,
   INBOX_KINDS,
   INBOX_OWNER_ADDRESSES_MAX,
@@ -14,7 +15,7 @@ import {
   type ThreadFolder,
 } from "@millionsend/core";
 import { INBOX_NAME_MAX } from "@millionsend/core/inbox-username";
-import { AFTER_CURSOR_DESCRIPTION, BEFORE_CURSOR_DESCRIPTION } from "../schemas.js";
+import { AFTER_CURSOR_DESCRIPTION, BEFORE_CURSOR_DESCRIPTION, warningSchema } from "../schemas.js";
 
 /**
  * Resend's Inboxes beta (/inboxes/**), plus MillionSend's extension keys.
@@ -49,7 +50,16 @@ const safetyFields = {
     .array(z.string())
     .max(INBOX_OWNER_ADDRESSES_MAX)
     .describe("Owners besides the team members' login addresses; ignored on the shared domain"),
-  screening: z.boolean().describe("Score external mail for prompt injection (agent inboxes only)"),
+  screening: z
+    .boolean()
+    .describe(
+      "Screen mail from strangers (not team members, known correspondents or the allowlist) with the inbound judge: prompt injection and phishing on agent inboxes, phishing on people's inboxes. On by default",
+    ),
+  flag_action: z
+    .enum(INBOX_FLAG_ACTIONS)
+    .describe(
+      "What a flag from the judge does: quarantine holds the message; warn (people's inboxes only, their default) delivers it marked suspicious, with screening.warning saying why. A new people's inbox starts with the team's default",
+    ),
   extract_codes: z.boolean().describe("Expose extracted codes and sign-in links"),
   send_policy: z
     .enum(["reply_only", "allowlist", "open"])
@@ -79,6 +89,7 @@ export const inboxSafetyPatchBodySchema = z
     allowlist: safetyFields.allowlist.optional(),
     owner_addresses: safetyFields.owner_addresses.optional(),
     screening: safetyFields.screening.optional(),
+    flag_action: safetyFields.flag_action.optional(),
     extract_codes: safetyFields.extract_codes.optional(),
     send_policy: safetyFields.send_policy.optional(),
     require_approval: safetyFields.require_approval.optional(),
@@ -376,6 +387,7 @@ const screeningSchema = z.object({
   injection_score: z.number().int().nullable(),
   phishing_score: z.number().int().nullable(),
   hidden_text_removed: z.boolean(),
+  warning: warningSchema,
 });
 
 export const threadEmailSchema = z
@@ -389,7 +401,10 @@ export const threadEmailSchema = z
         .describe("MillionSend extension: hidden text, quotes and signature removed"),
       screening: screeningSchema,
       spam_verdict: z.enum(["pass", "gray", "fail"]).nullable(),
-      virus_verdict: z.enum(["pass", "fail", "processing_failed"]).nullable(),
+      virus_verdict: z
+        .enum(["pass", "fail", "processing_failed"])
+        .nullable()
+        .describe("clamd's verdict; null means not scanned (no virus scanner configured)"),
     }),
     z.object({
       ...threadEmailFields,

@@ -13,9 +13,11 @@ import {
   MailParser,
   simpleParser,
 } from "mailparser";
+import { riskyUnscanned } from "../attachment-policy.js";
 import { createSemaphore } from "../concurrency.js";
 import {
   decryptPayload,
+  type EmailAttachment,
   type EncryptedBody,
   type EnvelopeOwner,
   encryptPayload,
@@ -25,6 +27,7 @@ import {
 import type { Keyring } from "../crypto/keyring.js";
 import { dropInvisible, visibleLine } from "../customer-text.js";
 import type {
+  InboxWarning,
   QuarantineReason,
   ScreeningVerdict,
   ScreeningWire,
@@ -69,6 +72,8 @@ export interface ReceivedAttachment {
   contentDisposition: "inline" | "attachment" | null;
   /** Content-ID without its angle brackets: what `cid:` references in the HTML name. */
   contentId: string | null;
+  /** attachment-policy's riskyUnscanned held; absent otherwise, and on rows stored before it was recorded. */
+  risky?: true | undefined;
 }
 
 /**
@@ -180,15 +185,18 @@ interface Walk {
   attachments: Omit<ReceivedAttachment, "id">[];
   /** The bytes of the attachment at the requested index, when one was asked for. */
   captured: Buffer | null;
+  /** Every attachment's bytes by index, when all were asked for. */
+  files: Buffer[];
   html: string | null;
   text: string | null;
 }
 
 /**
  * One streaming pass over a message: headers and every attachment's
- * metadata, buffering at most the one attachment asked for.
+ * metadata, buffering at most the one attachment asked for, or all of them.
+ * With `assess`, each attachment is also buffered in turn and its risk recorded.
  */
-function walk(raw: Buffer, captureIndex?: number): Promise<Walk> {
+function walk(raw: Buffer, captureIndex?: number | "all", assess = false): Promise<Walk> {
   return new Promise((resolve, reject) => {
     const parser = new MailParser({ ...TEXT_ONLY, skipImageLinks: true });
     const result: Walk = {
@@ -196,6 +204,7 @@ function walk(raw: Buffer, captureIndex?: number): Promise<Walk> {
       headerLines: [],
       attachments: [],
       captured: null,
+      files: [],
       html: null,
       text: null,
     };
@@ -219,13 +228,24 @@ function walk(raw: Buffer, captureIndex?: number): Promise<Walk> {
       if (data.type !== "attachment") return;
       const entry = attachmentEntry(data, result.attachments.length);
       result.attachments.push(entry);
+      const keep = assess || captureIndex === "all" || entry.index === captureIndex;
       const chunks: Buffer[] = [];
       data.content.on("data", (chunk: Buffer) => {
         entry.size += chunk.length;
-        if (entry.index === captureIndex) chunks.push(chunk);
+        if (keep) chunks.push(chunk);
       });
       data.content.on("end", () => {
-        if (entry.index === captureIndex) result.captured = Buffer.concat(chunks);
+        const bytes = keep ? Buffer.concat(chunks) : null;
+        if (entry.index === captureIndex) result.captured = bytes;
+        if (captureIndex === "all" && bytes) result.files[entry.index] = bytes;
+        // The name and type as sent, before cleaning: a disguising control is itself the risk.
+        if (
+          assess &&
+          bytes &&
+          riskyUnscanned({ filename: data.filename, contentType: data.contentType, bytes })
+        ) {
+          entry.risky = true;
+        }
         data.release();
       });
     });
@@ -315,7 +335,9 @@ function displayName(value: unknown): string {
  */
 export async function parseReceivedMetadata(raw: Buffer): Promise<ReceivedMetadata> {
   try {
-    const { headers, headerLines, attachments, html, text } = await parseSlot(() => walk(raw));
+    const { headers, headerLines, attachments, html, text } = await parseSlot(() =>
+      walk(raw, undefined, true),
+    );
     const lines = (key: string) =>
       headerLines.filter((l) => l.key === key).map((l) => lineValue(l.line));
     const inReplyTo = lines("in-reply-to").join(" ").match(MSG_ID)?.[0] ?? null;
@@ -452,6 +474,23 @@ export async function openReceivedAttachments(
     kind: "received_attachments",
   });
   return JSON.parse(plaintext.toString("utf8")) as ReceivedAttachment[];
+}
+
+/** Every attachment of a raw message with its bytes, as the judge's media read takes files. */
+export async function receivedFiles(raw: Buffer): Promise<EmailAttachment[]> {
+  const { attachments, files } = await parseSlot(() => walk(raw, "all"));
+  return attachments.flatMap((a) => {
+    const bytes = files[a.index];
+    if (!bytes) return [];
+    return [
+      {
+        filename: a.filename ?? undefined,
+        content: bytes.toString("base64"),
+        contentType: a.contentType,
+        contentId: a.contentId ?? undefined,
+      },
+    ];
+  });
 }
 
 /**
@@ -816,6 +855,7 @@ export interface ReceivedMembershipView {
   reasons: string[];
   injectionScore: number | null;
   phishingScore: number | null;
+  warning: InboxWarning | null;
   readAt: Date | null;
   deliveredAt: Date | null;
   /** Its inbox serves codes and links (safety.extract_codes). */
@@ -842,6 +882,7 @@ export async function receivedMemberships(
       reasons: m.reasons,
       injectionScore: m.injectionScore,
       phishingScore: m.phishingScore,
+      warning: m.warning,
       readAt: m.readAt,
       deliveredAt: m.deliveredAt,
       safety: i.safety,
@@ -1002,6 +1043,7 @@ export async function receivedDetailExtras(
         injection_score: null,
         phishing_score: null,
         hidden_text_removed: hiddenTextRemoved(row.hiddenText),
+        warning: null,
       };
   const extracted = await openReceivedExtracted(row, keyring);
   const delivered = chosen

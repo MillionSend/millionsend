@@ -143,7 +143,7 @@ export const VISIBLE_TEXT_LABEL = "Visible text:";
  * address's: on outbound mail it is a developer's own build, while to an
  * agent reading received mail it can be the very thing a lure points at.
  */
-function destinationName(raw: string, link: ResolvedLink, markLocal = false): string {
+export function destinationName(raw: string, link: ResolvedLink, markLocal = false): string {
   if (link.url) {
     const host = new URL(link.url).hostname;
     const name = registrableDomain(host);

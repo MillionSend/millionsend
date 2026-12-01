@@ -143,6 +143,7 @@ import {
   sharedTenantResolver,
   syncTenants,
 } from "./handlers/tenants.js";
+import { receivedMediaReader } from "./media/read.js";
 import { mediaPool } from "./media/scan.js";
 import { createAbuseVision } from "./media/vision.js";
 import { createSesSender } from "./ses-sender.js";
@@ -938,6 +939,7 @@ await queue.work(
         enqueueWebhookDeliveries: enqueueWebhook,
         enqueueInboxForward: (p) => queue.enqueueInboxForward(p),
         enqueueRetry: (p, at) => queue.enqueueScreening(p, at),
+        readMedia: vision || judgeImages ? receivedMediaReader({ vision, judgeImages }) : undefined,
       },
       job,
     );

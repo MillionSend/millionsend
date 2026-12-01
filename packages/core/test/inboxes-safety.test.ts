@@ -18,18 +18,19 @@ const ctx = {
 
 describe("defaultSafety", () => {
   it.each([
-    ["agent", false, "verified", true, "reply_only", true, 200],
-    ["agent", true, "verified", true, "reply_only", true, 50],
-    ["human", false, "anyone", false, "open", false, null],
-    ["human", true, "anyone", false, "reply_only", false, 50],
+    ["agent", false, "verified", "quarantine", "reply_only", true, 200],
+    ["agent", true, "verified", "quarantine", "reply_only", true, 50],
+    ["human", false, "anyone", "warn", "open", false, null],
+    ["human", true, "anyone", "warn", "reply_only", false, 50],
   ] as const)(
     "%s inbox, shared %s",
-    (kind, shared, acceptFrom, screening, policy, privateCodes, cap) => {
+    (kind, shared, acceptFrom, flagAction, policy, privateCodes, cap) => {
       expect(defaultSafety(kind, shared)).toEqual({
         accept_from: acceptFrom,
         allowlist: [],
         owner_addresses: [],
-        screening,
+        screening: true,
+        flag_action: flagAction,
         extract_codes: true,
         send_policy: policy,
         require_approval: false,
@@ -128,11 +129,16 @@ describe("safetyProblem", () => {
     expect(safetyProblem(open, ctx)).toBeNull();
   });
 
-  it("screens agent inboxes only", () => {
+  it("screens any inbox, and warns instead of holding on people's inboxes only", () => {
     const human = { ...ctx, kind: "human" as const };
-    expect(safetyProblem({ ...defaultSafety("human", false), screening: true }, human)).toMatch(
-      /agent inboxes only/,
-    );
+    expect(safetyProblem({ ...defaultSafety("human", false), screening: true }, human)).toBeNull();
+    expect(
+      safetyProblem({ ...defaultSafety("human", false), flag_action: "quarantine" }, human),
+    ).toBeNull();
+    expect(safetyProblem({ ...agent, flag_action: "warn" }, ctx)).toMatch(/people's inboxes only/);
+    // A team that holds flags gives its new people's inboxes that default; agents always hold.
+    expect(defaultSafety("human", false, "quarantine").flag_action).toBe("quarantine");
+    expect(defaultSafety("agent", false, "warn").flag_action).toBe("quarantine");
   });
 
   it("forwards only to member logins and owner addresses", () => {

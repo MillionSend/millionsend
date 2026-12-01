@@ -560,14 +560,23 @@ describe("createInbox", () => {
     expect(openNew.ok ? null : openNew.error.message).toBe(
       'send_policy "open" is not available to a new team yet; use "allowlist" for now',
     );
-    const screenedHuman = await create(t.teamId, {
+    const warningAgent = await create(t.teamId, {
       email_address: `h2@${t.receiving}`,
-      kind: "human",
-      safety: { screening: true },
+      safety: { flag_action: "warn" },
     });
-    expect(screenedHuman.ok ? null : screenedHuman.error.message).toBe(
-      "screening is available on agent inboxes only",
+    expect(warningAgent.ok ? null : warningAgent.error.message).toMatch(
+      /^flag_action "warn" is available on people's inboxes only/,
     );
+    // A new people's inbox takes the team's flag default; an agent inbox always holds.
+    await db
+      .update(schema.teams)
+      .set({ inboxFlagAction: "quarantine" })
+      .where(eq(schema.teams.id, t.teamId));
+    const strict = await created(t.teamId, { email_address: `h3@${t.receiving}`, kind: "human" });
+    expect(await getInboxSafety(db, { teamId: t.teamId, inboxId: strict.id })).toMatchObject({
+      screening: true,
+      flag_action: "quarantine",
+    });
     const openShared = await create(t.teamId, { safety: { send_policy: "open" } });
     expect(openShared.ok ? null : openShared.error.message).toBe(
       "Addresses on the shared domain only reply inside their threads",

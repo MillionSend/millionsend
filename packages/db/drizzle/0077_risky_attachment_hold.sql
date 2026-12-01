@@ -1,0 +1,1 @@
+ALTER TYPE "public"."inbox_quarantine_reason" ADD VALUE 'risky_attachment';

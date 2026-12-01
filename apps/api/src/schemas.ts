@@ -9,6 +9,7 @@ import {
   DAY_MS,
   formatMailbox,
   hasHeaderControlChar,
+  INBOX_WARNINGS,
   isReservedTagName,
   LONG_POLL_MAX_SECONDS,
   MAX_SUBJECT_LENGTH,
@@ -444,7 +445,7 @@ const receivedExtensionFields = {
   virus_verdict: virusVerdictSchema
     .nullable()
     .describe(
-      "MillionSend extension: clamd's verdict (fail blocks every download for good); null when nothing scanned it",
+      "MillionSend extension: clamd's verdict (fail blocks every download for good); null means not scanned (no virus scanner configured), so treat its attachments as unscanned",
     ),
   read: z
     .boolean()
@@ -495,6 +496,13 @@ export const getReceivedEmailQuerySchema = z.object({
     ),
 });
 
+export const warningSchema = z
+  .enum(INBOX_WARNINGS)
+  .nullable()
+  .describe(
+    "Why a people's inbox delivered this flagged message with a warning instead of holding it: phishing, credential_lure (asks for a password, code or card on a page the sender doesn't own), image_lure (an image shows a login or payment form), payment_request, hidden_text, scam or malware. Null otherwise",
+  );
+
 export const getReceivedEmailResponseSchema = receivedEmailListItemSchema
   .extend({
     ...receivedExtensionFields,
@@ -507,9 +515,10 @@ export const getReceivedEmailResponseSchema = receivedEmailListItemSchema
         injection_score: z.number().int().nullable(),
         phishing_score: z.number().int().nullable(),
         hidden_text_removed: z.boolean(),
+        warning: warningSchema,
       })
       .describe(
-        "MillionSend extension: the screening verdict, the sender's trust tier, why it was held, the inbound judge's reasons and scores (0-100), and whether hidden text was removed from what agents read",
+        "MillionSend extension: the screening verdict, the sender's trust tier, why it was held, the inbound judge's reasons and scores (0-100), whether hidden text was removed from what agents read, and why a people's inbox delivered a flagged message with a warning",
       ),
     spam_score: z
       .number()

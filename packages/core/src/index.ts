@@ -1217,6 +1217,7 @@ export {
   receivedEmailDetail,
   receivedEmailEventData,
   receivedEmailListItem,
+  receivedFiles,
   receivedListExtras,
   receivedMemberships,
   sealReceivedAttachments,

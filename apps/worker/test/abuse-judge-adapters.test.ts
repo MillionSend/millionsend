@@ -1,10 +1,12 @@
 import {
   ABUSE_JUDGE_POLICY,
   ABUSE_JUDGE_QUESTIONS,
+  abuseRules,
   createTypesafeJudge,
   type FetchLike,
   INBOUND_JUDGE_POLICY,
   INBOUND_JUDGE_QUESTIONS,
+  inboundQuestions,
 } from "@millionsend/core";
 import { expect, it } from "vitest";
 import { createAbuseJudge } from "../src/abuse-judge/index.js";
@@ -272,4 +274,25 @@ it("screens received mail with the inbound question set on the same client", asy
   ).rejects.toMatchObject({
     class: "parse_error",
   });
+});
+
+it("screens a people's inbox with the person policy and the phishing questions only, images as assets", async () => {
+  const calls: { body: Record<string, unknown>; headers: Headers }[] = [];
+  const judge = withFetch(async (_url, init) => {
+    calls.push({
+      body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      headers: new Headers(init?.headers),
+    });
+    return Response.json({ answers: { is_phishing: { type: "noul", noul: 0.9 } } });
+  });
+  await expect(
+    judge.screen?.("Inbox: a person's inbox", { signal: signal(), kind: "human", images }),
+  ).resolves.toMatchObject({ injectionScore: 0, phishingScore: 90 });
+  const call = calls[0];
+  if (!call) throw new Error("no call");
+  expect(call.body.questions).toEqual(inboundQuestions("human"));
+  expect(Object.keys(call.body.questions as object)).not.toContain("is_injection");
+  expect(call.body.state).toMatchObject({ policy: abuseRules().judge.inbound.personPolicy });
+  expect(call.headers.get("typesafe-danger-zone-images")).toBe("true");
+  expect(Object.keys(call.body.assets as object)).toHaveLength(2);
 });

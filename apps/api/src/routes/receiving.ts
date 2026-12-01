@@ -1,5 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { abuseJudgeConfig } from "@millionsend/config";
+import { abuseJudgeConfig, unscannedAttachmentPolicy } from "@millionsend/config";
 import {
   type ApiKeyAuth,
   acquireWaitSlot,
@@ -747,6 +747,7 @@ export function registerMxIngestRoutes(
               void captureError(new Error(summary), { tags: { route: c.req.path } });
             },
             judgeAvailable,
+            unscannedPolicy: unscannedAttachmentPolicy(),
             enqueueScreening: deps.enqueueScreening,
             enqueueInboxForward: deps.enqueueInboxForward,
             mxHost: receiving.mxHost,
