@@ -358,8 +358,8 @@ ALLOW_TRACKING_SUBDOMAINS=false
 # inbox domain" in SELF_HOSTING.md.
 # SHARED_INBOX_DOMAIN=agents.example.com
 
-# Optional virus scanning of received mail by clamd over TCP (host[:port],
-# port 3310 by default). Unset: no scanning.
+# Optional virus scanning of received mail and outgoing attachments by clamd
+# over TCP (host[:port], port 3310 by default). Unset: no scanning.
 # CLAMAV_HOST=clamav:3310
 
 # API port. Under docker compose this moves both the container's listen port
