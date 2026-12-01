@@ -157,10 +157,36 @@ export interface BroadcastQuotaControls {
   rate(region?: string): number;
 }
 
-export type BroadcastOutcome = "sent" | "skipped" | "deferred";
+export type BroadcastOutcome = "sent" | "skipped" | "deferred" | "canceled";
 
 /** How long a fan-out waits before re-checking a held region. */
 const REGION_HOLD_RETRY_MS = 15 * 60 * 1000;
+
+/**
+ * Ends a broadcast that can never send as stored. Throwing instead would
+ * retry the job and the reconcile sweep would re-enqueue the row forever.
+ * Rows a previous walk wrote are canceled with it.
+ */
+async function cancelPermanently(
+  db: Db,
+  broadcast: { id: string; teamId: string },
+  reason: string,
+): Promise<BroadcastOutcome> {
+  const [row] = await db
+    .update(schema.broadcasts)
+    .set({ status: "canceled", updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.broadcasts.id, broadcast.id),
+        inArray(schema.broadcasts.status, ["scheduled", "sending"]),
+      ),
+    )
+    .returning({ id: schema.broadcasts.id });
+  if (!row) return "skipped";
+  await cancelBroadcastRows(db, { broadcastId: broadcast.id, teamId: broadcast.teamId });
+  console.warn(`broadcast ${broadcast.id}: canceled, ${reason}`);
+  return "canceled";
+}
 
 // The merge and preheader helpers live in core so the dashboard's test send
 // renders exactly what the fan-out renders; re-exported for the callers that
@@ -198,17 +224,15 @@ export async function sendBroadcast(
     );
   }
   // Resolve the sender's verified domain (region + configuration set for the
-  // per-email send). Verified at schedule time; a loud failure here means it
-  // was un-verified since.
+  // per-email send). Verified at schedule time, so a miss here means it was
+  // un-verified or deleted since; the owners heard through domain.lost.
   // SECURITY: broadcast.from is emitted verbatim into every fanned-out email,
   // so the domain checked here must come from the same strict single-mailbox
   // parser the accept paths use — a lenient extractor could verify one address
   // of an ambiguous legacy value while another gets emitted.
   const sender = parseSingleSender(broadcast.from);
   if (!sender) {
-    throw new Error(
-      `broadcast ${broadcast.id}: from is not a single unambiguous mailbox; refusing to send`,
-    );
+    return cancelPermanently(db, broadcast, "from is not a single unambiguous mailbox");
   }
   const fromDomain = sender.domain;
   const [domain] = await db
@@ -220,7 +244,14 @@ export async function sendBroadcast(
     .from(schema.domains)
     .where(and(eq(schema.domains.teamId, broadcast.teamId), eq(schema.domains.name, fromDomain)));
   if (domain?.status !== "verified") {
-    throw new Error(`broadcast ${broadcast.id}: sender domain ${fromDomain} is not verified`);
+    // A pending or temporarily failing domain can verify again at a later
+    // check (domains.reverify ends a dead one as failed), so the broadcast
+    // waits for it; a deleted or failed domain never comes back.
+    if (domain && domain.status !== "failed") {
+      await deps.reschedule?.(broadcast.id, new Date(Date.now() + REGION_HOLD_RETRY_MS));
+      return "deferred";
+    }
+    return cancelPermanently(db, broadcast, `sender domain ${fromDomain} is not verified`);
   }
   // Platform breaker: a broadcast scheduled before its region held the
   // team's broadcasts waits it out like a not-yet-due one; the reconcile
@@ -305,7 +336,7 @@ export async function sendBroadcast(
         .where(eq(schema.topics.id, broadcast.topicId))
     : [];
   if (broadcast.topicId && !topic) {
-    throw new Error(`broadcast ${broadcast.id}: topic ${broadcast.topicId} not found`);
+    return cancelPermanently(db, broadcast, `topic ${broadcast.topicId} not found`);
   }
   const topicDefault = topic?.defaultSubscribed ?? null;
 
@@ -339,8 +370,10 @@ export async function sendBroadcast(
         )
     : [];
   if (broadcast.segmentId && !segment) {
-    throw new Error(
-      `broadcast ${broadcast.id}: segment ${broadcast.segmentId} not found for its team`,
+    return cancelPermanently(
+      db,
+      broadcast,
+      `segment ${broadcast.segmentId} not found for its team`,
     );
   }
   const segmentPredicate = segment ? segmentContactsWhere(schema.contacts, segment) : undefined;

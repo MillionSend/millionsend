@@ -29,6 +29,7 @@ import {
 } from "./abuse-monitor.js";
 import { abuseRules, DEFAULT_ABUSE_RULES, fromAbuseRules } from "./abuse-rules.js";
 import { countDistinctRecipients } from "./accept-email.js";
+import { contentKey } from "./campaign-fingerprints.js";
 import { disposableDomains, isDisposableDomain } from "./disposable-domains.js";
 import type { DomainAgeResolver } from "./domain-age.js";
 import { PUBLIC_MAILBOX_DOMAINS } from "./domain-lifecycle.js";
@@ -97,6 +98,15 @@ export interface SendMedia {
 export const SCREEN_HOLD_WAIT_MS = 2 * 60_000;
 /** While the judge fails on a young domain's mail it is re-run this often, this many times. */
 export const SCREEN_RETRY_MS = 2 * 60_000;
+/**
+ * Clean screening verdicts on one template (contentKey) after which its
+ * later copies go out without a verdict of their own, and how long those
+ * verdicts stand for.
+ */
+export const KEY_CLEAN_VERDICTS = 2;
+export const KEY_REUSE_MS = 24 * 60 * 60_000;
+/** A copy waiting on its template's verdicts looks again this soon: the judge answers in seconds. */
+const KEY_WAIT_MS = 15_000;
 export const SCREEN_RETRIES = 3;
 /** Mail waits on a screening call: a short timeout, and one retry, beat the outage path. */
 export const SCREEN_JUDGE_TIMEOUT_MS = 5_000;
@@ -823,6 +833,7 @@ type ScreenedEmail = Pick<
   | "domainId"
   | "broadcastId"
   | "from"
+  | "subject"
   | "to"
   | "cc"
   | "bcc"
@@ -936,6 +947,8 @@ export interface ScreeningRead {
   novel: string[];
   /** It carries a destination cleared within its probation: judged after the send, always. */
   probation: boolean;
+  /** Every destination it carries, cleared or not (its template key reads them). */
+  destinations: string[];
 }
 
 /**
@@ -966,7 +979,7 @@ export async function screeningReasons(
   },
 ): Promise<ScreeningRead> {
   const { email, team, now } = input;
-  const read: ScreeningRead = { reasons: [], novel: [], probation: false };
+  const read: ScreeningRead = { reasons: [], novel: [], probation: false, destinations: [] };
   if (team.tier === "exempt") return read;
   if (email.broadcastId === null) {
     if (team.firstWindow) read.reasons.push("first_window");
@@ -987,6 +1000,7 @@ export async function screeningReasons(
       now,
     });
     read.novel = standing.novel;
+    read.destinations = standing.all;
     // A broadcast's own HTML is judged at its fan-out, its probation too.
     read.probation = email.broadcastId === null && standing.probation.length > 0;
     // ponytail: two small reads per copy of a broadcast that links off the
@@ -1094,6 +1108,8 @@ export type ScreenDecision =
        * always judged after the send.
        */
       afterSend?: boolean | undefined;
+      /** It went out on its template's clean verdicts: its after-send draw is keyed to that template. */
+      contentKey?: string | undefined;
     }
   /** Wait: run the send again at `until`, or when the judge re-queues it (null). */
   | { action: "wait"; until: Date | null }
@@ -1112,6 +1128,35 @@ export type ScreenDecision =
 
 const SEND_UNSCREENED: ScreenDecision = { action: "send", sample: null };
 
+/** A wait's next look, spread over a second interval so a backlog does not wake at once. */
+const retryAt = (now: Date) => new Date(now.getTime() + SCREEN_RETRY_MS * (1 + Math.random()));
+
+/** Whether any of the team's mail drew a hold-type verdict today, screening or after the send. */
+async function holdVerdictToday(
+  db: Db,
+  s: Pick<MonitorSettings, "holdRepeatScore">,
+  teamId: string,
+  now: Date,
+): Promise<boolean> {
+  const verdicts = await db
+    .select({
+      verdict: ms.verdict,
+      score: ms.score,
+      categories: ms.categories,
+      reasons: ms.reasons,
+    })
+    .from(ms)
+    .where(
+      and(
+        eq(ms.teamId, teamId),
+        eq(ms.status, "judged"),
+        gte(ms.createdAt, new Date(`${utcDay(now)}T00:00:00Z`)),
+        gte(ms.score, s.holdRepeatScore),
+      ),
+    );
+  return verdicts.some((v) => isHoldVerdict(v, s.holdRepeatScore));
+}
+
 /**
  * Whether a team's mail past DESTINATION_SCREENS_PER_DAY goes out to be
  * judged after sending: a settled team's volume is mostly legitimate, so it
@@ -1129,23 +1174,7 @@ async function pastCapSends(
 ) {
   const { teamId, tier, now } = input;
   if (input.revoked || (tier !== "established" && tier !== "trusted")) return false;
-  const verdicts = await db
-    .select({
-      verdict: ms.verdict,
-      score: ms.score,
-      categories: ms.categories,
-      reasons: ms.reasons,
-    })
-    .from(ms)
-    .where(
-      and(
-        eq(ms.teamId, teamId),
-        eq(ms.status, "judged"),
-        gte(ms.createdAt, new Date(`${utcDay(now)}T00:00:00Z`)),
-        gte(ms.score, s.holdRepeatScore),
-      ),
-    );
-  if (verdicts.some((v) => isHoldVerdict(v, s.holdRepeatScore))) return false;
+  if (await holdVerdictToday(db, s, teamId, now)) return false;
   const f = schema.teamFlags;
   const [flag] = await db
     .select({ id: f.id })
@@ -1188,6 +1217,8 @@ async function startScreening(
     read: ScreeningRead;
     tier: MonitorTier;
     unsafe: boolean;
+    /** The message's template (contentKey). */
+    contentKey?: string | undefined;
     now: Date;
   },
 ): Promise<ScreenDecision> {
@@ -1217,6 +1248,105 @@ async function startScreening(
   const repeatable =
     !revoked &&
     key.every((d) => d !== UNRESOLVED_DESTINATION && !isShortener(d) && !isLoopbackHost(d));
+  // A copy of a template the judge already read clean KEY_CLEAN_VERDICTS
+  // times goes out on those verdicts and is drawn after the send at the
+  // team's rate. It stands in for first-window and new-destination
+  // screening only: media, cold shared-domain mail and broadcast copies keep
+  // their own, and so does mail linking to a platform that serves anyone's
+  // pages, where the path, not the host, is what changes. Any hold-type
+  // verdict on the template, or on the team today, screens every copy again.
+  const keyed =
+    input.contentKey !== undefined &&
+    email.broadcastId === null &&
+    repeatable &&
+    // More new destinations than a verdict may clear stay screened per copy.
+    key.length <= limits().destinationsClearedMax &&
+    !read.destinations.some((d) => ruleSets().revocablePlatforms.has(ownerDomain(d))) &&
+    read.reasons.every((reason) => reason === "first_window" || reason === "destination");
+  if (keyed) {
+    const seen = await db
+      .select({
+        status: ms.status,
+        screening: ms.screening,
+        verdict: ms.verdict,
+        score: ms.score,
+        categories: ms.categories,
+        reasons: ms.reasons,
+        sparedHold: ms.sparedHold,
+        mediaIssues: ms.mediaIssues,
+        screenRetries: ms.screenRetries,
+        createdAt: ms.createdAt,
+      })
+      .from(ms)
+      .where(
+        and(
+          eq(ms.teamId, email.teamId),
+          eq(ms.contentKey, input.contentKey as string),
+          gte(ms.createdAt, new Date(now.getTime() - KEY_REUSE_MS)),
+          // The template's after-send draws pile up fast; only a verdict that
+          // could hold may crowd out its screening rows.
+          or(
+            eq(ms.screening, true),
+            and(eq(ms.status, "judged"), or(eq(ms.verdict, "abuse"), isNotNull(ms.sparedHold))),
+          ),
+        ),
+      )
+      .orderBy(desc(ms.createdAt))
+      .limit(50);
+    const held = seen.some(
+      (sample) =>
+        sample.status === "judged" &&
+        (isHoldVerdict(sample, s.holdRepeatScore) || sample.sparedHold !== null),
+    );
+    if (!held) {
+      const clean = seen.filter(
+        (sample) =>
+          sample.screening &&
+          sample.status === "judged" &&
+          verdictClearsDestinations(
+            {
+              score: sample.score ?? 100,
+              categories: sample.categories ?? [],
+              reasons: sample.reasons ?? [],
+            },
+            0,
+          ) &&
+          !mediaParks(sample.mediaIssues, input.tier),
+      ).length;
+      if (clean >= KEY_CLEAN_VERDICTS) {
+        if (!(await holdVerdictToday(db, s, email.teamId, now))) {
+          return {
+            action: "send",
+            sample: null,
+            probation: read.probation,
+            contentKey: input.contentKey,
+          };
+        }
+      } else {
+        const pending = seen.filter(
+          (sample) =>
+            sample.screening &&
+            sample.status === "pending" &&
+            now.getTime() - sample.createdAt.getTime() <= SCREEN_STALE_MS,
+        );
+        // Enough copies are already with the judge: wait on their verdicts
+        // instead of screening one more, briefly while they are first tries
+        // the judge answers in seconds, at the gate's pace once it is slow.
+        if (clean + pending.length >= KEY_CLEAN_VERDICTS) {
+          const fresh = pending.every(
+            (sample) =>
+              sample.screenRetries === 0 && now.getTime() - sample.createdAt.getTime() < 60_000,
+          );
+          return {
+            action: "wait",
+            until: fresh
+              ? new Date(now.getTime() + KEY_WAIT_MS * (1 + Math.random()))
+              : retryAt(now),
+          };
+        }
+      }
+    }
+  }
   let counted = false;
   if (destinationOnly && repeatable) {
     // The judge rewrites a sample's destinations as every new one its message
@@ -1257,7 +1387,7 @@ async function startScreening(
         now.getTime() - sample.createdAt.getTime() <= SCREEN_STALE_MS,
     );
     // The judge re-queues only the sample's own email: this one looks again.
-    if (pending) return { action: "wait", until: new Date(now.getTime() + SCREEN_RETRY_MS) };
+    if (pending) return { action: "wait", until: retryAt(now) };
     counted = !held && seen.some((sample) => sample.screening);
   }
   const [outstanding] = await db
@@ -1265,7 +1395,7 @@ async function startScreening(
     .from(ms)
     .where(and(eq(ms.teamId, email.teamId), eq(ms.status, "pending"), eq(ms.screening, true)));
   const full = (outstanding?.n ?? 0) >= limits().outstandingMax;
-  if (full && !unsafe) return { action: "wait", until: new Date(now.getTime() + SCREEN_RETRY_MS) };
+  if (full && !unsafe) return { action: "wait", until: retryAt(now) };
   let destination = read.reasons.includes("destination");
   if (destination && !full && !counted) {
     // A sample without destinations counts as a set of its own.
@@ -1299,6 +1429,7 @@ async function startScreening(
             ? "first_sends"
             : "anomaly",
       destinations: destination ? key : undefined,
+      contentKey: keyed ? input.contentKey : undefined,
       now,
       screening: true,
     });
@@ -1383,6 +1514,16 @@ export async function screenBeforeSend(
         read,
         tier: team.tier,
         unsafe: input.media?.unsafe === true,
+        contentKey: contentKey({
+          from: email.from,
+          replyTo: email.replyTo,
+          subject: email.subject,
+          html: input.body.html,
+          text: input.body.text,
+          to: email.to,
+          destinations: read.destinations,
+          attachments: input.media?.attachments ?? 0,
+        }),
         now,
       });
     }

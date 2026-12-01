@@ -210,6 +210,18 @@ export const ptBR = {
     ],
     button: "Abrir transmissão",
   },
+  "advice.use_broadcasts": {
+    subject: "Enviando uma newsletter? As transmissões foram feitas para isso",
+    body: [
+      "{team} enviou {count} e-mails pela API no último dia, a maioria cópias da mesma mensagem para um destinatário cada. Isso parece uma newsletter ou campanha, e as transmissões são a ferramenta certa para isso.",
+      "Todo e-mail de uma transmissão dá ao destinatário o cancelamento de inscrição com um clique (cabeçalhos List-Unsubscribe do RFC 8058 e uma página de cancelamento hospedada) e respeita as escolhas de tópicos dele. Um e-mail da API sem tópico ignora esses cancelamentos, então quem saiu da sua lista de marketing continua recebendo, o que é um risco de conformidade.",
+      "As transmissões também levam os cabeçalhos de lista que os provedores de e-mail esperam de envios em massa (List-Id e Precedence: bulk), saem em ritmo controlado e seguem o aquecimento do seu domínio, e têm uma página própria de estatísticas.",
+      "E elas entram na fila abaixo do e-mail transacional, então seus recibos e redefinições de senha nunca esperam atrás de uma campanha. Enviada pela API, a campanha disputa a mesma fila com esses e-mails.",
+      "Se precisar continuar enviando pela API, inclua um topic_id e envie cada e-mail para um único endereço salvo como contato: assim esses destinatários recebem o mesmo cancelamento com um clique. Como funcionam as transmissões: {docs}",
+    ],
+    button: "Abrir transmissões",
+    muted: ["Você recebe isto uma vez por equipe."],
+  },
   "quota.warning": {
     subject: "80% da cota de envio de hoje foi usada",
     body: [

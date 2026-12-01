@@ -32,7 +32,7 @@ const server = createSmtpServer({
       { emailId },
       {
         dedupeKey: emailId,
-        priority: EMAIL_SEND_PRIORITY.transactional,
+        priority: opts?.bulk ? EMAIL_SEND_PRIORITY.bulk : EMAIL_SEND_PRIORITY.transactional,
         ...(opts?.startAfter ? { startAfter: opts.startAfter } : {}),
       },
     );

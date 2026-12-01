@@ -927,7 +927,15 @@ it("defers a not-yet-due scheduled broadcast back to the queue", async () => {
   expect(await emailsOf(broadcastId)).toHaveLength(0);
 });
 
-it("a stored multi-mailbox from fails the fan-out loudly, sending nothing", async () => {
+const statusOf = async (broadcastId: string) =>
+  (
+    await db
+      .select({ status: schema.broadcasts.status })
+      .from(schema.broadcasts)
+      .where(eq(schema.broadcasts.id, broadcastId))
+  )[0]?.status;
+
+it("a stored multi-mailbox from cancels the broadcast, sending nothing", async () => {
   // Legacy rows predate strict from validation: the last angle-addr's domain
   // (acme.dev) is verified, but the value is ambiguous — a lenient extractor
   // would verify one address while another could be emitted.
@@ -935,9 +943,94 @@ it("a stored multi-mailbox from fails the fan-out loudly, sending nothing", asyn
     from: "Acme <evil@other.test> <hi@acme.dev>",
   });
   const { deps, enqueued } = makeDeps();
-  await expect(sendBroadcast(db, deps, { broadcastId })).rejects.toThrow(/single unambiguous/);
+  expect(await sendBroadcast(db, deps, { broadcastId })).toBe("canceled");
+  expect(await statusOf(broadcastId)).toBe("canceled");
   expect(await emailsOf(broadcastId)).toHaveLength(0);
   expect(enqueued).toHaveLength(0);
+});
+
+it("a deleted sender domain cancels the broadcast and the rows a previous walk wrote", async () => {
+  const { teamId: tId } = await seedTeam("lostdomain", [{ email: "x@example.com" }]);
+  const broadcastId = await insertBroadcast({
+    teamId: tId,
+    from: "Lost <hi@lostdomain.dev>",
+    status: "sending",
+  });
+  const [d] = await db
+    .select({ id: schema.domains.id })
+    .from(schema.domains)
+    .where(eq(schema.domains.teamId, tId));
+  if (!d) throw new Error("domain missing");
+  await db.insert(schema.emails).values({
+    teamId: tId,
+    domainId: d.id,
+    broadcastId,
+    from: "Lost <hi@lostdomain.dev>",
+    to: ["x@example.com"],
+    subject: "launch",
+    latestStatus: "queued_quota",
+  });
+  await db.delete(schema.domains).where(eq(schema.domains.id, d.id));
+  const { deps, enqueued } = makeDeps();
+  expect(await sendBroadcast(db, deps, { broadcastId })).toBe("canceled");
+  expect(await statusOf(broadcastId)).toBe("canceled");
+  expect((await emailsOf(broadcastId)).map((r) => r.latestStatus)).toEqual(["canceled"]);
+  expect(enqueued).toHaveLength(0);
+});
+
+describe("a sender domain that is temporarily unverified", () => {
+  async function seedUnverified(label: string, scheduledAgoMs: number) {
+    const { teamId: tId } = await seedTeam(label, [{ email: "x@example.com" }]);
+    await db
+      .update(schema.domains)
+      .set({ status: "temporary_failure" })
+      .where(eq(schema.domains.teamId, tId));
+    return insertBroadcast({
+      teamId: tId,
+      from: `Tmp <hi@${label}.dev>`,
+      scheduledAt: new Date(Date.now() - scheduledAgoMs),
+    });
+  }
+
+  it("reschedules a recent broadcast to wait for the next check", async () => {
+    const broadcastId = await seedUnverified("tmpfail", 60_000);
+    const rescheduled: Date[] = [];
+    const { deps, enqueued } = makeDeps({
+      reschedule: async (_id, at) => {
+        rescheduled.push(at);
+      },
+    });
+    const before = Date.now();
+    expect(await sendBroadcast(db, deps, { broadcastId })).toBe("deferred");
+    expect(rescheduled).toHaveLength(1);
+    expect(rescheduled[0]?.getTime()).toBeGreaterThanOrEqual(before + 15 * 60 * 1000);
+    expect(await statusOf(broadcastId)).toBe("scheduled");
+    expect(enqueued).toHaveLength(0);
+  });
+
+  it("keeps waiting however long it was held, and cancels once the domain failed", async () => {
+    const broadcastId = await seedUnverified("tmpstale", 3 * 24 * 60 * 60 * 1000);
+    const rescheduled: Date[] = [];
+    const { deps, enqueued } = makeDeps({
+      reschedule: async (_id, at) => {
+        rescheduled.push(at);
+      },
+    });
+    expect(await sendBroadcast(db, deps, { broadcastId })).toBe("deferred");
+    expect(await statusOf(broadcastId)).toBe("scheduled");
+    const [row] = await db
+      .select({ teamId: schema.broadcasts.teamId })
+      .from(schema.broadcasts)
+      .where(eq(schema.broadcasts.id, broadcastId));
+    await db
+      .update(schema.domains)
+      .set({ status: "failed" })
+      .where(eq(schema.domains.teamId, row?.teamId ?? ""));
+    expect(await sendBroadcast(db, deps, { broadcastId })).toBe("canceled");
+    expect(rescheduled).toHaveLength(1);
+    expect(await statusOf(broadcastId)).toBe("canceled");
+    expect(enqueued).toHaveLength(0);
+  });
 });
 
 it("missing APP_BASE_URL fails the fan-out loudly, sending nothing", async () => {
@@ -1256,7 +1349,7 @@ it("a segment broadcast fans out only to matching contacts, composing with the t
   expect(rows.map((r) => r.to[0]).sort()).toEqual(["vip-in@example.com"]);
 });
 
-it("a foreign-team segment on a broadcast refuses the fan-out, sending nothing", async () => {
+it("a foreign-team segment on a broadcast cancels the fan-out, sending nothing", async () => {
   // A tampered/foreign segmentId must never scope (or widen) a send.
   const { teamId: otherTeam } = await seedTeam("foreignseg", []);
   const [foreign] = await db
@@ -1267,7 +1360,8 @@ it("a foreign-team segment on a broadcast refuses the fan-out, sending nothing",
   const broadcastId = await insertBroadcast({ segmentId: foreign.id });
   const { deps, enqueued } = makeDeps();
 
-  await expect(sendBroadcast(db, deps, { broadcastId })).rejects.toThrow(/not found for its team/);
+  expect(await sendBroadcast(db, deps, { broadcastId })).toBe("canceled");
+  expect(await statusOf(broadcastId)).toBe("canceled");
   expect(await emailsOf(broadcastId)).toHaveLength(0);
   expect(enqueued).toHaveLength(0);
 });

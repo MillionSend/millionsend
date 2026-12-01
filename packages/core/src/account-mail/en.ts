@@ -204,6 +204,18 @@ export const en = {
     ],
     button: "Open broadcast",
   },
+  "advice.use_broadcasts": {
+    subject: "Sending a newsletter? Broadcasts are built for it",
+    body: [
+      "{team} sent {count} emails through the API in the last day, most of them copies of the same message to one recipient each. That looks like a newsletter or campaign, and Broadcasts are the better tool for it.",
+      "Every broadcast email gives its recipient a one-click unsubscribe (RFC 8058 List-Unsubscribe headers and a hosted unsubscribe page) and respects their topic choices. An API email without a topic skips those unsubscribes, so people who opted out of your marketing keep receiving it, which is a compliance risk.",
+      "Broadcasts also carry the list headers mailbox providers expect from bulk mail (List-Id and Precedence: bulk), go out paced and follow your domain's warm-up, and get their own stats page.",
+      "And they queue below transactional email, so your receipts and password resets never wait behind a campaign. Sent through the API, a campaign competes with that mail in the same queue.",
+      "If you need to keep sending through the API, add a topic_id and send each email to one address saved as a contact: those recipients then get the same one-click unsubscribe. How broadcasts work: {docs}",
+    ],
+    button: "Open broadcasts",
+    muted: ["You get this once per team."],
+  },
   "quota.warning": {
     subject: "80% of today's sending quota used",
     body: [

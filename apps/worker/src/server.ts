@@ -360,6 +360,7 @@ if (judge) console.log(`content monitor: ${judge.provider} · ${judge.model}`);
  */
 const SEND_CONCURRENCY = env.SEND_CONCURRENCY;
 const SEND_BATCH = 2;
+const SEND_LOW_LANES = 2;
 
 /**
  * SES event lanes. A burst of sends comes back as the same burst of delivery
@@ -387,7 +388,11 @@ const inboxSendDeps: InboxSendDeps = {
   keyring,
   isCloud: env.IS_CLOUD,
   enqueueEmailSend: (emailId, opts) =>
-    enqueueSend(emailId, opts?.startAfter, EMAIL_SEND_PRIORITY.transactional),
+    enqueueSend(
+      emailId,
+      opts?.startAfter,
+      opts?.bulk ? EMAIL_SEND_PRIORITY.bulk : EMAIL_SEND_PRIORITY.transactional,
+    ),
   inboxKeys: deriveInboxKeys(masterKeyBytes),
   sharedInboxDomain: inboxDeps.sharedInboxDomain,
   monitorSettings,
@@ -823,35 +828,40 @@ const scanVirus = clamav
       })
   : undefined;
 
-await queue.work(
-  "email.send",
-  async (payload) => {
-    await sendEmail(
-      db,
-      {
-        keyring,
-        ses,
-        isCloud: env.IS_CLOUD,
-        defaultConfigurationSet: env.SES_CONFIGURATION_SET,
-        onboardingEmailFrom: env.ONBOARDING_EMAIL_FROM,
-        settings: monitorSettings,
-        sharedTenant,
-        throttle: (region) => sendControls.throttle(region),
-        reschedule: (emailId, at, priority) => enqueueSend(emailId, at, priority),
-        ...(env.IS_CLOUD ? { freeBurst: bookFreeBurst } : {}),
-        sesQuota: sendControls,
-        enqueueWebhookDelivery: enqueueWebhook,
-        tracking,
-        monitor,
-        platformDomains,
-        scanVirus,
-        ...(unsubscribe ? { unsubscribe } : {}),
-      },
-      payload,
-    );
-  },
-  { concurrency: SEND_CONCURRENCY, batchSize: SEND_BATCH },
-);
+const sendJob = async (payload: { emailId: string }) => {
+  await sendEmail(
+    db,
+    {
+      keyring,
+      ses,
+      isCloud: env.IS_CLOUD,
+      defaultConfigurationSet: env.SES_CONFIGURATION_SET,
+      onboardingEmailFrom: env.ONBOARDING_EMAIL_FROM,
+      settings: monitorSettings,
+      sharedTenant,
+      throttle: (region) => sendControls.throttle(region),
+      reschedule: (emailId, at, priority) => enqueueSend(emailId, at, priority),
+      ...(env.IS_CLOUD ? { freeBurst: bookFreeBurst } : {}),
+      sesQuota: sendControls,
+      enqueueWebhookDelivery: enqueueWebhook,
+      tracking,
+      monitor,
+      platformDomains,
+      scanVirus,
+      ...(unsubscribe ? { unsubscribe } : {}),
+    },
+    payload,
+  );
+};
+await queue.work("email.send", sendJob, { concurrency: SEND_CONCURRENCY, batchSize: SEND_BATCH });
+// Fetch order is strict priority, so a steady stream of transactional mail
+// would starve everything below it; these lanes only ever take the bottom
+// tier (broadcast rows, a flooding team's mail, re-checks), which always moves.
+await queue.work("email.send", sendJob, {
+  concurrency: SEND_LOW_LANES,
+  batchSize: SEND_BATCH,
+  maxPriority: EMAIL_SEND_PRIORITY.bulk,
+});
 
 await queue.work(
   "broadcast.send",

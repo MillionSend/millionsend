@@ -91,6 +91,7 @@ it("indexes the sample's email and broadcast keys and stamps a resume", async ()
     "monitor_samples_created_idx",
     "monitor_samples_email_idx",
     "monitor_samples_pkey",
+    "monitor_samples_team_content_idx",
     "monitor_samples_team_created_idx",
     "monitor_samples_team_pending_screening_idx",
   ]);
