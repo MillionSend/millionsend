@@ -127,6 +127,7 @@ import {
   warmupPastHorizon,
   warmupSendPreview,
   webhookBatch,
+  wireAttachments,
   wireLastEvent,
 } from "@millionsend/core";
 import { captureError } from "@millionsend/core/error-tracking-node";
@@ -683,14 +684,7 @@ function findEmailInsights(
 
 /** Maps a validated Resend-shaped send body to the shared accept payload. */
 function toAcceptPayload(body: SendEmailRequest, domainId: string | null): AcceptEmailPayload {
-  // `content` is guaranteed by the schema's superRefine; the `?? ""` only
-  // satisfies the optional wire type.
-  const attachments = body.attachments?.map((a) => ({
-    ...(a.filename ? { filename: a.filename } : {}),
-    content: a.content ?? "",
-    ...(a.content_type ? { contentType: a.content_type } : {}),
-    ...(a.content_id ? { contentId: a.content_id } : {}),
-  }));
+  const attachments = body.attachments && wireAttachments(body.attachments);
   return {
     from: body.from,
     to: body.to,

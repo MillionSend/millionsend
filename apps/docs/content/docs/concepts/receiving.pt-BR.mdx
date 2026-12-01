@@ -647,8 +647,8 @@ curl -X POST "https://api.millionsend.com/emails/receiving/4ef9a417-02e9-4d39-ad
   -d '{ "text": "Thanks, we are on it." }'
 ```
 
-- **Responder** aceita `text` ou `html`, `subject`, `cc`, `bcc` e
-  `reply_all`. Vai para o `Reply-To` da mensagem, ou então para o remetente;
+- **Responder** aceita `text` ou `html`, `subject`, `cc`, `bcc`, `reply_all`
+  e `attachments` (como no `POST /emails`). Vai para o `Reply-To` da mensagem, ou então para o remetente;
   o `reply_all` acrescenta os outros destinatários como `cc`, e o `bcc` nunca
   é copiado.
 - **Encaminhar** aceita `to` (obrigatório), `cc`, `bcc`, um recado em `text`

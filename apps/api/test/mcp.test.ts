@@ -378,6 +378,23 @@ describe("tool listing", () => {
     await client.close();
   });
 
+  it("reply_to_received_email takes attachments and checks them as a send does", async () => {
+    const client = await connect(await mintToken());
+    const tool = (await client.listTools()).tools.find((t) => t.name === "reply_to_received_email");
+    expect(Object.keys(tool?.inputSchema.properties ?? {})).toContain("attachments");
+    const refused = await client.callTool({
+      name: "reply_to_received_email",
+      arguments: {
+        email_id: randomUUID(),
+        text: "x",
+        attachments: [{ filename: "run.exe", content: Buffer.from("MZ").toString("base64") }],
+      },
+    });
+    expect(refused.isError).toBe(true);
+    expect((refused.content as Array<{ text: string }>)[0]?.text).toContain("run.exe");
+    await client.close();
+  });
+
   it("lists read-only tools first and hides tools outside the token's scopes", async () => {
     const full = await connect(await mintToken());
     const names = (await full.listTools()).tools.map((t) => t.name);

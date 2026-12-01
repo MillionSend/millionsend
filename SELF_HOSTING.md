@@ -57,7 +57,8 @@ In `.env` (everything else defaults to a working local setup):
 - `COMPOSE_PROFILES` — optional services, comma-separated: `docs` (the
   documentation site), `smtp` (the relay; mount a keypair first), `mx`
   (inbound mail; see "Receiving mail" below), `clamav` (virus scanning of
-  received mail, same section), `backup` (scheduled dumps).
+  received mail and outgoing attachments, same section), `backup` (scheduled
+  dumps).
 - `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` — from the AWS setup below, or rely
   on the default AWS credential chain. The worker paces each region at the lower
   of its own SES send rate and `SES_MAX_SEND_RATE` (or the Settings → Instance
@@ -585,7 +586,11 @@ aws sesv2 delete-tenant --region <region> --tenant-name shared-probe
 
 **Virus scanning (optional).** With `CLAMAV_HOST`, every received message is
 scanned by ClamAV's clamd before it is stored; infected mail is held and its
-downloads are blocked for good. Both compose files carry a `clamav` service:
+downloads are blocked for good. The worker also scans every outgoing
+attachment (API, broadcasts, inbox replies, the SMTP relay) before the send:
+an infected email fails with `email.failed` and is never sent, and each
+distinct file is scanned once per process. Both compose files carry a
+`clamav` service:
 
 ```sh
 COMPOSE_PROFILES=mx,clamav   # with any others
@@ -600,9 +605,12 @@ clamd holds its signatures in memory, over 1 GiB and about twice that while
 it reloads them daily, and ClamAV recommends 4 GiB of RAM. A clamd elsewhere
 works as `CLAMAV_HOST=host:port` (3310 by default) on a private network, with
 a `StreamMaxLength` of at least 40 MB. When clamd can't answer (stopped,
-loading, over 30 seconds), mail is delivered with
+loading, over 30 seconds), received mail is delivered with
 `virus_verdict: "processing_failed"` and a warning, and the failure goes to
-error tracking.
+error tracking. Outgoing mail with attachments is never sent unscanned: it
+stays queued and retries with backoff, and fails with `retries_exhausted` if
+clamd is still down when the retries run out, one and a half to three hours
+later. Mail without attachments is unaffected.
 
 **Screening agent inboxes.** Agent inboxes screen mail from outside senders
 for prompt injection with the content monitoring judge (`ABUSE_JUDGE`, below):

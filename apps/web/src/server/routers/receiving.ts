@@ -26,6 +26,7 @@ import { escapeLike } from "@/lib/sql";
 import { fetchQuotaRow } from "../billing";
 import {
   actorNames,
+  attachmentsInput,
   inboxSendDeps,
   releaseDeps,
   releaseResult,
@@ -398,6 +399,7 @@ export const receivingRouter = router({
         html: z.string().max(1_000_000).optional(),
         text: z.string().min(1).max(1_000_000),
         replyAll: z.boolean().optional(),
+        attachments: attachmentsInput.optional(),
         inboxId: z.uuid().optional(),
         fromName: z.enum(REPLY_FROM_NAMES).optional(),
       }),
@@ -413,6 +415,7 @@ export const receivingRouter = router({
             html: input.html,
             text: input.text,
             reply_all: input.replyAll,
+            attachments: input.attachments,
             inbox_id: input.inboxId,
           },
           fromName: input.fromName,

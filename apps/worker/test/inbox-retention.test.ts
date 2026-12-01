@@ -130,6 +130,7 @@ it("purges inbox data on its clocks: empty threads, drafts, activity, correspond
   const [oldBody] = await draft({
     bodyCiphertext: Buffer.from("x"),
     bodyIv: Buffer.from("i"),
+    attachments: "sealed-files",
     updatedAt: ago(40),
   });
   await draft({ updatedAt: ago(100) });
@@ -180,7 +181,12 @@ it("purges inbox data on its clocks: empty threads, drafts, activity, correspond
     .select()
     .from(schema.inboxDrafts)
     .where(eq(schema.inboxDrafts.id, oldBody?.id ?? ""));
-  expect(purged).toMatchObject({ bodyCiphertext: null, bodyIv: null, bodyPurgedAt: NOW });
+  expect(purged).toMatchObject({
+    bodyCiphertext: null,
+    bodyIv: null,
+    attachments: null,
+    bodyPurgedAt: NOW,
+  });
   expect((await db.select().from(schema.inboxCorrespondents)).map((c) => c.address)).toEqual([
     "new@x.example",
   ]);

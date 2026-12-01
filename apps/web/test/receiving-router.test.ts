@@ -21,6 +21,7 @@ const core = vi.hoisted(() => ({
   openReceivedExtracted: vi.fn(),
   releaseQuarantined: vi.fn(),
   deleteReceivedEmail: vi.fn(),
+  replyToReceivedEmail: vi.fn(),
 }));
 vi.mock("@millionsend/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@millionsend/core")>()),
@@ -677,5 +678,31 @@ describe("each received row's screening across the inboxes it reached", () => {
     for (const id of [screening, doubted, heldAndScreening, unscanned]) {
       expect(clean).not.toContain(id);
     }
+  });
+});
+
+describe("replying to a received email", () => {
+  it("hands the reply's files to the inbox as core's attachments", async () => {
+    const pdf = {
+      filename: "invoice.pdf",
+      content: Buffer.from("%PDF-1.4 hello").toString("base64"),
+      contentType: "application/pdf",
+    };
+    core.replyToReceivedEmail.mockResolvedValueOnce({
+      kind: "sent",
+      email: { email_id: "email-1" },
+      threadId: randomUUID(),
+      inboxId: randomUUID(),
+    });
+    const id = randomUUID();
+    await caller(acme).receiving.reply({ id, text: "See attached.", attachments: [pdf] });
+    expect(core.replyToReceivedEmail).toHaveBeenCalledWith(
+      db,
+      expect.anything(),
+      expect.objectContaining({
+        receivedEmailId: id,
+        body: expect.objectContaining({ text: "See attached.", attachments: [pdf] }),
+      }),
+    );
   });
 });

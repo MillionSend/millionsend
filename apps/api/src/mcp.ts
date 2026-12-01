@@ -1384,7 +1384,7 @@ function buildServer(
       {
         title: "Get draft",
         description:
-          "Get one draft of an inbox: recipients, subject, status (draft; pending_approval while it waits for a person; sent, rejected or expired), why the inbox's rules held it, and its body fenced as untrusted_text. A person approves or rejects held drafts in the MillionSend dashboard.",
+          "Get one draft of an inbox: recipients, subject, status (draft; pending_approval while it waits for a person; sent, rejected or expired), why the inbox's rules held it, its attachments (name and size only), and its body fenced as untrusted_text. A person approves or rejects held drafts in the MillionSend dashboard.",
         inputSchema: z.object({
           inbox_id: inboxId,
           draft_id: z.uuid().describe("Draft id from a reply or forward that was held"),
@@ -1975,7 +1975,7 @@ function buildServer(
       {
         title: "Reply to received email",
         description:
-          "Reply to a received email in its thread, with In-Reply-To and References set, from the inbox it reached (inbox_id picks one when it reached several), else from the address it was received for: to its Reply-To or sender, plus its other recipients with reply_all (bcc is never copied). The inbox's send rules apply: a reply they hold, or one with requires_approval, becomes a draft that waits for a person (status draft, with the reasons); otherwise status sent. Each call is a new send: repeating it replies again.",
+          "Reply to a received email in its thread, with In-Reply-To and References set, from the inbox it reached (inbox_id picks one when it reached several), else from the address it was received for: to its Reply-To or sender, plus its other recipients with reply_all (bcc is never copied). attachments takes base64 files as send_email does (10 MiB in total, program files refused). The inbox's send rules apply: a reply they hold, or one with requires_approval, becomes a draft that waits for a person (status draft, with the reasons); otherwise status sent. Each call is a new send: repeating it replies again.",
         inputSchema: receivingReplyRequestSchema
           .omit({ from: true })
           .extend({ email_id: receivedEmailId, requires_approval: requiresApproval }),

@@ -404,6 +404,11 @@ subject defaults to `Re: ` and
 the thread's subject. The reply carries `In-Reply-To`, `References` with the
 thread token and, from an agent inbox, `Auto-Submitted: auto-replied`.
 
+A reply takes `attachments` as `POST /emails` does: inline base64
+`content`, up to 10 MiB in all, with program files refused
+([Attachments](/api-reference#attachments)). They are screened like any
+other outgoing file, and a reply held for approval keeps them on its draft.
+
 `…/forward` needs `to`, takes a note in `text` or `html`, and quotes the
 original under a `---------- Forwarded message ---------` line with its
 `From`, `Date`, `Subject` and `To`. The original's attachments go along, up
@@ -438,15 +443,16 @@ Drafts are Resend's: standalone, for a new conversation, or replies, with
 | `rejected` | A person turned it down. |
 | `expired` | Nobody approved it within 7 days. |
 
-Drafts also carry `forward` (a held forward), `decided_by`, `decided_at` and
-`expires_at`.
+Drafts also carry `attachments` (each file's `id`, `filename` and `size`,
+never its content), `forward` (a held forward), `decided_by`, `decided_at`
+and `expires_at`.
 
 | Call | Does |
 | --- | --- |
-| `POST /inboxes/{id}/drafts` | Creates a draft: `to`, `cc`, `bcc`, `subject`, `text` and `html`, plus `thread_id` and `reply_to_email_id` for a reply. An email has one unsent reply draft at most: asking again answers `200` with the existing one. A reply draft doesn't copy recipients, so set `to` before sending. |
+| `POST /inboxes/{id}/drafts` | Creates a draft: `to`, `cc`, `bcc`, `subject`, `text`, `html` and `attachments`, plus `thread_id` and `reply_to_email_id` for a reply. An email has one unsent reply draft at most: asking again answers `200` with the existing one. A reply draft doesn't copy recipients, so set `to` before sending. |
 | `GET /inboxes/{id}/drafts` | Unsent drafts, most recently updated first. |
 | `GET /inboxes/{id}/drafts/{draft_id}` | One draft, also once sent. |
-| `PATCH /inboxes/{id}/drafts/{draft_id}` | Changes fields. Setting `text` or `html` replaces the whole body: the part left out becomes `null`. `409` once sent, or when another request changed it meanwhile. An agent's edit sends a pending draft back to `draft`. |
+| `PATCH /inboxes/{id}/drafts/{draft_id}` | Changes fields. Setting `text` or `html` replaces the whole body: the part left out becomes `null`. `attachments` replaces the whole list, and `null` removes them. `409` once sent, or when another request changed it meanwhile. An agent's edit sends a pending draft back to `draft`. |
 | `DELETE /inboxes/{id}/drafts/{draft_id}` | Deletes it; `409` once sent. |
 | `POST /inboxes/{id}/drafts/{draft_id}/send` | Sends it: no body, `Idempotency-Key` accepted. `200` with `email_id`, `202` when held, `409` once sent, `422` without a recipient. |
 | `POST /inboxes/{id}/drafts/{draft_id}/reject` | Turns a draft down (approvers only). |

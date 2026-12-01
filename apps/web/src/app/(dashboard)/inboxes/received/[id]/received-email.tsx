@@ -45,7 +45,15 @@ import { useTRPC } from "@/lib/trpc";
 import { useRefreshInboxUnread } from "@/lib/use-inbox-unread";
 import { useTeamRole } from "@/lib/use-team-role";
 import type { AppRouter } from "@/server/routers";
-import { FromLine, heldWhy, QuarantinedBadge, type ReplyFromMode, TrustBadge } from "../../parts";
+import {
+  AttachmentPicker,
+  FromLine,
+  heldWhy,
+  QuarantinedBadge,
+  type ReplyFromMode,
+  TrustBadge,
+  useAttachedFiles,
+} from "../../parts";
 import { ReleaseButton } from "../../release-dialog";
 import { AuthBadge } from "../received-list";
 
@@ -721,6 +729,8 @@ function ComposeModal({
   const [to, setTo] = useState("");
   const [asFile, setAsFile] = useState<"inline" | "attachment">("inline");
   const [pick, setPick] = useState<ReplyFromMode | null>(null);
+  const attached = useAttachedFiles();
+  const [unreadable, setUnreadable] = useState(false);
   // Without an inbox the answer goes out from a plain team address, named by the server.
   const inbox = useQuery(
     trpc.inboxes.get.queryOptions(
@@ -737,12 +747,13 @@ function ComposeModal({
     toast(result.kind === "sent" ? t("compose.sent") : t("compose.drafted"));
     setHtml("");
     setTo("");
+    attached.clear();
     onSent();
     close();
   };
   const reply = useMutation(trpc.receiving.reply.mutationOptions({ onSuccess: done }));
   const forward = useMutation(trpc.receiving.forward.mutationOptions({ onSuccess: done }));
-  const pending = reply.isPending || forward.isPending;
+  const pending = reply.isPending || forward.isPending || attached.reading;
   const error = reply.error ?? forward.error;
   const recipients = to
     .split(/[,\s]+/)
@@ -753,7 +764,19 @@ function ComposeModal({
   const submit = () => {
     if (!ready || pending || !mode) return;
     const scope = inboxId ? { inboxId, ...(pick ? { fromName: pick } : {}) } : {};
-    if (mode === "reply") reply.mutate({ id: emailId, html, text, ...scope });
+    setUnreadable(false);
+    if (mode === "reply")
+      attached.read().then(
+        (attachments) =>
+          reply.mutate({
+            id: emailId,
+            html,
+            text,
+            ...(attachments ? { attachments } : {}),
+            ...scope,
+          }),
+        () => setUnreadable(true),
+      );
     else
       forward.mutate({
         id: emailId,
@@ -827,9 +850,10 @@ function ComposeModal({
             onChange={(change) => setHtml(change.html ?? "")}
           />
         </div>
-        {error ? (
+        {mode === "reply" ? <AttachmentPicker attached={attached} disabled={pending} /> : null}
+        {error || unreadable ? (
           <div className="ms-field-error" style={{ margin: 0 }}>
-            {error.message}
+            {unreadable ? t("compose.fileUnreadable") : error?.message}
           </div>
         ) : null}
         <ModalFooter>

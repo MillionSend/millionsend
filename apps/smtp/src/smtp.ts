@@ -3,9 +3,11 @@ import {
   type AcceptEmailDeps,
   type ApiKeyAuth,
   acceptEmail,
+  attachmentVerdict,
   authenticateApiKey,
   countApiKeyRequest,
   customHeaderIssues,
+  type EmailAttachment,
   findLiveInbox,
   fixedWindowCounter,
   formatMailbox,
@@ -127,6 +129,38 @@ function threadingHeaders(parsed: ParsedMail): Record<string, string> | undefine
 }
 
 /**
+ * MIME parts → the accept payload's attachments, under the per-file rules
+ * POST /emails' attachment schema applies: program files refused, no control
+ * characters in a name or Content-ID. Size is acceptEmail's to judge.
+ */
+function toAttachments(parsed: ParsedMail): EmailAttachment[] {
+  return parsed.attachments.map((a) => {
+    const filename = a.filename || undefined;
+    if (filename !== undefined && (filename.length > 1000 || hasHeaderControlChar(filename))) {
+      throw smtpError(
+        554,
+        "Attachment filename must be at most 1000 characters, without control characters",
+      );
+    }
+    const contentId = a.cid || undefined;
+    if (contentId !== undefined && (contentId.length > 255 || hasHeaderControlChar(contentId))) {
+      throw smtpError(
+        554,
+        "Attachment Content-ID must be at most 255 characters, without control characters",
+      );
+    }
+    const verdict = attachmentVerdict({ filename, contentType: a.contentType, bytes: a.content });
+    if (verdict.action === "reject") throw smtpError(554, verdict.reason);
+    return {
+      ...(filename ? { filename } : {}),
+      content: a.content.toString("base64"),
+      ...(a.contentType ? { contentType: a.contentType } : {}),
+      ...(contentId ? { contentId } : {}),
+    };
+  });
+}
+
+/**
  * MIME message → the shared accept pipeline. Throws errors carrying SMTP
  * response codes: 553/554 validation, 550 all-suppressed or suspended, 451
  * while the team's sending is paused.
@@ -137,12 +171,9 @@ async function handleMessage(
   session: SMTPServerSession,
   raw: Buffer,
 ): Promise<string> {
-  const parsed = await simpleParser(raw);
-
-  // Same boundary as POST /emails, which rejects attachments today.
-  if (parsed.attachments.length > 0) {
-    throw smtpError(554, "Attachments are not yet supported");
-  }
+  // Inline images stay cid: parts, as POST /emails carries them, instead of
+  // being copied into the HTML as data: URIs beside their attachment.
+  const parsed = await simpleParser(raw, { keepCidLinks: true });
 
   const [from] = toMailboxes(parsed.from, "From");
   if (!from) throw smtpError(553, "A From header with a single address is required");
@@ -175,6 +206,7 @@ async function handleMessage(
   if (html === undefined && text === undefined) {
     throw smtpError(554, "Either an HTML or a text body is required");
   }
+  const attachments = toAttachments(parsed);
 
   // SECURITY: an inbox-scoped key sends from its inbox address and no other.
   if (auth.inboxId !== null) {
@@ -218,6 +250,7 @@ async function handleMessage(
       html,
       text,
       headers,
+      attachments: attachments.length > 0 ? attachments : undefined,
       domainId: domain.domainId,
     },
     {

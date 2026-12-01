@@ -135,8 +135,15 @@ const { ThreadsTab } = await vi.importActual<
 >("@/app/(dashboard)/inboxes/[id]/threads-tab");
 const { LabelColorField, LabelEditor } = await import("@/app/(dashboard)/inboxes/[id]/labels");
 const { InboxesView } = await import("@/app/(dashboard)/inboxes/inboxes-view");
-const { approvalReasonWords, FromLine, QuarantinedBadge, replyAllAdds, replyTarget, TrustBadge } =
-  await import("@/app/(dashboard)/inboxes/parts");
+const {
+  AttachmentPicker,
+  approvalReasonWords,
+  FromLine,
+  QuarantinedBadge,
+  replyAllAdds,
+  replyTarget,
+  TrustBadge,
+} = await import("@/app/(dashboard)/inboxes/parts");
 const { navItemsFor, Sidebar } = await import("@/components/sidebar");
 const { AppShell } = await import("@/components/app-shell");
 const { SettingsTabsNav } = await import("@/app/(dashboard)/settings/settings-tabs-nav");
@@ -1585,5 +1592,48 @@ describe("the team's own domains in the create dialog", () => {
     expect(dialog({ otherDomains: [off], sharedDomain: "acme.agents.example" })).toContain(
       "Your domains, or the shared acme.agents.example, ready with no DNS.",
     );
+  });
+});
+
+describe("attaching files to a send", () => {
+  const file = new File(["%PDF-1.4"], "invoice.pdf", { type: "application/pdf" });
+  const picker = (over: Record<string, unknown> = {}) =>
+    renderToStaticMarkup(
+      createElement(AttachmentPicker, {
+        attached: {
+          files: [file],
+          reading: false,
+          tooLarge: false,
+          add: () => {},
+          remove: () => {},
+          clear: () => {},
+          read: async () => undefined,
+          ...over,
+        },
+      }),
+    );
+
+  it("lists each file with its size and a named remove, behind one attach button", () => {
+    const html = picker();
+    expect(html).toContain("Attach files");
+    expect(html).toMatch(/<input[^>]*type="file"[^>]*multiple/);
+    expect(html).toContain("invoice.pdf");
+    expect(html).toContain("8 B");
+    expect(html).toContain('aria-label="Remove invoice.pdf"');
+    expect(html).not.toContain("add up to more than");
+  });
+
+  it("says the total cap in the composer when a pick would pass it", () => {
+    expect(picker({ files: [], tooLarge: true })).toContain(
+      "Files can&#x27;t add up to more than 10 MB.",
+    );
+  });
+
+  it("has the composer's file copy in both languages", async () => {
+    const pt = (await import("../messages/pt-BR/inboxes.json")).default.compose;
+    for (const key of ["attach", "removeFile", "filesTooLarge", "fileUnreadable"] as const) {
+      expect(en.inboxes.compose[key]).toBeTruthy();
+      expect(pt[key]).toBeTruthy();
+    }
   });
 });

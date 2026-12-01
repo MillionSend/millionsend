@@ -495,7 +495,8 @@ export const env = createEnv({
     SHARED_INBOX_TENANTS: z.enum(["true", "false", "1", "0"]).optional(),
     SHARED_INBOX_TEAM_DAILY_CAP: z.coerce.number().int().min(0).optional(),
     // clamd over TCP (host[:port], 3310 by default) scanning received mail
-    // for viruses; unset, nothing is scanned. Read through clamavHost().
+    // and outgoing attachments for viruses; unset, nothing is scanned. Read
+    // through clamavHost().
     CLAMAV_HOST: z.string().optional(),
 
     // Social login for the dashboard. A provider's sign-in button appears
@@ -799,7 +800,7 @@ export function sharedInboxDomain(e: Env = env): string | undefined {
   return e.SHARED_INBOX_DOMAIN || undefined;
 }
 
-/** Where clamd listens (host[:port]); undefined when received mail is not scanned. */
+/** Where clamd listens (host[:port]); undefined when no mail is scanned for viruses. */
 export function clamavHost(e: Env = env): string | undefined {
   return e.CLAMAV_HOST || undefined;
 }

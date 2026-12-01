@@ -55,10 +55,11 @@ export function redactLoggedBody(path: string, value: unknown): unknown {
   const urlIsSecret = path.endsWith("/preferences-link");
   const headersAreContent = path.startsWith("/emails/receiving");
   const codesAreSecret = headersAreContent || path.endsWith("/codes/latest");
-  const walk = (node: unknown): unknown => {
-    if (Array.isArray(node)) return node.map(walk);
+  // A file's name is optional, so an entry of an `attachments` list is one too.
+  const walk = (node: unknown, inAttachments = false): unknown => {
+    if (Array.isArray(node)) return node.map((item) => walk(item, inAttachments));
     if (node === null || typeof node !== "object") return node;
-    const isAttachment = "filename" in node;
+    const isAttachment = inAttachments || "filename" in node;
     const out: Record<string, unknown> = {};
     for (const [key, v] of Object.entries(node)) {
       if (v == null) out[key] = v;
@@ -74,7 +75,7 @@ export function redactLoggedBody(path: string, value: unknown): unknown {
         (codesAreSecret && CODE_KEYS.has(key))
       )
         out[key] = "[redacted]";
-      else out[key] = walk(v);
+      else out[key] = walk(v, key === "attachments");
     }
     return out;
   };

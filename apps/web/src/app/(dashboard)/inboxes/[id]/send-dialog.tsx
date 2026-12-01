@@ -15,11 +15,13 @@ import { htmlToText } from "@/lib/html";
 import { firstRecipientDomain, type SendCheck, sendChecks } from "@/lib/send-checks";
 import { useTRPC } from "@/lib/trpc";
 import {
+  AttachmentPicker,
   FromLine,
   type InboxDetail,
   nameReviewError,
   pickedFromName,
   type ReplyFromMode,
+  useAttachedFiles,
 } from "../parts";
 
 /** How long the To field rests before its first address's domain is asked about. */
@@ -46,6 +48,8 @@ export function SendDialog({
   // reopen shows what was typed and a send leaves it empty.
   const [html, setHtml] = useState("");
   const [pick, setPick] = useState<ReplyFromMode | null>(null);
+  const attached = useAttachedFiles();
+  const [unreadable, setUnreadable] = useState(false);
   const send = useMutation(
     trpc.inboxes.send.mutationOptions({
       onSuccess: (result) => {
@@ -55,6 +59,7 @@ export function SendDialog({
         setSubject("");
         setHtml("");
         setPick(null);
+        attached.clear();
         onClose();
       },
     }),
@@ -90,16 +95,23 @@ export function SendDialog({
     .filter(Boolean);
   const text = htmlToText(html);
   const ready = recipients.length > 0 && subject.trim() !== "" && text !== "";
+  const pending = send.isPending || attached.reading;
   const submit = () => {
-    if (!ready || send.isPending) return;
-    send.mutate({
-      inboxId,
-      to: recipients,
-      subject: subject.trim(),
-      html,
-      text,
-      ...(pick ? { fromName: pick } : {}),
-    });
+    if (!ready || pending) return;
+    setUnreadable(false);
+    attached.read().then(
+      (attachments) =>
+        send.mutate({
+          inboxId,
+          to: recipients,
+          subject: subject.trim(),
+          html,
+          text,
+          ...(attachments ? { attachments } : {}),
+          ...(pick ? { fromName: pick } : {}),
+        }),
+      () => setUnreadable(true),
+    );
   };
 
   const context = useQuery(
@@ -264,6 +276,7 @@ export function SendDialog({
             onChange={(change) => setHtml(change.html ?? "")}
           />
         </div>
+        <AttachmentPicker attached={attached} disabled={pending} />
         <div
           style={{
             border: "1px solid var(--ms-line)",
@@ -306,21 +319,17 @@ export function SendDialog({
             </div>
           ))}
         </div>
-        {send.error ? (
+        {send.error || unreadable ? (
           <div className="ms-field-error" style={{ margin: 0 }}>
-            {send.error.message}
+            {unreadable ? t("compose.fileUnreadable") : send.error?.message}
           </div>
         ) : null}
         <ModalFooter>
           <button type="button" className="ms-btn ms-btn-secondary" onClick={close}>
             {common("cancel")} <span className="ms-keycap">Esc</span>
           </button>
-          <button
-            type="submit"
-            className="ms-btn ms-btn-primary"
-            disabled={!ready || send.isPending}
-          >
-            <BtnSpinner on={send.isPending} />
+          <button type="submit" className="ms-btn ms-btn-primary" disabled={!ready || pending}>
+            <BtnSpinner on={pending} />
             {t("compose.send")} <ConfirmKeycap />
           </button>
         </ModalFooter>

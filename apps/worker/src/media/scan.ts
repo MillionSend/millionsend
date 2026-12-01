@@ -3,6 +3,7 @@ import {
   type AttachmentVerdict,
   attachmentVerdict,
   createPromiseCache,
+  createSemaphore,
   decodeEntities,
   type EmailAttachment,
   extractAnchors,
@@ -22,6 +23,7 @@ import {
   stripInvisible,
   UNNAMED_ATTACHMENT,
   urlsInText,
+  type VirusResult,
   visibleText,
 } from "@millionsend/core";
 import { MediaPool, MediaPoolError, type ParseDepth, type ParsedFile } from "./pool.js";
@@ -386,4 +388,43 @@ export function scanReview(scan: AttachmentScan): MediaReview {
     previews: [],
     issues,
   };
+}
+
+/** clamd's INSTREAM scan of one file (core scanWithClamd); never throws. */
+export type ScanVirus = (bytes: Buffer) => Promise<VirusResult>;
+
+/** clamd gave no verdict on a file: down, timed out, or refused the stream. */
+export class VirusScanError extends Error {
+  constructor(readonly reason: string) {
+    super(`clamd gave no verdict: ${reason}`);
+    this.name = "VirusScanError";
+  }
+}
+
+/** clamd scans in flight per process, beside the API's own on the same daemon. */
+const virusSlot = createSemaphore(4);
+
+/**
+ * The signature clamd finds in the first infected attachment, or null when
+ * all are clean. Each distinct file is scanned once per process by its hash,
+ * so a broadcast's shared file costs one scan. A scan without a verdict
+ * throws VirusScanError and is not cached: the next attempt asks clamd again.
+ */
+export async function findVirus(
+  attachments: readonly EmailAttachment[],
+  scan: ScanVirus,
+  cache: PromiseCache = mediaCache,
+): Promise<string | null> {
+  const results = await Promise.all(
+    attachments.map((attachment) => {
+      const bytes = Buffer.from(attachment.content, "base64");
+      return cache.get(`virus:${sha256Hex(bytes)}`, async () => {
+        const result = await virusSlot(() => scan(bytes));
+        if (result.verdict === "processing_failed") throw new VirusScanError(result.reason);
+        return result;
+      });
+    }),
+  );
+  for (const result of results) if (result.verdict === "fail") return result.signature;
+  return null;
 }

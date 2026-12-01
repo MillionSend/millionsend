@@ -290,7 +290,7 @@ type DraftFields = Pick<
 export function draftWire(
   row: DraftFields &
     Pick<DraftRow, "emailId" | "createdAt" | "forward" | "decidedBy" | "decidedAt" | "expiresAt">,
-  body: { html: string | null; text: string | null },
+  body: { html: string | null; text: string | null; attachments: ThreadEmailAttachmentWire[] },
 ): DraftWire {
   return {
     object: "inbox_draft",
@@ -302,6 +302,7 @@ export function draftWire(
     subject: row.subject,
     html: body.html,
     text: body.text,
+    attachments: body.attachments,
     thread_id: row.threadId,
     reply_to_email_id: row.replyToEmailId,
     email_id: row.emailId,

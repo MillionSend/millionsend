@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "@millionsend/db";
 import { keysetCursorWhere, schema } from "@millionsend/db";
-import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, lte, sql } from "drizzle-orm";
 import { recordAudit } from "../audit.js";
-import { decryptPayload, type EmailAttachment, encryptPayload } from "../crypto/envelope.js";
+import {
+  decryptPayload,
+  type EmailAttachment,
+  encryptPayload,
+  openAttachments,
+  sealAttachments,
+} from "../crypto/envelope.js";
 import type { Keyring } from "../crypto/keyring.js";
 import { isUniqueViolation } from "../driver-result.js";
 import type { QuotaTeamRow } from "../plans.js";
@@ -27,6 +33,7 @@ import { draftDeletedEvent, draftEvent, draftSentEvent } from "./events.js";
 import { DRAFT_APPROVAL_TTL, findLiveInbox, RECIPIENTS_PER_SEND_MAX } from "./limits.js";
 import { senderFrom } from "./reply-from.js";
 import {
+  attachmentsProblem,
   dispatchSend,
   forwardFiles,
   type HoldSpec,
@@ -38,6 +45,7 @@ import {
   type PreparedSend,
   refused,
   type SendOutcome,
+  sentAttachments,
   sharedRecipientsExceeded,
   subjectProblem,
   targetParentHeaders,
@@ -68,6 +76,18 @@ interface DraftBody {
 }
 
 const t = schema.inboxDrafts;
+
+// Lists read no seal, and one draft's sealed files can run to ~18 MB of text.
+const {
+  attachments: _files,
+  bodyCiphertext: _ciphertext,
+  bodyIv: _iv,
+  bodyWrappedDek: _dek,
+  ...listColumns
+} = getTableColumns(t);
+
+/** A forward draft's send carries the original's files beside its own; the cap counts both. */
+const FORWARD_FILES = "Forwarded and attached files together";
 const UNSENT: DraftStatus[] = ["draft", "pending_approval"];
 
 const fail = (status: InboxError["status"], name: string, message: string) => ({
@@ -120,8 +140,42 @@ const bodyColumns = (sealed: Awaited<ReturnType<typeof sealBody>>) => ({
   bodyPurgedAt: null,
 });
 
-const wireOf = (row: DraftRow, body: DraftBody | null): DraftWire =>
-  draftWire(row, { html: body?.html ?? null, text: body?.text ?? null });
+/** The draft's files; none once the content purge ran. */
+async function openFiles(keyring: Keyring, row: DraftRow): Promise<EmailAttachment[]> {
+  return row.attachments
+    ? openAttachments(row.attachments, keyring, { teamId: row.teamId, rowId: row.id })
+    : [];
+}
+
+const sealFiles = (keyring: Keyring, teamId: string, rowId: string, files: EmailAttachment[]) =>
+  files.length > 0 ? sealAttachments(files, keyring, { teamId, rowId }) : Promise.resolve(null);
+
+const wireOf = (
+  row: DraftRow,
+  body: DraftBody | null,
+  files: readonly EmailAttachment[],
+): DraftWire =>
+  draftWire(row, {
+    html: body?.html ?? null,
+    text: body?.text ?? null,
+    attachments: sentAttachments(files),
+  });
+
+/** The wire of a stored draft, its body and files opened. */
+const openWire = async (keyring: Keyring, row: DraftRow): Promise<DraftWire> =>
+  wireOf(row, await openBody(keyring, row), await openFiles(keyring, row));
+
+/** Draft files as a caller gave them: absent (undefined), cleared (null) or a list, checked as a send checks them. */
+function filesInput(v: unknown): EmailAttachment[] | null | undefined | string {
+  if (v === undefined || v === null) return v;
+  if (
+    !Array.isArray(v) ||
+    !v.every((a) => typeof a === "object" && a !== null && typeof a.content === "string")
+  ) {
+    return "attachments must be a list of files with base64 content";
+  }
+  return attachmentsProblem(v) ?? (v as EmailAttachment[]);
+}
 
 /** A draft of the team by id, its body opened; null when there is none. */
 export async function loadDraftWire(
@@ -133,7 +187,7 @@ export async function loadDraftWire(
     .select()
     .from(t)
     .where(and(eq(t.id, p.draftId), eq(t.teamId, p.teamId)));
-  return row ? wireOf(row, await openBody(keyring, row)) : null;
+  return row ? openWire(keyring, row) : null;
 }
 
 async function draftRow(
@@ -204,9 +258,10 @@ function draftFields(input: {
 
 type Fields = Exclude<ReturnType<typeof draftFields>, string>;
 
-function fieldsProblem(f: Fields): string | null {
+function fieldsProblem(f: Fields, files: readonly EmailAttachment[]): string | null {
   const any = (v: string | null) => v !== null && v.trim() !== "";
   if (
+    files.length === 0 &&
     (f.to ?? []).length === 0 &&
     f.cc.length === 0 &&
     f.bcc.length === 0 &&
@@ -214,7 +269,7 @@ function fieldsProblem(f: Fields): string | null {
     !any(f.html) &&
     !any(f.text)
   ) {
-    return "A draft needs at least one of to, cc, bcc, subject, text or html";
+    return "A draft needs at least one of to, cc, bcc, subject, text, html or attachments";
   }
   const total = new Set([...(f.to ?? []), ...f.cc, ...f.bcc].map(addressKey)).size;
   if (total > RECIPIENTS_PER_SEND_MAX) {
@@ -254,6 +309,7 @@ export async function createDraft(
       subject?: string | null | undefined;
       html?: string | null | undefined;
       text?: string | null | undefined;
+      attachments?: EmailAttachment[] | null | undefined;
       thread_id?: string | undefined;
       reply_to_email_id?: string | undefined;
     };
@@ -261,7 +317,9 @@ export async function createDraft(
 ): Promise<{ ok: true; draft: DraftWire; created: boolean } | { ok: false; error: InboxError }> {
   const fields = draftFields(p.input);
   if (typeof fields === "string") return invalid(fields);
-  const problem = fieldsProblem(fields);
+  const files = filesInput(p.input.attachments) ?? [];
+  if (typeof files === "string") return invalid(files);
+  const problem = fieldsProblem(fields, files);
   if (problem) return invalid(problem);
   const threadId = p.input.thread_id ?? null;
   const targetId = p.input.reply_to_email_id ?? null;
@@ -290,11 +348,7 @@ export async function createDraft(
     }
     const existing = await unsentReplyDraft(db, inbox.id, targetId);
     if (existing) {
-      return {
-        ok: true,
-        created: false,
-        draft: wireOf(existing, await openBody(deps.keyring, existing)),
-      };
+      return { ok: true, created: false, draft: await openWire(deps.keyring, existing) };
     }
   }
   const id = randomUUID();
@@ -302,6 +356,7 @@ export async function createDraft(
     html: fields.html,
     text: fields.text,
   });
+  const sealedFiles = await sealFiles(deps.keyring, p.teamId, id, files);
   const queued = webhookBatch(deps.enqueueWebhookDeliveries);
   let row: DraftRow;
   try {
@@ -321,6 +376,7 @@ export async function createDraft(
           bcc: fields.bcc,
           subject: fields.subject,
           ...bodyColumns(sealed),
+          attachments: sealedFiles,
           createdBy: encodeInboxActor(p.actor),
           createdAt: now,
           updatedAt: now,
@@ -335,7 +391,7 @@ export async function createDraft(
         threadId,
         draftId: id,
       });
-      const draft = wireOf(inserted, { html: fields.html, text: fields.text });
+      const draft = wireOf(inserted, { html: fields.html, text: fields.text }, files);
       await emitDraftEvent(tx, {
         teamId: p.teamId,
         row: inserted,
@@ -357,17 +413,17 @@ export async function createDraft(
     if (targetId && isUniqueViolation(err)) {
       const existing = await unsentReplyDraft(db, inbox.id, targetId);
       if (existing) {
-        return {
-          ok: true,
-          created: false,
-          draft: wireOf(existing, await openBody(deps.keyring, existing)),
-        };
+        return { ok: true, created: false, draft: await openWire(deps.keyring, existing) };
       }
     }
     throw err;
   }
   await queued.flush();
-  return { ok: true, created: true, draft: wireOf(row, { html: fields.html, text: fields.text }) };
+  return {
+    ok: true,
+    created: true,
+    draft: wireOf(row, { html: fields.html, text: fields.text }, files),
+  };
 }
 
 async function unsentReplyDraft(
@@ -407,7 +463,7 @@ export async function listDrafts(
   }
   const towardNewer = p.query.before !== undefined;
   const rows = await db
-    .select()
+    .select(listColumns)
     .from(t)
     .where(
       and(
@@ -431,15 +487,16 @@ export async function getDraft(
   p: { teamId: string; inboxId: string; draftId: string },
 ): Promise<DraftWire | null> {
   const row = await draftRow(db, p);
-  return row ? wireOf(row, await openBody(keyring, row)) : null;
+  return row ? openWire(keyring, row) : null;
 }
 
-const PATCH_KEYS = ["to", "cc", "bcc", "subject", "html", "text"] as const;
+const PATCH_KEYS = ["to", "cc", "bcc", "subject", "html", "text", "attachments"] as const;
 
 /**
  * Resend's PATCH: a given field replaces the stored one (null clears it), and
- * html or text replace the whole body, the part left out becoming null. An
- * agent's edit sends a pending draft back to draft; a person's keeps it pending.
+ * html or text replace the whole body, the part left out becoming null;
+ * attachments replace the whole list. An agent's edit sends a pending draft
+ * back to draft; a person's keeps it pending.
  */
 export async function updateDraft(
   db: Db,
@@ -454,7 +511,7 @@ export async function updateDraft(
 ): Promise<{ ok: true; draft: DraftWire } | { ok: false; error: InboxError }> {
   const given = PATCH_KEYS.filter((k) => k in p.patch);
   if (given.length === 0)
-    return invalid("Provide at least one of to, cc, bcc, subject, html or text");
+    return invalid("Provide at least one of to, cc, bcc, subject, html, text or attachments");
   const row = await draftRow(db, p);
   if (!row) return draftNotFound();
   const done = finished(row);
@@ -470,8 +527,31 @@ export async function updateDraft(
     text: bodyGiven ? (p.patch.text ?? null) : (stored?.text ?? null),
   });
   if (typeof merged === "string") return invalid(merged);
-  const problem = fieldsProblem(merged);
+  const givenFiles = filesInput(p.patch.attachments);
+  if (typeof givenFiles === "string") return invalid(givenFiles);
+  const filesGiven = "attachments" in p.patch;
+  const files = filesGiven ? (givenFiles ?? []) : await openFiles(deps.keyring, row);
+  const problem = fieldsProblem(merged, files);
   if (problem) return invalid(problem);
+  if (row.forward && filesGiven && files.length > 0 && row.threadId && row.replyToEmailId) {
+    const target = await loadThreadTarget(db, {
+      teamId: row.teamId,
+      inboxId: row.inboxId,
+      threadId: row.threadId,
+      emailId: row.replyToEmailId,
+    });
+    const forwarded = target
+      ? await forwardFiles(db, deps, {
+          teamId: row.teamId,
+          target,
+          mode: stored?.forwardMode ?? "inline",
+        })
+      : [];
+    const tooMany = isOutcome(forwarded)
+      ? null
+      : attachmentsProblem([...forwarded, ...files], FORWARD_FILES);
+    if (tooMany) return invalid(tooMany);
+  }
   const now = new Date();
   const backToDraft = row.status === "pending_approval" && !canApprove(p.actor);
   const body: DraftBody = {
@@ -481,6 +561,9 @@ export async function updateDraft(
   };
   const sealed =
     bodyGiven || !stored ? await sealBody(deps.keyring, row.teamId, row.id, body) : null;
+  const sealedFiles = filesGiven
+    ? await sealFiles(deps.keyring, row.teamId, row.id, files)
+    : undefined;
   const queued = webhookBatch(deps.enqueueWebhookDeliveries);
   const updated = await db.transaction(async (txDb) => {
     const tx = txDb as unknown as Db;
@@ -492,6 +575,7 @@ export async function updateDraft(
         bcc: merged.bcc,
         subject: merged.subject,
         ...(sealed ? bodyColumns(sealed) : {}),
+        ...(sealedFiles !== undefined ? { attachments: sealedFiles } : {}),
         ...(backToDraft ? { status: "draft" as const, approvalReasons: [], expiresAt: null } : {}),
         updatedAt: now,
         version: sql`${t.version} + 1`,
@@ -507,7 +591,7 @@ export async function updateDraft(
       threadId: row.threadId,
       draftId: row.id,
     });
-    const draft = wireOf(next, body);
+    const draft = wireOf(next, body, files);
     await emitDraftEvent(tx, {
       teamId: row.teamId,
       row: next,
@@ -647,7 +731,8 @@ export async function sendDraft(
             .from(schema.inboxThreads)
             .where(eq(schema.inboxThreads.id, row.threadId))
         : [];
-      let attachments: EmailAttachment[] = [];
+      const own = await openFiles(deps.keyring, row);
+      let attachments = own;
       let forwardedSecret = false;
       if (row.forward) {
         if (!target)
@@ -658,7 +743,9 @@ export async function sendDraft(
           mode: body.forwardMode ?? "inline",
         });
         if (isOutcome(files)) return files;
-        attachments = files;
+        attachments = [...files, ...own];
+        const tooMany = own.length > 0 ? attachmentsProblem(attachments, FORWARD_FILES) : null;
+        if (tooMany) return refused(422, "validation_error", tooMany);
         forwardedSecret = target.direction === "inbound" && target.row.extractedKinds.length > 0;
       }
       const subject =
@@ -758,7 +845,7 @@ export async function sendDraft(
                 draftSentEvent({
                   source: webhookSource(p.actor),
                   inboxId: inbox.id,
-                  draft: wireOf(sent, body),
+                  draft: wireOf(sent, body, own),
                   thread: summary,
                   emailId,
                   occurredAt: now,
@@ -849,7 +936,7 @@ export async function rejectDraft(
   if (!rejected)
     return fail(409, "validation_error", "This draft changed while it was being rejected");
   await queued.flush();
-  return { ok: true, draft: wireOf(rejected, await openBody(deps.keyring, rejected)) };
+  return { ok: true, draft: await openWire(deps.keyring, rejected) };
 }
 
 /** Drafts expired per run of the hourly sweep; the next run takes the rest. */
@@ -879,7 +966,7 @@ export async function expireDrafts(db: Db, deps: InboxSendDeps, now: Date): Prom
           eq(t.status, "pending_approval"),
         ),
       )
-      .returning();
+      .returning({ id: t.id, teamId: t.teamId, inboxId: t.inboxId, threadId: t.threadId });
     const system: InboxActor = { kind: "system" };
     for (const row of rows) {
       await recordInboxActivity(tx, {
@@ -923,6 +1010,8 @@ export interface HeldDraft {
   bcc: string[];
   subject: string;
   body: { html: string | null; text: string | null };
+  /** The send's own files, kept sealed on the draft until it is approved. */
+  attachments: EmailAttachment[];
   reasons: string[];
   now: Date;
 }
@@ -962,6 +1051,9 @@ export async function draftForHeldSend(
     const existing = await reuse();
     const id = existing?.id ?? randomUUID();
     const sealed = spec.draftId ? null : await sealBody(deps.keyring, held.teamId, id, body);
+    const sealedFiles = spec.draftId
+      ? null
+      : await sealFiles(deps.keyring, held.teamId, id, held.attachments);
     const queued = webhookBatch(deps.enqueueWebhookDeliveries);
     try {
       const draft = await db.transaction(async (txDb) => {
@@ -980,6 +1072,7 @@ export async function draftForHeldSend(
                     subject: held.subject,
                     replyFromName: spec.fromName ?? null,
                     ...(sealed ? bodyColumns(sealed) : {}),
+                    attachments: sealedFiles,
                   }),
               ...pending,
               version: sql`${t.version} + 1`,
@@ -1010,6 +1103,7 @@ export async function draftForHeldSend(
               bcc: held.bcc,
               subject: held.subject,
               ...bodyColumns(sealed),
+              attachments: sealedFiles,
               createdBy: encodeInboxActor(held.actor),
               replyFromName: spec.fromName ?? null,
               createdAt: now,
@@ -1028,7 +1122,9 @@ export async function draftForHeldSend(
           draftId: stored.id,
           decision: { result: "draft", reasons: held.reasons },
         });
-        const wire = wireOf(stored, spec.draftId ? await openBody(deps.keyring, stored) : body);
+        const wire = spec.draftId
+          ? await openWire(deps.keyring, stored)
+          : wireOf(stored, body, held.attachments);
         await emitDraftEvent(tx, {
           teamId: held.teamId,
           row: stored,

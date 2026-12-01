@@ -18,6 +18,10 @@ const config: NextConfig = {
     // for the full `static` 180 s, which is why sign-in and sign-out are
     // document loads that start this cache empty.
     staleTimes: { dynamic: 30, static: 180 },
+    // src/proxy.ts runs on every path, and Next cuts a body that passes
+    // through a proxy at 10 MB by default: 10 MiB of attachments are ~13.4
+    // MiB as base64. Same cap as the API's body limit (DEFAULT_BODY_LIMIT_BYTES).
+    proxyClientMaxBodySize: "25mb",
   },
   async redirects() {
     return [

@@ -90,7 +90,7 @@ const MEDIA_TYPE_RE = new RegExp(
  * files are refused here for every team (attachmentVerdict), so the sender
  * hears it now instead of from a send that fails at SES later.
  */
-const attachmentSchema = z
+export const attachmentSchema = z
   .object({
     filename: z
       .union([z.string().min(1).max(1000), z.literal(false)])

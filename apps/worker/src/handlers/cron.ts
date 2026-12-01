@@ -1714,6 +1714,7 @@ export async function purgeInboxData(
           bodyIv: null,
           bodyWrappedDek: null,
           bodyKeyVersion: null,
+          attachments: null,
           bodyPurgedAt: now,
         })
         .where(

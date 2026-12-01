@@ -182,7 +182,7 @@ auto-hospedada não tem limites de plano.
 | `ALLOW_SIGNUP` | O primeiro usuário sempre pode se registrar; depois disso o cadastro fica fechado a menos que isto seja `true`. Mantenha `false` quando o painel é acessível pela internet. |
 | `TRUSTED_PROXIES` | Proxies que o processo web pula ao ler o endereço do cliente no `X-Forwarded-For`, percorrendo o header da direita para a esquerda (IPs ou CIDRs separados por vírgula, padrão `127.0.0.1,::1`); o primeiro endereço fora da lista é o cliente. Atrás de um único reverse proxy que acrescenta o header, não precisa definir nada: liste só os proxies na frente dele que também acrescentam, como um CDN ou um load balancer, e nunca o CIDR inteiro de pods ou da VPC. Veja a [seção de nginx](#produção-nginx--tls). |
 | `WEBHOOK_ALLOW_LOCALHOST` | Só para desenvolvimento local: permite que endpoints de webhook (disparos de teste incluídos) apontem para `http://` e endereços de loopback/privados em qualquer porta. Mantenha `false` em qualquer instância acessível pela internet. |
-| `COMPOSE_PROFILES` | Serviços opcionais do compose, separados por vírgula: `smtp` (o relay; monte um par de chaves STARTTLS antes), `mx` (o MX de entrada; veja [Recebimento](#recebimento-beta)) e `clamav` (antivírus para os e-mails recebidos; veja [Antivírus](#antivírus)) e, no arquivo standalone, também `docs` (este site de documentação) e `backup` (dumps agendados). |
+| `COMPOSE_PROFILES` | Serviços opcionais do compose, separados por vírgula: `smtp` (o relay; monte um par de chaves STARTTLS antes), `mx` (o MX de entrada; veja [Recebimento](#recebimento-beta)) e `clamav` (antivírus para os e-mails recebidos e os anexos enviados; veja [Antivírus](#antivírus)) e, no arquivo standalone, também `docs` (este site de documentação) e `backup` (dumps agendados). |
 | `PORT` | Porta da API (padrão `3001`). No compose, move junto a porta interna do contêiner e a porta publicada no host. |
 | `UNSUBSCRIBE_BASE_URL` | Host próprio, opcional, para as páginas hospedadas de descadastro (ex.: `https://unsubscribe.example.com`), apontado para o mesmo processo web. Os links de descadastro nos e-mails e os redirecionamentos da página usam esse host, e ele serve só o fluxo de descadastro, então destinatários e scanners de links nunca alcançam a origem, os cookies nem a reputação do painel. Sem definir: `APP_BASE_URL`. |
 | `WEB_PORT` | Porta do host em que o compose publica o painel (o processo web é sempre 3000 dentro do contêiner). Mantenha `APP_BASE_URL` em sincronia. |
@@ -245,7 +245,7 @@ do TLS, então só defina essas para um MX em outro host.
 | `RECEIVING_MX_HOST` | Hostname em que o processo MX atende (ex.: `mx.example.com`); os domínios de recebimento apontam o registro MX para ele. Sem ela, o recebimento não existe na instância: nem aba nem opção de ativar no painel, nada de caixas de entrada, todo domínio informa `capabilities.receiving: "disabled"` e os endpoints internos do MX respondem `404`. |
 | `MX_INGEST_SECRET` | Segredo bearer que o MX apresenta à API, com pelo menos 32 caracteres (`openssl rand -hex 32`). Defina junto com `RECEIVING_MX_HOST`: o app se recusa a subir com só uma das duas. O processo MX precisa do mesmo valor. |
 | `SHARED_INBOX_DOMAIN` | Domínio opcional para caixas de entrada que não precisam de DNS: cada equipe ganha um subdomínio dele (veja [Domínio compartilhado das caixas](#domínio-compartilhado-das-caixas)). O MX e o MX curinga dele precisam apontar para o `RECEIVING_MX_HOST`, e precisa existir uma identidade do SES para ele na região padrão. Exige `RECEIVING_MX_HOST`; sem ela, o domínio compartilhado não aparece. O que os endereços dele podem enviar é definido por `SHARED_INBOX_SEND`, `SHARED_INBOX_OPEN`, `SHARED_INBOX_TENANTS` e `SHARED_INBOX_TEAM_DAILY_CAP`, descritas lá. |
-| `CLAMAV_HOST` | clamd opcional que verifica todo e-mail recebido, como `host[:porta]` (porta `3310` por padrão), ex.: `clamav:3310` para o serviço do compose (veja [Antivírus](#antivírus)). Sem ela, os e-mails não passam por antivírus. |
+| `CLAMAV_HOST` | clamd opcional que verifica todo e-mail recebido e todo anexo enviado, como `host[:porta]` (porta `3310` por padrão), ex.: `clamav:3310` para o serviço do compose (veja [Antivírus](#antivírus)). Sem ela, nada passa por antivírus. |
 | `MX_INGEST_URL` | Processo MX: a origem da sua API mais `/internal/mx` (ex.: `https://api.example.com/internal/mx`). |
 | `MX_HOSTNAME` | Processo MX: o nome na saudação e no EHLO, normalmente igual ao `RECEIVING_MX_HOST`. |
 | `MX_PORT` | Processo MX: porta de escuta (padrão `2525`). Publique a porta 25 do host nela. |
@@ -767,8 +767,12 @@ Para abrir o envio compartilhado numa instância com `SES_TENANTS` ligado
 Opcional. Com `CLAMAV_HOST` definida, todo e-mail recebido passa pelo clamd do
 ClamAV antes de ser guardado: o e-mail infectado fica retido e os downloads
 dele ficam bloqueados para sempre (veja
-[Recebimento](/pt-BR/concepts/receiving#spam-vírus-e-confiança)). Os dois
-arquivos do compose trazem um serviço `clamav`:
+[Recebimento](/pt-BR/concepts/receiving#spam-vírus-e-confiança)). Todo anexo
+enviado também passa pelo antivírus antes do envio, venha o e-mail da API, de
+um broadcast, de uma resposta de caixa ou do relay SMTP: o e-mail infectado
+falha com `email.failed` e nunca é enviado. Um arquivo que muitos e-mails
+compartilham, como num broadcast, é verificado uma vez só. Os dois arquivos do
+compose trazem um serviço `clamav`:
 
 1. Adicione `clamav` ao `COMPOSE_PROFILES` e defina
    `CLAMAV_HOST=clamav:3310` no `.env`.
@@ -791,10 +795,13 @@ Um clamd em outro lugar também funciona, numa rede privada:
 40 MB.
 
 Quando o clamd não responde (parado, ainda carregando, mais lento que 30
-segundos), o e-mail é entregue com `virus_verdict: "processing_failed"` e um
-aviso, e a falha vai para o
+segundos), o e-mail recebido é entregue com
+`virus_verdict: "processing_failed"` e um aviso, e a falha vai para o
 [rastreamento de erros](#rastreamento-de-erros-opcional): uma queda do
-antivírus nunca segura e-mails.
+antivírus nunca segura e-mails recebidos. E-mail enviado com anexos nunca sai
+sem verificação: ele fica na fila e é tentado de novo com intervalos
+crescentes, e falha com `retries_exhausted` se o clamd continuar fora quando
+as tentativas acabarem, entre uma hora e meia e três horas depois. E-mails sem anexo não são afetados.
 
 ### Análise das caixas de agentes
 

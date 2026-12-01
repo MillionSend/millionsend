@@ -3,6 +3,7 @@ import { schema } from "@millionsend/db";
 import { createTestDb, createWebhookEndpoint } from "@millionsend/test-utils";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openAttachments } from "../src/crypto/envelope.js";
 import type { InboxActor } from "../src/inboxes/activity.js";
 import {
   createDraft,
@@ -471,6 +472,116 @@ describe("sendDraft's From name", () => {
       fromName: "inbox",
     });
     expect(fromOf(direct)).toBe(`Legal <${inbox.emailAddress}>`);
+  });
+});
+
+describe("draft attachments", () => {
+  const file = { filename: "plan.pdf", content: Buffer.from("%PDF-1.4 plan").toString("base64") };
+
+  it("keeps a held new send's files sealed on the draft and sends them on approval", async () => {
+    const inbox = await addInbox(w, { local: "files" });
+    const held = await sendNewFromInbox(db, w.deps, {
+      teamId: w.teamId,
+      billing: await billing(w),
+      actor: inboxKey(inbox),
+      inboxId: inbox.id,
+      message: { to: ["d@example.org"], subject: "Plan", text: "x", attachments: [file] },
+      requiresApproval: true,
+    });
+    if (held.kind !== "draft") throw new Error(`expected a draft, got ${held.kind}`);
+    expect(held.draft.attachments).toEqual([{ id: "0", filename: "plan.pdf", size: 15 }]);
+    const row = await draftRow(held.draft.id);
+    expect(row.attachments).not.toContain(file.content);
+    const out = await send(inbox, held.draft, USER);
+    if (out.kind !== "sent") throw new Error(`expected sent, got ${out.kind}`);
+    expect(out.email.attachments).toEqual(held.draft.attachments);
+    const [email] = await db
+      .select({ attachments: schema.emails.attachments })
+      .from(schema.emails)
+      .where(eq(schema.emails.id, out.email.id));
+    expect(
+      await openAttachments(email?.attachments ?? "", w.deps.keyring, {
+        teamId: w.teamId,
+        rowId: out.email.id,
+      }),
+    ).toEqual([file]);
+  });
+
+  it("refuses program files on a new send and a draft", async () => {
+    const inbox = await addInbox(w, { local: "nofiles" });
+    const exe = { filename: "run.exe", content: Buffer.from("MZ").toString("base64") };
+    expect(
+      await sendNewFromInbox(db, w.deps, {
+        teamId: w.teamId,
+        billing: await billing(w),
+        actor: USER,
+        inboxId: inbox.id,
+        message: { to: ["d@example.org"], subject: "S", text: "x", attachments: [exe] },
+      }),
+    ).toMatchObject({ kind: "refused", error: { status: 422 } });
+    const draft = await createDraft(db, w.deps, {
+      teamId: w.teamId,
+      inboxId: inbox.id,
+      actor: USER,
+      input: { text: "x", attachments: [exe] },
+    });
+    expect(draft).toMatchObject({ ok: false, error: { status: 422 } });
+    const { draft: plain } = await create(inbox, { attachments: [file] }, USER);
+    expect(
+      await updateDraft(db, w.deps, {
+        teamId: w.teamId,
+        inboxId: inbox.id,
+        draftId: plain.id,
+        actor: USER,
+        patch: { attachments: [exe] },
+      }),
+    ).toMatchObject({ ok: false, error: { status: 422 } });
+  });
+
+  it("counts a forward draft's own files with the original's against the cap", async () => {
+    const inbox = await addInbox(w, { local: "fwd-files" });
+    const threadId = await addThread(w, inbox.id);
+    const MiB = 1024 * 1024;
+    const target = await receive(w, {
+      inbox,
+      threadId,
+      message: {
+        attachments: [
+          { filename: "big.pdf", content: Buffer.alloc(6 * MiB), contentType: "application/pdf" },
+        ],
+      },
+    });
+    const held = (await forwardInThread(db, w.deps, {
+      teamId: w.teamId,
+      billing: await billing(w),
+      actor: TEAM_KEY,
+      inboxId: inbox.id,
+      threadId,
+      emailId: target.id,
+      body: { to: "boss@example.org", text: "see below" },
+    })) as SendOutcome;
+    if (held.kind !== "draft") throw new Error("expected a held forward");
+    const patch = (attachments: unknown[]) =>
+      updateDraft(db, w.deps, {
+        teamId: w.teamId,
+        inboxId: inbox.id,
+        draftId: held.draft.id,
+        actor: USER,
+        patch: { attachments },
+      });
+    const extra = { filename: "more.pdf", content: Buffer.alloc(6 * MiB).toString("base64") };
+    expect(await patch([extra])).toMatchObject({
+      ok: false,
+      error: { status: 422, message: "Forwarded and attached files together exceed 10 MiB" },
+    });
+    expect(await patch([file])).toMatchObject({ ok: true });
+    // Left pending, it would count in the expiry sweep below.
+    await deleteDraft(db, w.deps, {
+      teamId: w.teamId,
+      inboxId: inbox.id,
+      draftId: held.draft.id,
+      actor: USER,
+    });
   });
 });
 

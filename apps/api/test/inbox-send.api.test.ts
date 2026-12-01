@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { generateApiKey, SHARED_REPLY_ONLY_MESSAGE, utcDay } from "@millionsend/core";
+import {
+  generateApiKey,
+  openAttachments,
+  SHARED_REPLY_ONLY_MESSAGE,
+  utcDay,
+} from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { createTestDb, createWebhookEndpoint } from "@millionsend/test-utils";
@@ -73,6 +78,20 @@ const threadPath = (t: { threadId: string; id: string }, action: string, of = in
 async function thread(of = inbox) {
   const threadId = await addThread(w, of.id);
   return { threadId, ...(await receive(w, { inbox: of, threadId })) };
+}
+
+const PDF = Buffer.from("%PDF-1.4 reply", "utf8").toString("base64");
+const pdf = { filename: "quote.pdf", content: PDF, content_type: "application/pdf" };
+
+/** The files sealed on a sent email, opened. */
+async function sentFiles(emailId: string) {
+  const [row] = await db
+    .select({ attachments: schema.emails.attachments })
+    .from(schema.emails)
+    .where(eq(schema.emails.id, emailId));
+  return row?.attachments
+    ? openAttachments(row.attachments, w.deps.keyring, { teamId: w.teamId, rowId: emailId })
+    : [];
 }
 
 describe("thread email reply and forward", () => {
@@ -164,6 +183,93 @@ describe("thread email reply and forward", () => {
     expect(
       (await call(otherDomainKey, "POST", `/emails/receiving/${t.id}/reply`, { text: "x" })).status,
     ).toBe(404);
+  });
+});
+
+describe("attachments on inbox sends and drafts", () => {
+  it("seals a reply's files on the sent email and answers with their metadata", async () => {
+    const t = await thread();
+    const res = await call(teamKey, "POST", threadPath(t, "reply"), {
+      text: "Attached",
+      attachments: [pdf],
+    });
+    expect(res.status).toBe(200);
+    const email = await json<{ id: string; attachments: unknown[] }>(res);
+    expect(email.attachments).toEqual([{ id: "0", filename: "quote.pdf", size: 15 }]);
+    expect(await sentFiles(email.id)).toEqual([
+      { filename: "quote.pdf", content: PDF, contentType: "application/pdf" },
+    ]);
+  });
+
+  it("refuses program files, remote paths and more than 10 MiB with a 422", async () => {
+    const t = await thread();
+    const exe = { filename: "run.exe", content: Buffer.from("MZ").toString("base64") };
+    for (const attachments of [[exe], [{ filename: "a.pdf", path: "https://example.com/a" }]]) {
+      const res = await call(teamKey, "POST", threadPath(t, "reply"), { text: "x", attachments });
+      expect(res.status).toBe(422);
+    }
+    const draft = await call(teamKey, "POST", `/inboxes/${inbox.id}/drafts`, {
+      text: "x",
+      attachments: [exe],
+    });
+    expect(draft.status).toBe(422);
+    const big = { filename: "big.bin", content: Buffer.alloc(11 * 1024 * 1024).toString("base64") };
+    const tooLarge = await call(teamKey, "POST", `/emails/receiving/${t.id}/reply`, {
+      text: "x",
+      attachments: [big],
+    });
+    expect(tooLarge.status).toBe(422);
+    expect(await json(tooLarge)).toMatchObject({
+      name: "validation_error",
+      message: "Attachments exceed 10 MiB",
+    });
+  });
+
+  it("keeps a held reply's files on the draft and sends them on approval", async () => {
+    const t = await thread();
+    const held = await call(inboxKey, "POST", threadPath(t, "reply"), {
+      text: "Check with a person",
+      requires_approval: true,
+      attachments: [pdf],
+    });
+    expect(held.status).toBe(202);
+    const draft = await json<{ id: string; attachments: unknown[] }>(held);
+    expect(draft.attachments).toEqual([{ id: "0", filename: "quote.pdf", size: 15 }]);
+    const base = `/inboxes/${inbox.id}/drafts/${draft.id}`;
+    expect((await json(await call(inboxKey, "GET", base))).attachments).toEqual(draft.attachments);
+    const sent = await call(teamKey, "POST", `${base}/send`);
+    expect(sent.status).toBe(200);
+    const ack = await json<{ email_id: string }>(sent);
+    expect(await sentFiles(ack.email_id)).toEqual([
+      { filename: "quote.pdf", content: PDF, contentType: "application/pdf" },
+    ]);
+  });
+
+  it("replaces a draft's files on update and clears them with null", async () => {
+    const base = `/inboxes/${inbox.id}/drafts`;
+    const created = await json<{ id: string; attachments: unknown[] }>(
+      await call(teamKey, "POST", base, { to: "x@example.org", text: "a", attachments: [pdf] }),
+    );
+    expect(created.attachments).toHaveLength(1);
+    const other = { filename: "b.txt", content: Buffer.from("hello").toString("base64") };
+    const swapped = await json(
+      await call(teamKey, "PATCH", `${base}/${created.id}`, { attachments: [other, pdf] }),
+    );
+    expect(swapped.attachments).toEqual([
+      { id: "0", filename: "b.txt", size: 6 },
+      { id: "1", filename: "quote.pdf", size: 15 },
+    ]);
+    const kept = await json(await call(teamKey, "PATCH", `${base}/${created.id}`, { text: "b" }));
+    expect(kept.attachments).toHaveLength(2);
+    const cleared = await json(
+      await call(teamKey, "PATCH", `${base}/${created.id}`, { attachments: null }),
+    );
+    expect(cleared.attachments).toEqual([]);
+    const [row] = await db
+      .select({ attachments: schema.inboxDrafts.attachments })
+      .from(schema.inboxDrafts)
+      .where(eq(schema.inboxDrafts.id, created.id));
+    expect(row?.attachments).toBeNull();
   });
 });
 

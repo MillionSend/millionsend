@@ -185,7 +185,7 @@ while it can't run, nothing is released (`screening_unavailable`). See
 | `list_threads` | `receiving:read` | List an inbox's threads by folder, label or read state. |
 | `get_thread` | `receiving:read` | Get a thread and its emails, oldest first, each with its sender's trust and fenced text; up to 48,000 characters, the newest emails whole and older ones cut to 2,000. |
 | `list_labels` | `receiving:read` | List an inbox's labels. |
-| `get_draft` | `receiving:read` | Get a draft with its status, approval reasons and fenced text. |
+| `get_draft` | `receiving:read` | Get a draft with its status, approval reasons, attachment names and sizes, and fenced text. |
 | `list_quarantined_emails` | `receiving:manage` | List an inbox's quarantined emails with their reasons and scores, without content. |
 | `list_contacts` | `audience:read` | List contacts, optionally one segment's members. |
 | `get_contact` | `audience:read` | Get a contact by id or email address. |
@@ -247,7 +247,7 @@ while it can't run, nothing is released (`screening_unavailable`). See
 | `update_domain` | `domains:write` | **admin** Change a domain's tracking settings, switch [receiving](/concepts/receiving) with `capabilities.receiving`, or switch catch-all with `receiving_catch_all`; `tracking_subdomain` is what yields the Tracking CNAME (required on Cloud). The shared subdomain answers `403`. |
 | `verify_domain` | `domains:write` | **admin** Re-check a domain's DNS and SES verification; the shared subdomain answers `403`. |
 | `delete_domain` | `domains:write` | **admin** Remove a domain and its SES identity; the shared subdomain answers `403`. |
-| `reply_to_received_email` | `receiving:reply` | Reply to a received email from its inbox. Answers `sent` with the email and thread, or `draft` with the reasons when the inbox's rules hold the reply for a person. |
+| `reply_to_received_email` | `receiving:reply` | Reply to a received email from its inbox, with base64 `attachments` as `send_email` takes them. Answers `sent` with the email and thread, or `draft` with the reasons when the inbox's rules hold the reply for a person. |
 | `forward_received_email` | `receiving:reply` | Forward a received email, quoted inline or attached as `.eml`; same answers as the reply. |
 | `update_thread` | `receiving:reply` | Mark a thread read or unread, move it to a folder, or add a label. |
 | `create_inbox` | `receiving:manage` | Create an agent inbox (people's inboxes are made in the dashboard); `accept_from` is the only safety setting it takes, and `username` names an address on the shared domain. `reply_from_name` sets the name on team members' dashboard sends (default `inbox`). `domain_id` takes a `list_domains` row: the team's shared subdomain (`shared: true`), or one of its own domains with `username` as the part before the @. While the team's subdomain waits for its name review, it answers `503`. |

@@ -176,7 +176,7 @@ deployments — see [Billing](/billing); a self-hosted instance has no plan limi
 | `ALLOW_SIGNUP` | The first user can always register; after that signup stays closed unless this is `true`. Keep `false` when the dashboard is reachable from the internet. |
 | `TRUSTED_PROXIES` | Proxies the web process skips when it walks `X-Forwarded-For` from the right for a client's address (comma-separated IPs or CIDRs, default `127.0.0.1,::1`); the first address not listed is the client. Behind one reverse proxy that appends the header, nothing needs setting: list only proxies in front of it that append too, such as a CDN or a load balancer, and never a whole pod or VPC CIDR. See the [nginx section](#production-nginx--tls). |
 | `WEBHOOK_ALLOW_LOCALHOST` | Local development only: lets webhook endpoints (test fires included) target `http://` and loopback/private addresses on any port. Keep `false` on any internet-reachable instance. |
-| `COMPOSE_PROFILES` | Optional compose services, comma-separated: `smtp` (the relay; mount a STARTTLS keypair first), `mx` (the inbound MX; see [Receiving](#receiving-beta)) and `clamav` (virus scanning of received mail; see [Virus scanning](#virus-scanning)), and in the standalone file also `docs` (this documentation site) and `backup` (scheduled dumps). |
+| `COMPOSE_PROFILES` | Optional compose services, comma-separated: `smtp` (the relay; mount a STARTTLS keypair first), `mx` (the inbound MX; see [Receiving](#receiving-beta)) and `clamav` (virus scanning of received mail and outgoing attachments; see [Virus scanning](#virus-scanning)), and in the standalone file also `docs` (this documentation site) and `backup` (scheduled dumps). |
 | `PORT` | API port (default `3001`). Under compose this moves both the container's listen port and the published host port together. |
 | `UNSUBSCRIBE_BASE_URL` | Optional own host for the hosted unsubscribe pages (e.g. `https://unsubscribe.example.com`), pointed at the same web process. Unsubscribe links in mail and the page's redirects use it, and that host serves the unsubscribe flow only, so recipients and link scanners never reach the dashboard's origin, cookies or reputation. Unset: `APP_BASE_URL`. |
 | `WEB_PORT` | Host port the compose file publishes the dashboard on (the web process is always 3000 inside the container). Keep `APP_BASE_URL` in sync. |
@@ -238,7 +238,7 @@ itself, so set those only for an MX on another host.
 | `RECEIVING_MX_HOST` | Hostname the MX process answers at (e.g. `mx.example.com`); receiving domains point their MX record at it. Unset, receiving doesn't exist on the instance: no dashboard tab or switch, no inboxes, every domain reports `capabilities.receiving: "disabled"`, and the internal MX endpoints answer `404`. |
 | `MX_INGEST_SECRET` | Bearer secret the MX presents to the API, at least 32 characters (`openssl rand -hex 32`). Set it together with `RECEIVING_MX_HOST`: the app refuses to boot with only one of the two. The MX process needs the same value. |
 | `SHARED_INBOX_DOMAIN` | Optional domain for inboxes that need no DNS: each team gets a subdomain of it (see [Shared inbox domain](#shared-inbox-domain)). Its MX and wildcard MX must point at `RECEIVING_MX_HOST`, and an SES identity for it must exist in the default region. Needs `RECEIVING_MX_HOST`; unset hides the shared domain. What its addresses may send is set by `SHARED_INBOX_SEND`, `SHARED_INBOX_OPEN`, `SHARED_INBOX_TENANTS` and `SHARED_INBOX_TEAM_DAILY_CAP`, described there. |
-| `CLAMAV_HOST` | Optional clamd that scans every received message, as `host[:port]` (port `3310` by default), e.g. `clamav:3310` for the compose service (see [Virus scanning](#virus-scanning)). Unset, mail isn't scanned. |
+| `CLAMAV_HOST` | Optional clamd that scans every received message and every outgoing attachment, as `host[:port]` (port `3310` by default), e.g. `clamav:3310` for the compose service (see [Virus scanning](#virus-scanning)). Unset, nothing is scanned. |
 | `MX_INGEST_URL` | MX process: your API's origin plus `/internal/mx` (e.g. `https://api.example.com/internal/mx`). |
 | `MX_HOSTNAME` | MX process: the name in its greeting and EHLO, normally the same as `RECEIVING_MX_HOST`. |
 | `MX_PORT` | MX process: listen port (default `2525`). Publish host port 25 to it. |
@@ -738,8 +738,11 @@ skip to step 4):
 Optional. With `CLAMAV_HOST` set, every received message is scanned by
 ClamAV's clamd before it is stored: infected mail is held and its downloads
 are blocked for good (see
-[Receiving](/concepts/receiving#spam-virus-and-trust)). Both compose files
-carry a `clamav` service:
+[Receiving](/concepts/receiving#spam-virus-and-trust)). Every outgoing
+attachment is scanned too, before the send, whether the email comes from the
+API, a broadcast, an inbox reply or the SMTP relay: an infected email fails
+with `email.failed` and is never sent. A file many emails share, as in a
+broadcast, is scanned once. Both compose files carry a `clamav` service:
 
 1. Add `clamav` to `COMPOSE_PROFILES` and set `CLAMAV_HOST=clamav:3310` in
    `.env`.
@@ -760,9 +763,12 @@ A clamd elsewhere works too, on a private network:
 `INSTREAM` command, so its `StreamMaxLength` must be at least 40 MB.
 
 When clamd can't answer (stopped, still loading, slower than 30 seconds),
-mail is delivered with `virus_verdict: "processing_failed"` and a warning,
-and the failure goes to [error tracking](#error-tracking-optional): a
-scanner outage never holds mail back.
+received mail is delivered with `virus_verdict: "processing_failed"` and a
+warning, and the failure goes to [error tracking](#error-tracking-optional):
+a scanner outage never holds received mail back. Outgoing mail with
+attachments is never sent unscanned: it stays queued and is retried with
+backoff, and fails with `retries_exhausted` if clamd is still down once its
+retries run out, one and a half to three hours later. Mail without attachments isn't affected.
 
 ### Screening agent inboxes
 

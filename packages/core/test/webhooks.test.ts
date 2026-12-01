@@ -145,6 +145,7 @@ describe("payload shape", () => {
       ["ses_AccountSuspendedException", "provider_error"],
       ["ses_Reject", "message_rejected"],
       ["ses_SomethingNew", "provider_error"],
+      ["virus_found: Win.Test.EICAR_HDB-1", "virus_found"],
       ["toString", "provider_error"],
       ["", "provider_error"],
     ];

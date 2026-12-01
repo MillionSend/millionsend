@@ -330,6 +330,9 @@ export const inboxDrafts = pgTable(
     bodyWrappedDek: bytea("body_wrapped_dek"),
     bodyKeyVersion: integer("body_key_version"),
     bodyPurgedAt: timestamp("body_purged_at", { withTimezone: true }),
+    // Sealed like emails.attachments (owner row id = the draft id); content
+    // on the body's retention clock, purged with it.
+    attachments: text("attachments"),
     status: inboxDraftStatusEnum("status").notNull().default("draft"),
     approvalReasons: text("approval_reasons").array().notNull().default([]),
     // Encoded actors (core encodeInboxActor).

@@ -11,6 +11,7 @@ import {
   abuseJudgeConfig,
   abuseVisionConfig,
   abuseVisionProvider,
+  clamavHost,
   disposableEmailsBlocked,
   env,
   ipGeolocationEnabled,
@@ -26,6 +27,8 @@ import {
   anyYoungLinkDomain,
   backfillPoolOwners,
   bookFreeBurst,
+  CLAMAV_MAX_BYTES,
+  CLAMAV_TIMEOUT_MS,
   checkAbuseRulesAtBoot,
   committedDailyVolume,
   createDomainAgeResolver,
@@ -69,6 +72,7 @@ import {
   refreshDisposableDomains,
   refreshIpGeoDatabases,
   regionBulkCounts,
+  scanWithClamd,
   sesEventsHealth,
 } from "@millionsend/core";
 import { captureError, initErrorTracking } from "@millionsend/core/error-tracking-node";
@@ -808,6 +812,16 @@ await queue.workDeadLetter("inbox.forward", async ({ receivedEmailId, inboxId })
 // warm-up treats by the team's standing, until verification asks again.
 await queue.workDeadLetter("domain.age", ({ domainId }) => markDomainAgeUnknown(db, domainId));
 
+const clamav = clamavHost();
+const scanVirus = clamav
+  ? (bytes: Buffer) =>
+      scanWithClamd(bytes, {
+        host: clamav,
+        timeoutMs: CLAMAV_TIMEOUT_MS,
+        maxBytes: CLAMAV_MAX_BYTES,
+      })
+  : undefined;
+
 await queue.work(
   "email.send",
   async (payload) => {
@@ -829,6 +843,7 @@ await queue.work(
         tracking,
         monitor,
         platformDomains,
+        scanVirus,
         ...(unsubscribe ? { unsubscribe } : {}),
       },
       payload,
