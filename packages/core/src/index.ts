@@ -164,6 +164,8 @@ export {
   SYSTEM_MAIL_TAG,
   senderDomain,
   verifySenderDomain,
+  type WireAttachment,
+  wireAttachments,
 } from "./accept-email.js";
 export {
   ACCOUNT_MAIL_KINDS,

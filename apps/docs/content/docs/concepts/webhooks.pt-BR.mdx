@@ -107,6 +107,7 @@ como `failed` ou `suppressed`, e acrescentam um objeto que diz o motivo.
 | `message_rejected` | O SES recusou a mensagem: na hora do envio, ou depois do `email.sent`, por ela ter vírus. |
 | `retries_exhausted` | Todas as tentativas de envio falharam por erros temporários, e não sobrou nenhuma. |
 | `send_interrupted` | Um envio foi interrompido antes de o SES confirmar, então o e-mail pode ter saído ou não. Não há nova tentativa de envio. |
+| `virus_found` | Nosso antivírus achou malware num anexo antes do envio; o email não foi enviado. |
 | `provider_error` | Qualquer outro erro que impediu o envio. |
 
 ```json title="email.suppressed"

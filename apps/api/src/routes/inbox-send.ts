@@ -24,6 +24,7 @@ import {
   sendDraft,
   touchInboxInBackground,
   updateDraft,
+  wireAttachments,
 } from "@millionsend/core";
 import { schema } from "@millionsend/db";
 import { and, eq } from "drizzle-orm";
@@ -135,7 +136,7 @@ export function registerInboxSendRoutes(
       path: "/inboxes/{inbox_id}/threads/{thread_id}/emails/{email_id}/reply",
       summary: "Reply to a thread email",
       description:
-        "Replies from the inbox address in the thread, with In-Reply-To and References set: to the email's Reply-To or sender (or, for an email the inbox sent, its recipients), plus everyone else on it with `reply_all`. Bcc is never copied. Accepts an `Idempotency-Key`. When the inbox's rules hold the reply (or `requires_approval` is true) it is kept as a draft for a person to approve and the answer is 202 with the Draft.",
+        "Replies from the inbox address in the thread, with In-Reply-To and References set: to the email's Reply-To or sender (or, for an email the inbox sent, its recipients), plus everyone else on it with `reply_all`. Bcc is never copied. `attachments` work as on POST /emails. Accepts an `Idempotency-Key`. When the inbox's rules hold the reply (or `requires_approval` is true) it is kept as a draft for a person to approve and the answer is 202 with the Draft.",
       request: {
         params: threadEmailParams,
         body: { content: { "application/json": { schema: inboxReplyRequestSchema } } },
@@ -150,6 +151,7 @@ export function registerInboxSendRoutes(
       const { inbox_id, thread_id, email_id } = c.req.valid("param");
       if (await outsideKeyDomain(c, inbox_id)) return inboxNotFound(c);
       const auth = c.get("auth");
+      const body = c.req.valid("json");
       const outcome = await replyInThread(db, sendDeps(), {
         teamId: auth.teamId,
         billing: auth.billing,
@@ -157,7 +159,7 @@ export function registerInboxSendRoutes(
         inboxId: inbox_id,
         threadId: thread_id,
         emailId: email_id,
-        body: c.req.valid("json"),
+        body: { ...body, attachments: body.attachments && wireAttachments(body.attachments) },
         idempotencyKey: idempotencyKey(c),
       });
       return sentOr202(c, outcome, (o) => o.email);
@@ -220,11 +222,12 @@ export function registerInboxSendRoutes(
       const { inbox_id } = c.req.valid("param");
       if (await outsideKeyDomain(c, inbox_id)) return inboxNotFound(c);
       const auth = c.get("auth");
+      const input = c.req.valid("json");
       const result = await createDraft(db, sendDeps(), {
         teamId: auth.teamId,
         inboxId: inbox_id,
         actor: actor(c),
-        input: c.req.valid("json"),
+        input: { ...input, attachments: input.attachments && wireAttachments(input.attachments) },
       });
       if (!result.ok) return refusal(c, result.error);
       return result.created ? c.json(result.draft, 201) : c.json(result.draft, 200);
@@ -288,7 +291,7 @@ export function registerInboxSendRoutes(
       path: "/inboxes/{inbox_id}/drafts/{draft_id}",
       summary: "Update a draft",
       description:
-        "Each given field replaces the stored one; null clears it. Setting html or text replaces the whole body: the part left out becomes null. A sent draft, or one that changed during the request, answers 409. An edit by an agent sends a draft waiting for approval back to draft.",
+        "Each given field replaces the stored one; null clears it. Setting html or text replaces the whole body: the part left out becomes null; `attachments` replaces the whole list. A sent draft, or one that changed during the request, answers 409. An edit by an agent sends a draft waiting for approval back to draft.",
       request: {
         params: draftParams,
         body: { content: { "application/json": { schema: updateDraftRequestSchema } } },
@@ -299,12 +302,17 @@ export function registerInboxSendRoutes(
       const { inbox_id, draft_id } = c.req.valid("param");
       if (await outsideKeyDomain(c, inbox_id)) return inboxNotFound(c);
       const auth = c.get("auth");
+      const patch = c.req.valid("json");
       const result = await updateDraft(db, sendDeps(), {
         teamId: auth.teamId,
         inboxId: inbox_id,
         draftId: draft_id,
         actor: actor(c),
-        patch: c.req.valid("json"),
+        // A key left out keeps the stored value, so attachments is only set when given.
+        patch:
+          patch.attachments === undefined
+            ? patch
+            : { ...patch, attachments: patch.attachments && wireAttachments(patch.attachments) },
       });
       if (!result.ok) return refusal(c, result.error);
       return c.json(result.draft, 200);
@@ -441,7 +449,7 @@ export function registerInboxSendRoutes(
       path: "/emails/receiving/{id}/reply",
       summary: "Reply to a received email",
       description:
-        "MillionSend extension: replies server-side, threaded with In-Reply-To and References. It goes out from the inbox the email reached (`inbox_id` picks one), else from the first address it was received for, or from `from`. A reply from an inbox runs its rules and may be held as a draft (202). Accepts an `Idempotency-Key`. Needs a full access key.",
+        "MillionSend extension: replies server-side, threaded with In-Reply-To and References. It goes out from the inbox the email reached (`inbox_id` picks one), else from the first address it was received for, or from `from`. `attachments` work as on POST /emails. A reply from an inbox runs its rules and may be held as a draft (202). Accepts an `Idempotency-Key`. Needs a full access key.",
       middleware: [opts.requireFullAccess],
       request: {
         params: z.object({ id: z.uuid() }),
@@ -465,7 +473,7 @@ export function registerInboxSendRoutes(
         billing: auth.billing,
         actor: actor(c),
         receivedEmailId: id,
-        body,
+        body: { ...body, attachments: body.attachments && wireAttachments(body.attachments) },
         idempotencyKey: idempotencyKey(c),
       });
       return sentOr202(c, outcome, receivingSent);

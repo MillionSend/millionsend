@@ -66,6 +66,7 @@ import { fetchQuotaRow } from "../billing";
 import {
   actorNames,
   answeredSenders,
+  attachmentsInput,
   inboxDeps,
   inboxFailure,
   inboxSendDeps,
@@ -831,6 +832,7 @@ export const inboxesRouter = router({
               subject: z.string().max(2000),
               html: z.string().max(1_000_000),
               text: z.string().max(1_000_000),
+              attachments: attachmentsInput.nullable(),
             })
             .partial(),
         }),
@@ -892,6 +894,7 @@ export const inboxesRouter = router({
         subject: z.string().trim().min(1).max(2000),
         html: z.string().max(1_000_000).optional(),
         text: z.string().min(1).max(1_000_000),
+        attachments: attachmentsInput.optional(),
         fromName: replyFromPick,
       }),
     )
@@ -909,6 +912,7 @@ export const inboxesRouter = router({
             subject: input.subject,
             html: input.html,
             text: input.text,
+            attachments: input.attachments,
           },
           fromName: input.fromName,
         }),
@@ -923,6 +927,7 @@ export const inboxesRouter = router({
         html: z.string().max(1_000_000).optional(),
         text: z.string().min(1).max(1_000_000),
         replyAll: z.boolean().optional(),
+        attachments: attachmentsInput.optional(),
         fromName: replyFromPick,
       }),
     )
@@ -935,7 +940,12 @@ export const inboxesRouter = router({
           inboxId: input.inboxId,
           threadId: input.threadId,
           emailId: input.emailId,
-          body: { html: input.html, text: input.text, reply_all: input.replyAll },
+          body: {
+            html: input.html,
+            text: input.text,
+            reply_all: input.replyAll,
+            attachments: input.attachments,
+          },
           fromName: input.fromName,
         }),
       ),

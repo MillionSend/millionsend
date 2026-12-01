@@ -260,9 +260,10 @@ describe("wire serializers", () => {
   });
 
   it("Draft and DraftListItem", () => {
-    expect(keys(draftWire(draftRow, { html: null, text: "ok" }))).toEqual(
+    expect(keys(draftWire(draftRow, { html: null, text: "ok", attachments: [] }))).toEqual(
       [
         ...RESEND.draft,
+        "attachments",
         "status",
         "approval_reasons",
         "forward",
@@ -282,7 +283,7 @@ describe("inbox event builders", () => {
     ...content,
     extractedText: "Your code is 482913",
   });
-  const draft = draftWire(draftRow, { html: "<p>secret</p>", text: "secret" });
+  const draft = draftWire(draftRow, { html: "<p>secret</p>", text: "secret", attachments: [] });
 
   it("carry no html, text or extracted text, and every Resend envelope key", () => {
     const events = [

@@ -223,6 +223,7 @@ export interface DraftWire {
   subject: string | null;
   html: string | null;
   text: string | null;
+  attachments: ThreadEmailAttachmentWire[];
   thread_id: string | null;
   reply_to_email_id: string | null;
   email_id: string | null;

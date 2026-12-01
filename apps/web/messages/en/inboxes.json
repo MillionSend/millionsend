@@ -251,6 +251,7 @@
     "discardBody": "{count, plural, one {It won't be sent, and it can't be recovered.} other {They won't be sent, and they can't be recovered.}}",
     "edit": "Edit",
     "save": "Save draft",
+    "removeFiles": "Remove files",
     "approve": "Approve and send"
   },
   "reason": {
@@ -505,6 +506,10 @@
     "replyAll": "Reply all",
     "replyAllHint": "Also goes to {addresses}",
     "replyPlaceholder": "Write a reply…",
+    "attach": "Attach files",
+    "removeFile": "Remove {name}",
+    "filesTooLarge": "Files can't add up to more than {max}. Remove one to attach another.",
+    "fileUnreadable": "A file couldn't be read. Remove it and attach it again.",
     "send": "Send",
     "sent": "Sent.",
     "drafted": "Held for approval. It's waiting in Needs review.",

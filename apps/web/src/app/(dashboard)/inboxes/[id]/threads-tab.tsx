@@ -41,6 +41,7 @@ import { INBOX_POLL_MS, useRefreshInboxUnread } from "@/lib/use-inbox-unread";
 import { useLocalDraft } from "@/lib/use-local-draft";
 import { SearchBox, StateCard } from "../../emails/list-parts";
 import {
+  AttachmentPicker,
   approvalReasonWords,
   confirmDiscard,
   FromLine,
@@ -58,6 +59,7 @@ import {
   type ThreadMessage,
   type ThreadRow,
   TrustBadge,
+  useAttachedFiles,
 } from "../parts";
 import { ReleaseButton } from "../release-dialog";
 import { LabelBadge, LabelsMenu } from "./labels";
@@ -709,16 +711,7 @@ export function MessageCard({
       ) : message.text ? (
         <MailText text={message.text} foldQuote={!held && !forward} />
       ) : null}
-      {message.attachments.length > 0 ? (
-        <ul style={{ margin: "10px 0 0", padding: 0, listStyle: "none", ...muted }}>
-          {message.attachments.map((attachment) => (
-            <li key={attachment.id} className="ms-mono">
-              {attachment.filename ?? t("detail.unnamed")}
-              {attachment.size !== null ? ` · ${formatBytes(attachment.size)}` : ""}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <AttachmentList attachments={message.attachments} />
       {/* Release comes after the text it is decided on, never before it. */}
       {held ? (
         <footer
@@ -780,6 +773,21 @@ function HeldNotice({
   );
 }
 
+function AttachmentList({ attachments }: { attachments: ThreadMessage["attachments"] }) {
+  const t = useTranslations("inboxes");
+  if (attachments.length === 0) return null;
+  return (
+    <ul style={{ margin: "10px 0 0", padding: 0, listStyle: "none", ...muted }}>
+      {attachments.map((attachment) => (
+        <li key={attachment.id} className="ms-mono">
+          {attachment.filename ?? t("detail.unnamed")}
+          {attachment.size !== null ? ` · ${formatBytes(attachment.size)}` : ""}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function DraftCard({
   inboxId,
   draftId,
@@ -796,6 +804,10 @@ function DraftCard({
   const trpc = useTRPC();
   const draft = useQuery(trpc.inboxes.drafts.get.queryOptions({ inboxId, draftId }));
   const [editing, setEditing] = useState<string | null>(null);
+  // The stored files' bytes never reach the browser, so a change replaces them all.
+  const [dropFiles, setDropFiles] = useState(false);
+  const attached = useAttachedFiles();
+  const [unreadable, setUnreadable] = useState(false);
   const fail = (error: { message: string }) => toast(error.message, "danger");
   const approve = useMutation(
     trpc.inboxes.drafts.approve.mutationOptions({
@@ -813,19 +825,33 @@ function DraftCard({
     trpc.inboxes.drafts.update.mutationOptions({
       onSuccess: () => {
         setEditing(null);
+        setDropFiles(false);
+        attached.clear();
         onChange();
       },
       onError: fail,
     }),
   );
-  const busy = approve.isPending || reject.isPending || save.isPending;
+  const busy = approve.isPending || reject.isPending || save.isPending || attached.reading;
   const body = draft.data?.text ?? "";
   const editingText = editing === null ? "" : htmlToText(editing);
-  const saveInput = (html: string) => ({
-    inboxId,
-    draftId,
-    patch: { html, text: htmlToText(html) },
-  });
+  const stored = draft.data?.attachments ?? [];
+  const saveDraft = (html: string) => {
+    setUnreadable(false);
+    attached.read().then(
+      (attachments) =>
+        save.mutate({
+          inboxId,
+          draftId,
+          patch: {
+            html,
+            text: htmlToText(html),
+            ...(attachments ? { attachments } : dropFiles ? { attachments: null } : {}),
+          },
+        }),
+      () => setUnreadable(true),
+    );
+  };
   return (
     <article style={{ ...card, borderColor: "var(--ms-warn-border)" }}>
       <header style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
@@ -845,7 +871,7 @@ function DraftCard({
               placeholder: t("compose.replyPlaceholder"),
               ariaLabel: t("compose.message"),
               onSubmit: () => {
-                if (!busy && editingText !== "") save.mutate(saveInput(editing));
+                if (!busy && editingText !== "") saveDraft(editing);
               },
               autoFocus: true,
               disabled: busy,
@@ -858,6 +884,30 @@ function DraftCard({
           {draft.isPending ? <Skeleton width="70%" /> : body}
         </p>
       )}
+      {editing === null || (stored.length > 0 && !dropFiles) ? (
+        <AttachmentList attachments={stored} />
+      ) : null}
+      {editing !== null ? (
+        <div style={{ marginTop: 8 }}>
+          {stored.length > 0 && !dropFiles ? (
+            <button
+              type="button"
+              className="ms-btn ms-btn-sm ms-btn-ghost"
+              disabled={busy}
+              onClick={() => setDropFiles(true)}
+            >
+              {t("draft.removeFiles")}
+            </button>
+          ) : (
+            <AttachmentPicker attached={attached} disabled={busy} />
+          )}
+          {unreadable ? (
+            <div className="ms-field-error" style={{ margin: "6px 0 0" }}>
+              {t("compose.fileUnreadable")}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <span style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
         <button
           type="button"
@@ -883,7 +933,7 @@ function DraftCard({
             type="button"
             className="ms-btn ms-btn-secondary"
             disabled={busy || editingText === ""}
-            onClick={() => save.mutate(saveInput(editing))}
+            onClick={() => saveDraft(editing)}
           >
             {t("draft.save")}
           </button>
@@ -930,6 +980,8 @@ function ReplyComposer({
   // keyboard keeps its place. A thread switch remounts this whole composer.
   const [sent, setSent] = useState(false);
   const [pick, setPick] = useState<ReplyFromMode | null>(null);
+  const attached = useAttachedFiles();
+  const [unreadable, setUnreadable] = useState(false);
   const draft = useLocalDraft({
     storageKey: `ms-draft:inbox-reply:${threadId}`,
     state: html,
@@ -942,30 +994,37 @@ function ReplyComposer({
         draft.markSaved("");
         setSent(true);
         setPick(null);
+        attached.clear();
         reseed("");
         onSent();
       },
-      onError: (error) => toast(error.message, "danger"),
     }),
   );
   const text = htmlToText(html);
-  const ready = text !== "" && !reply.isPending;
+  const pending = reply.isPending || attached.reading;
+  const ready = text !== "" && !pending;
   const others = replyAllAdds(target, inbox);
   const send = (replyAll: boolean) => {
     if (!ready) return;
-    reply.mutate({
-      inboxId: inbox.id,
-      threadId,
-      emailId: target.id,
-      html,
-      text,
-      replyAll,
-      ...(pick ? { fromName: pick } : {}),
-    });
+    setUnreadable(false);
+    attached.read().then(
+      (attachments) =>
+        reply.mutate({
+          inboxId: inbox.id,
+          threadId,
+          emailId: target.id,
+          html,
+          text,
+          replyAll,
+          ...(attachments ? { attachments } : {}),
+          ...(pick ? { fromName: pick } : {}),
+        }),
+      () => setUnreadable(true),
+    );
   };
   return (
     <div style={{ display: "grid", gap: 8 }}>
-      <FromLine inbox={inbox} pick={pick} onPick={setPick} disabled={reply.isPending} />
+      <FromLine inbox={inbox} pick={pick} onPick={setPick} disabled={pending} />
       <div>
         <MessageEditor
           key={nonce}
@@ -975,7 +1034,7 @@ function ReplyComposer({
             ariaLabel: t("compose.message"),
             onSubmit: () => send(false),
             autoFocus: sent,
-            disabled: reply.isPending,
+            disabled: pending,
           }}
           onChange={(change) => setHtml(change.html ?? "")}
         />
@@ -992,6 +1051,12 @@ function ReplyComposer({
           />
         ) : null}
       </div>
+      <AttachmentPicker attached={attached} disabled={pending} />
+      {reply.error || unreadable ? (
+        <div className="ms-field-error" style={{ margin: 0 }}>
+          {unreadable ? t("compose.fileUnreadable") : reply.error?.message}
+        </div>
+      ) : null}
       <span style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         {others.length > 0 ? (
           <Tooltip
@@ -1015,7 +1080,7 @@ function ReplyComposer({
           disabled={!ready}
           onClick={() => send(false)}
         >
-          <BtnSpinner on={reply.isPending} />
+          <BtnSpinner on={pending} />
           {t("detail.reply")} <ConfirmKeycap />
         </button>
       </span>

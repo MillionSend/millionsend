@@ -20,6 +20,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { judgeSample } from "../src/handlers/abuse-judge.js";
 import { type SendDeps, sendEmail } from "../src/handlers/send-email.js";
 import { MediaPool } from "../src/media/pool.js";
+import type { ScanVirus } from "../src/media/scan.js";
 import type { VisionReader, VisionResult } from "../src/media/vision.js";
 
 /**
@@ -391,5 +392,105 @@ it("judges without a file the parsing threads had no room for, says so, and neve
   expect(issues).toContain("images_not_read");
   expect(issues).not.toContain("unreadable_file");
   expect(await sendEmail(db, sendDeps(), { emailId: id })).toBe("sent");
+  expect(sesCalls).toEqual([id]);
+});
+
+const INFECTED = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+const textFile = (filename: string, content: string): EmailAttachment => ({
+  filename,
+  content: Buffer.from(content).toString("base64"),
+  contentType: "text/plain",
+});
+
+/** A fake clamd: EICAR is infected, anything else clean, every call counted. */
+function clamd(answer?: () => Awaited<ReturnType<ScanVirus>>) {
+  const scanned: string[] = [];
+  const scanVirus: ScanVirus = async (bytes) => {
+    scanned.push(bytes.toString());
+    if (answer) return answer();
+    return bytes.toString().includes("EICAR")
+      ? { verdict: "fail", signature: "Eicar-Test-Signature" }
+      : { verdict: "pass" };
+  };
+  return { scanned, scanVirus };
+}
+
+const unmonitored = (extra: Partial<SendDeps>): SendDeps => ({
+  ...sendDeps(),
+  monitor: undefined,
+  media: { pool, cache: freshCache() },
+  ...extra,
+});
+
+it("sends mail whose files clamd finds clean", async () => {
+  const t = await team("clamd-clean", 400, "established");
+  const id = await email(t, "<p>Segue o recibo.</p>", [textFile("recibo.txt", "Recibo 42")]);
+  const { scanned, scanVirus } = clamd();
+  expect(await sendEmail(db, unmonitored({ scanVirus }), { emailId: id })).toBe("sent");
+  expect(scanned).toEqual(["Recibo 42"]);
+  expect(sesCalls).toEqual([id]);
+});
+
+it("fails an infected email for good, naming the signature, before screening could park it", async () => {
+  const t = await team("clamd-infected", 400, "new");
+  const id = await email(t, "<p>Segue a fatura.</p>", [
+    webPage("fatura.html"),
+    textFile("a.txt", INFECTED),
+  ]);
+  const { scanVirus } = clamd();
+  expect(
+    await sendEmail(
+      db,
+      { ...sendDeps(), media: { pool, cache: freshCache() }, scanVirus },
+      { emailId: id },
+    ),
+  ).toBe("failed");
+  expect(await row(id)).toMatchObject({ latestStatus: "failed", parkReason: null });
+  const [event] = await db
+    .select()
+    .from(schema.emailEvents)
+    .where(eq(schema.emailEvents.emailId, id));
+  expect(event).toMatchObject({
+    type: "failed",
+    data: { source: "worker", reason: "virus_found: Eicar-Test-Signature" },
+  });
+  expect(await sampleOf(id)).toBeUndefined();
+  expect(sesCalls).toEqual([]);
+});
+
+it("retries the send while clamd gives no verdict, and never sends blind", async () => {
+  const t = await team("clamd-down", 400, "established");
+  const id = await email(t, "<p>Segue o recibo.</p>", [textFile("recibo.txt", "Recibo 43")]);
+  const media = { pool, cache: freshCache() };
+  const down = clamd(() => ({ verdict: "processing_failed", reason: "ECONNREFUSED" }));
+  await expect(
+    sendEmail(db, unmonitored({ media, scanVirus: down.scanVirus }), { emailId: id }),
+  ).rejects.toThrow("clamd gave no verdict: ECONNREFUSED");
+  expect(await row(id)).toMatchObject({ latestStatus: "queued", sentAt: null });
+  // The failure was not cached: clamd back up, the retry scans and sends.
+  const up = clamd();
+  expect(
+    await sendEmail(db, unmonitored({ media, scanVirus: up.scanVirus }), { emailId: id }),
+  ).toBe("sent");
+  expect(up.scanned).toEqual(["Recibo 43"]);
+  expect(sesCalls).toEqual([id]);
+});
+
+it("scans a file two emails share once", async () => {
+  const t = await team("clamd-shared", 400, "established");
+  const file = textFile("catalogo.txt", "Catalogo de dezembro");
+  const first = await email(t, "<p>Catálogo.</p>", [file]);
+  const second = await email(t, "<p>Catálogo.</p>", [file]);
+  const { scanned, scanVirus } = clamd();
+  const deps = unmonitored({ scanVirus });
+  expect(await sendEmail(db, deps, { emailId: first })).toBe("sent");
+  expect(await sendEmail(db, deps, { emailId: second })).toBe("sent");
+  expect(scanned).toEqual(["Catalogo de dezembro"]);
+});
+
+it("sends attachments unscanned when no clamd is configured", async () => {
+  const t = await team("clamd-off", 400, "established");
+  const id = await email(t, "<p>Teste.</p>", [textFile("a.txt", INFECTED)]);
+  expect(await sendEmail(db, unmonitored({}), { emailId: id })).toBe("sent");
   expect(sesCalls).toEqual([id]);
 });

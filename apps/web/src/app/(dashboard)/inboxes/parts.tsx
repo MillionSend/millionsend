@@ -4,14 +4,16 @@ import { holdRisk } from "@millionsend/core/release-rules";
 import type { InboxSafety } from "@millionsend/db/schema";
 import type { inferRouterOutputs } from "@trpc/server";
 import { useLocale, useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { EnvelopeGlyph } from "@/components/email-status-icon";
+import { PaperclipIcon } from "@/components/icons/mail-icons";
 import { Select } from "@/components/select";
 import type { BadgeTone } from "@/components/status-badge";
 import { StatusTile, TONE_COLOR } from "@/components/status-tile";
 import { Tooltip } from "@/components/tooltip";
-import { addrSpec, capitalize, formatRelative } from "@/lib/format";
+import { filesToAttachments, MAX_ATTACHMENT_BYTES, totalFileBytes } from "@/lib/attachments";
+import { addrSpec, capitalize, formatBytes, formatRelative } from "@/lib/format";
 import { trpcErrorCode } from "@/lib/trpc-error";
 import type { AppRouter } from "@/server/routers";
 
@@ -410,6 +412,99 @@ export function FromLine({
         </>
       )}
     </p>
+  );
+}
+
+const fileKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
+
+/** A composer's attached files, read as base64 only when the send goes. */
+export function useAttachedFiles() {
+  const [files, setFiles] = useState<File[]>([]);
+  const [reading, setReading] = useState(false);
+  const [tooLarge, setTooLarge] = useState(false);
+  const add = (picked: readonly File[]) => {
+    const kept = new Set(files.map(fileKey));
+    const next = [...files, ...picked.filter((file) => !kept.has(fileKey(file)))];
+    const over = totalFileBytes(next) > MAX_ATTACHMENT_BYTES;
+    setTooLarge(over);
+    if (!over) setFiles(next);
+  };
+  const remove = (file: File) => {
+    setTooLarge(false);
+    setFiles(files.filter((f) => f !== file));
+  };
+  const clear = () => {
+    setTooLarge(false);
+    setFiles([]);
+  };
+  /** The files as the send's attachments; undefined when none are attached. */
+  const read = async () => {
+    if (files.length === 0) return undefined;
+    setReading(true);
+    try {
+      return await filesToAttachments(files);
+    } finally {
+      setReading(false);
+    }
+  };
+  return { files, reading, tooLarge, add, remove, clear, read };
+}
+
+/** The composer's attach button, a chip per file with its size and ✕, and the total-size refusal. */
+export function AttachmentPicker({
+  attached,
+  disabled = false,
+}: {
+  attached: ReturnType<typeof useAttachedFiles>;
+  disabled?: boolean;
+}) {
+  const t = useTranslations("inboxes");
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+      <button
+        type="button"
+        className="ms-btn ms-btn-sm ms-btn-ghost"
+        disabled={disabled}
+        onClick={() => input.current?.click()}
+      >
+        <PaperclipIcon size={12} strokeWidth={2} />
+        {t("compose.attach")}
+      </button>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        tabIndex={-1}
+        onChange={(event) => {
+          attached.add([...(event.target.files ?? [])]);
+          // Lets the same file be picked again after its chip was removed.
+          event.target.value = "";
+        }}
+      />
+      {attached.files.map((file) => (
+        <span key={fileKey(file)} className="ms-chip">
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {file.name}
+          </span>
+          <span style={{ color: "var(--ms-faint)" }}>{formatBytes(file.size)}</span>
+          <button
+            type="button"
+            aria-label={t("compose.removeFile", { name: file.name })}
+            disabled={disabled}
+            onClick={() => attached.remove(file)}
+          >
+            ✕
+          </button>
+        </span>
+      ))}
+      {attached.tooLarge ? (
+        <div className="ms-field-error" style={{ margin: 0, flexBasis: "100%" }}>
+          {t("compose.filesTooLarge", { max: formatBytes(MAX_ATTACHMENT_BYTES) })}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

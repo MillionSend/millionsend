@@ -107,6 +107,7 @@ or `suppressed`, and add an object that says why.
 | `message_rejected` | SES refused the message: when it was sent, or after `email.sent` because it carried a virus. |
 | `retries_exhausted` | Every send attempt failed on a temporary error, and none is left. |
 | `send_interrupted` | A send was cut off before SES confirmed it, so the email may or may not have gone out. It isn't tried again. |
+| `virus_found` | Our antivirus found malware in an attachment before the send; the email was never sent. |
 | `provider_error` | Any other error that stopped the send. |
 
 ```json title="email.suppressed"

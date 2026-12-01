@@ -4,6 +4,7 @@ import {
   encodeInboxActor,
   type InboxSafety,
   type InboxWire,
+  MAX_ATTACHMENT_BYTES,
   PLAN_INBOX_LIMIT,
   resolveMonitorSettings,
   safetyProblem,
@@ -15,6 +16,7 @@ import { schema } from "@millionsend/db";
 import { createTeam, createTestDb } from "@millionsend/test-utils";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_ATTACHMENT_BYTES as CLIENT_MAX_ATTACHMENT_BYTES } from "@/lib/attachments";
 import { getKeyring } from "@/server/keyring";
 import type { SessionRole } from "@/server/membership";
 import { createCaller } from "@/server/routers";
@@ -44,7 +46,9 @@ const core = vi.hoisted(() => ({
   getDraft: vi.fn(),
   sendDraft: vi.fn(),
   rejectDraft: vi.fn(),
+  updateDraft: vi.fn(),
   replyInThread: vi.fn(),
+  sendNewFromInbox: vi.fn(),
   listQuarantined: vi.fn(),
   releaseQuarantined: vi.fn(),
   releasePreview: vi.fn(),
@@ -54,6 +58,8 @@ vi.mock("@millionsend/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@millionsend/core")>()),
   ...core,
 }));
+// The shared-domain test runs the real send; the attachments test only reads its arguments.
+const actualCore = await vi.importActual<typeof import("@millionsend/core")>("@millionsend/core");
 vi.mock("@/server/queue", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/queue")>()),
   enqueueInboxForward: async () => {},
@@ -163,6 +169,7 @@ afterAll(() => close());
 beforeEach(() => {
   vi.stubEnv("RECEIVING_MX_HOST", "mx.example.net");
   for (const fn of Object.values(core)) fn.mockReset();
+  core.sendNewFromInbox.mockImplementation(actualCore.sendNewFromInbox);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -354,6 +361,92 @@ describe("tiers", () => {
         fromName: "teammate",
       }),
     );
+  });
+});
+
+describe("attachments", () => {
+  const pdf = {
+    filename: "invoice.pdf",
+    content: Buffer.from("%PDF-1.4 hello").toString("base64"),
+    contentType: "application/pdf",
+  };
+
+  it("checks the same total as core before a file leaves the browser", () => {
+    expect(CLIENT_MAX_ATTACHMENT_BYTES).toBe(MAX_ATTACHMENT_BYTES);
+  });
+
+  it("hands a reply's files to the inbox as core's attachments", async () => {
+    core.replyInThread.mockResolvedValue({
+      kind: "sent",
+      email: { email_id: "email-3" },
+      threadId,
+      inboxId,
+    });
+    const emailId = randomUUID();
+    await caller(acme).inboxes.reply({
+      inboxId,
+      threadId,
+      emailId,
+      text: "See attached.",
+      attachments: [pdf],
+    });
+    expect(core.replyInThread).toHaveBeenCalledWith(
+      db,
+      expect.anything(),
+      expect.objectContaining({
+        body: expect.objectContaining({ text: "See attached.", attachments: [pdf] }),
+      }),
+    );
+  });
+
+  it("hands a new send's files to the inbox as core's attachments", async () => {
+    core.sendNewFromInbox.mockResolvedValueOnce({
+      kind: "sent",
+      email: { email_id: "email-4" },
+      threadId,
+      inboxId,
+    });
+    await caller(acme).inboxes.send({
+      inboxId,
+      to: ["ana@example.com"],
+      subject: "Quote",
+      text: "See attached.",
+      attachments: [pdf],
+    });
+    expect(core.sendNewFromInbox).toHaveBeenCalledWith(
+      db,
+      expect.anything(),
+      expect.objectContaining({
+        message: expect.objectContaining({ text: "See attached.", attachments: [pdf] }),
+      }),
+    );
+  });
+
+  it("refuses a file that is no base64 or whose name could smuggle a header", async () => {
+    core.replyInThread.mockClear();
+    const emailId = randomUUID();
+    for (const bad of [
+      { ...pdf, content: "not base64!" },
+      { ...pdf, filename: "a.pdf\r\nBcc: x@example.com" },
+    ]) {
+      await expect(
+        caller(acme).inboxes.reply({ inboxId, threadId, emailId, text: "Hi", attachments: [bad] }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(core.replyInThread).not.toHaveBeenCalled();
+  });
+
+  it("replaces a draft's files, clears them with null, and keeps them on a text-only edit", async () => {
+    core.updateDraft.mockResolvedValue({ ok: true, draft: { id: "d" } });
+    const draftId = randomUUID();
+    const update = (patch: Record<string, unknown>) =>
+      caller(acme).inboxes.drafts.update({ inboxId, draftId, patch });
+    await update({ attachments: [pdf] });
+    await update({ attachments: null });
+    await update({ text: "Edited" });
+    const patches = core.updateDraft.mock.calls.map((call) => call[2].patch);
+    expect(patches).toEqual([{ attachments: [pdf] }, { attachments: null }, { text: "Edited" }]);
+    expect("attachments" in patches[2]).toBe(false);
   });
 });
 

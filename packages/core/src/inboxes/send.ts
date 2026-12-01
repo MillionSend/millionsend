@@ -121,6 +121,7 @@ export interface ReplyBody {
   bcc?: string | string[] | undefined;
   reply_all?: boolean | undefined;
   requires_approval?: boolean | undefined;
+  attachments?: EmailAttachment[] | undefined;
 }
 
 export interface ForwardBody {
@@ -1251,6 +1252,8 @@ export async function dispatchSend(
           bcc: p.bcc,
           subject: p.subject,
           body: { html: p.html, text: p.text },
+          // A held forward takes the original's files again when it is sent.
+          attachments: p.hold.forward ? [] : p.attachments,
           reasons: decision.reasons,
           now: p.now,
         },
@@ -1367,10 +1370,13 @@ export async function openReceivedForForward(
   };
 }
 
-/** Why forwarded files may not ride along: the 10 MiB cap, or a file no send may carry. */
-export function forwardedFilesProblem(attachments: readonly EmailAttachment[]): string | null {
+/** Why files may not ride on a send or a draft: the 10 MiB cap, or a file no send may carry. */
+export function attachmentsProblem(
+  attachments: readonly EmailAttachment[],
+  what = "Attachments",
+): string | null {
   if (estimateAttachmentBytes(attachments) > MAX_ATTACHMENT_BYTES) {
-    return `Forwarded attachments exceed ${MAX_ATTACHMENT_BYTES / MiB} MiB`;
+    return `${what} exceed ${MAX_ATTACHMENT_BYTES / MiB} MiB`;
   }
   for (const a of attachments) {
     const verdict = attachmentVerdict({
@@ -1382,6 +1388,9 @@ export function forwardedFilesProblem(attachments: readonly EmailAttachment[]): 
   }
   return null;
 }
+
+export const forwardedFilesProblem = (attachments: readonly EmailAttachment[]) =>
+  attachmentsProblem(attachments, "Forwarded attachments");
 
 /** A forwarded message's content and files, refused for malware or files no send may carry. */
 async function forwardOriginal(
@@ -1632,6 +1641,9 @@ function prepareReply(
   if (!hasContent(body.html) && !hasContent(body.text)) {
     return invalid("Provide html or text with some content");
   }
+  const attachments = body.attachments ?? [];
+  const filesIssue = attachmentsProblem(attachments);
+  if (filesIssue) return invalid(filesIssue);
   const subject = body.subject ?? replySubject(c.subjectBase);
   const subjectIssue = subjectProblem(subject);
   if (subjectIssue) return invalid(subjectIssue);
@@ -1670,7 +1682,7 @@ function prepareReply(
     subject,
     html: body.html ?? null,
     text: body.text ?? null,
-    attachments: [],
+    attachments,
     headers: targetParentHeaders(target),
     approved: directlyApproved(c.actor),
     requiresApproval: body.requires_approval === true,
@@ -2079,6 +2091,7 @@ export async function sendNewFromInbox(
       subject: string;
       html?: string | undefined;
       text?: string | undefined;
+      attachments?: EmailAttachment[] | undefined;
     };
     requiresApproval?: boolean | undefined;
     fromName?: ReplyFromName | undefined;
@@ -2098,6 +2111,9 @@ export async function sendNewFromInbox(
   if (!hasContent(message.html) && !hasContent(message.text)) {
     return invalid("Provide html or text with some content");
   }
+  const attachments = message.attachments ?? [];
+  const filesIssue = attachmentsProblem(attachments);
+  if (filesIssue) return invalid(filesIssue);
   const domainId = await inboxSendDomain(db, p.teamId, inbox);
   if (isOutcome(domainId)) return domainId;
   return dispatchSend(db, deps, {
@@ -2114,7 +2130,7 @@ export async function sendNewFromInbox(
     subject: message.subject,
     html: message.html ?? null,
     text: message.text ?? null,
-    attachments: [],
+    attachments,
     headers: {},
     approved: directlyApproved(p.actor),
     requiresApproval: p.requiresApproval === true,

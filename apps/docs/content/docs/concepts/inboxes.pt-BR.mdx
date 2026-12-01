@@ -429,6 +429,12 @@ destinatários, 10 a partir de um endereço compartilhado. O assunto padrão é
 resposta leva `In-Reply-To`, `References` com o token da conversa e, numa
 caixa de agente, `Auto-Submitted: auto-replied`.
 
+A resposta aceita `attachments` como o `POST /emails`: `content` em base64,
+até 10 MiB no total, e arquivos de programa são recusados
+([Anexos](/pt-BR/api-reference#anexos)). Eles passam pela mesma análise de
+qualquer arquivo enviado, e uma resposta retida para aprovação guarda os
+anexos no rascunho.
+
 O `…/forward` exige `to`, aceita um recado em `text` ou `html` e cita a
 mensagem original abaixo de uma linha `---------- Forwarded message ---------`
 com `From`, `Date`, `Subject` e `To` dela. Os anexos do original vão junto,
@@ -464,15 +470,16 @@ com `thread_id` e `reply_to_email_id` juntos. O MillionSend acrescenta o
 | `rejected` | Uma pessoa recusou. |
 | `expired` | Ninguém aprovou em 7 dias. |
 
-Os rascunhos também trazem `forward` (um encaminhamento retido),
+Os rascunhos também trazem `attachments` (o `id`, o `filename` e o `size` de
+cada arquivo, nunca o conteúdo), `forward` (um encaminhamento retido),
 `decided_by`, `decided_at` e `expires_at`.
 
 | Chamada | Faz |
 | --- | --- |
-| `POST /inboxes/{id}/drafts` | Cria um rascunho: `to`, `cc`, `bcc`, `subject`, `text` e `html`, mais `thread_id` e `reply_to_email_id` para uma resposta. Um e-mail tem no máximo um rascunho de resposta não enviado: pedir de novo responde `200` com o que já existe. Um rascunho de resposta não copia os destinatários, então preencha o `to` antes de enviar. |
+| `POST /inboxes/{id}/drafts` | Cria um rascunho: `to`, `cc`, `bcc`, `subject`, `text`, `html` e `attachments`, mais `thread_id` e `reply_to_email_id` para uma resposta. Um e-mail tem no máximo um rascunho de resposta não enviado: pedir de novo responde `200` com o que já existe. Um rascunho de resposta não copia os destinatários, então preencha o `to` antes de enviar. |
 | `GET /inboxes/{id}/drafts` | Os rascunhos não enviados, dos atualizados mais recentemente para os mais antigos. |
 | `GET /inboxes/{id}/drafts/{draft_id}` | Um rascunho, também depois de enviado. |
-| `PATCH /inboxes/{id}/drafts/{draft_id}` | Muda campos. Mandar `text` ou `html` troca o corpo inteiro: a parte que ficou de fora vira `null`. `409` depois de enviado, ou quando outra requisição mudou o rascunho no meio do caminho. Uma edição do agente faz um rascunho pendente voltar para `draft`. |
+| `PATCH /inboxes/{id}/drafts/{draft_id}` | Muda campos. Mandar `text` ou `html` troca o corpo inteiro: a parte que ficou de fora vira `null`. `attachments` troca a lista inteira, e `null` remove os anexos. `409` depois de enviado, ou quando outra requisição mudou o rascunho no meio do caminho. Uma edição do agente faz um rascunho pendente voltar para `draft`. |
 | `DELETE /inboxes/{id}/drafts/{draft_id}` | Exclui; `409` depois de enviado. |
 | `POST /inboxes/{id}/drafts/{draft_id}/send` | Envia: sem corpo, com `Idempotency-Key` se quiser. `200` com `email_id`, `202` quando é retido, `409` depois de enviado, `422` sem destinatário. |
 | `POST /inboxes/{id}/drafts/{draft_id}/reject` | Recusa um rascunho (só quem aprova). |

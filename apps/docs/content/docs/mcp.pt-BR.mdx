@@ -195,7 +195,7 @@ análise não pode rodar, nada é liberado (`screening_unavailable`). Veja
 | `list_threads` | `receiving:read` | Lista as conversas de uma caixa por pasta, etiqueta ou se estão lidas. |
 | `get_thread` | `receiving:read` | Busca uma conversa e os e-mails dela, do mais antigo para o mais novo, cada um com a confiança no remetente e o texto delimitado; até 48.000 caracteres, os e-mails mais novos inteiros e os mais antigos cortados em 2.000. |
 | `list_labels` | `receiving:read` | Lista as etiquetas de uma caixa. |
-| `get_draft` | `receiving:read` | Busca um rascunho com o status, os motivos de aprovação e o texto delimitado. |
+| `get_draft` | `receiving:read` | Busca um rascunho com o status, os motivos de aprovação, o nome e o tamanho dos anexos e o texto delimitado. |
 | `list_quarantined_emails` | `receiving:manage` | Lista os e-mails em quarentena de uma caixa com os motivos e as notas, sem o conteúdo. |
 | `list_contacts` | `audience:read` | Lista contatos, opcionalmente os membros de um segmento. |
 | `get_contact` | `audience:read` | Busca um contato por id ou endereço de e-mail. |
@@ -257,7 +257,7 @@ análise não pode rodar, nada é liberado (`screening_unavailable`). Veja
 | `update_domain` | `domains:write` | **admin** Muda as configurações de rastreamento de um domínio, liga e desliga o [recebimento](/pt-BR/concepts/receiving) com `capabilities.receiving` ou o pega-tudo com `receiving_catch_all`; o `tracking_subdomain` é o que gera o CNAME de rastreamento (obrigatório no MillionSend Cloud). O subdomínio compartilhado responde `403`. |
 | `verify_domain` | `domains:write` | **admin** Reverifica o DNS e a verificação SES de um domínio; o subdomínio compartilhado responde `403`. |
 | `delete_domain` | `domains:write` | **admin** Remove um domínio e a identidade SES dele; o subdomínio compartilhado responde `403`. |
-| `reply_to_received_email` | `receiving:reply` | Responde a um e-mail recebido pela caixa dele. Devolve `sent` com o e-mail e a conversa, ou `draft` com os motivos quando as regras da caixa seguram a resposta para uma pessoa. |
+| `reply_to_received_email` | `receiving:reply` | Responde a um e-mail recebido pela caixa dele, com `attachments` em base64 como no `send_email`. Devolve `sent` com o e-mail e a conversa, ou `draft` com os motivos quando as regras da caixa seguram a resposta para uma pessoa. |
 | `forward_received_email` | `receiving:reply` | Encaminha um e-mail recebido, citado no corpo ou anexado como `.eml`; com os mesmos resultados de `reply_to_received_email`. |
 | `update_thread` | `receiving:reply` | Marca uma conversa como lida ou não lida, muda de pasta ou coloca uma etiqueta. |
 | `create_inbox` | `receiving:manage` | Cria uma caixa de agente (as caixas de pessoas são criadas no painel); o `accept_from` é a única configuração de segurança que ela aceita, e o `username` dá nome a um endereço no domínio compartilhado. O `reply_from_name` define o nome nos envios dos membros da equipe pelo painel (padrão `inbox`). O `domain_id` aceita uma linha do `list_domains`: o subdomínio compartilhado da equipe (`shared: true`), ou um dos domínios dela, com o `username` como a parte antes do @. Enquanto o subdomínio da equipe espera a revisão de nomes, ela responde `503`. |

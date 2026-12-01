@@ -12,7 +12,8 @@
 #   docs    the documentation site on DOCS_PORT
 #   smtp    the SMTP relay; mount a STARTTLS keypair first (SELF_HOSTING.md)
 #   mx      inbound mail on port 25; needs RECEIVING_MX_HOST (SELF_HOSTING.md)
-#   clamav  virus scanning of received mail; set CLAMAV_HOST=clamav:3310
+#   clamav  virus scanning of received mail and outgoing attachments; set
+#           CLAMAV_HOST=clamav:3310
 #   backup  scheduled pg_dump to S3-compatible storage; needs S3_BACKUP_BUCKET
 services:
   postgres:

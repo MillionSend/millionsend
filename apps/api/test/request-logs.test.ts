@@ -135,6 +135,18 @@ describe("redactLoggedBody", () => {
     });
   });
 
+  it("redacts an attachment's content when the file has no name", () => {
+    expect(
+      redactLoggedBody("/inboxes/x/drafts", {
+        attachments: [{ content: "QUJD", content_type: "image/png", content_id: "logo" }],
+      }),
+    ).toEqual({
+      attachments: [
+        { content: "[attachment content, 4 B]", content_type: "image/png", content_id: "logo" },
+      ],
+    });
+  });
+
   it("treats url as a secret only on preferences-link paths", () => {
     expect(redactLoggedBody("/contacts/[email]/preferences-link", { url: "u" })).toEqual({
       url: "[redacted]",

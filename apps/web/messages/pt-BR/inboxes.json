@@ -251,6 +251,7 @@
     "discardBody": "{count, plural, one {Ele não será enviado e não poderá ser recuperado.} other {Eles não serão enviados e não poderão ser recuperados.}}",
     "edit": "Editar",
     "save": "Salvar rascunho",
+    "removeFiles": "Remover anexos",
     "approve": "Aprovar e enviar"
   },
   "reason": {
@@ -505,6 +506,10 @@
     "replyAll": "Responder a todos",
     "replyAllHint": "Também vai para {addresses}",
     "replyPlaceholder": "Escreva uma resposta…",
+    "attach": "Anexar arquivos",
+    "removeFile": "Remover {name}",
+    "filesTooLarge": "Os arquivos não podem passar de {max} no total. Remova um para anexar outro.",
+    "fileUnreadable": "Não foi possível ler um arquivo. Remova e anexe de novo.",
     "send": "Enviar",
     "sent": "Enviado.",
     "drafted": "Aguardando aprovação. Está em Precisa de revisão.",

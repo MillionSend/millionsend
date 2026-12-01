@@ -249,6 +249,11 @@ remaining deltas are deliberate and loud:
 
 ## Attachments
 
+The same rules apply to the `attachments` of inbox replies, of
+`POST /emails/receiving/{id}/reply` and of drafts. A draft keeps its files
+sealed until it is sent; drafts and sent inbox emails show each file's
+`filename` and `size`, never its content.
+
 Some files are refused for every team, with `422 validation_error` and a
 message that names the file and the reason:
 

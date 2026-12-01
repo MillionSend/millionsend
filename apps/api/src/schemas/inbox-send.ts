@@ -1,4 +1,5 @@
 import { z } from "@hono/zod-openapi";
+import { attachmentSchema } from "../schemas.js";
 
 // Shapes only: the rules (addresses, subject lines, recipient counts, the
 // draft PATCH merge) live in core, which the dashboard calls too.
@@ -17,6 +18,13 @@ const subject = z
   .optional()
   .describe("1-2000 characters on one line; defaults to the thread subject with Re: or Fwd:");
 
+const attachments = z
+  .array(attachmentSchema)
+  .optional()
+  .describe(
+    "Files with base64 content (no remote paths), 10 MiB in total; program files are refused",
+  );
+
 const requiresApproval = z
   .boolean()
   .optional()
@@ -34,6 +42,7 @@ export const inboxReplyRequestSchema = z
       .boolean()
       .optional()
       .describe("Also copy the message's other recipients (cc), never its bcc"),
+    attachments,
     requires_approval: requiresApproval,
   })
   .openapi("InboxReplyRequest");
@@ -82,6 +91,13 @@ const draftFields = {
   subject: z.string().nullable().optional(),
   html: z.string().nullable().optional(),
   text: z.string().nullable().optional(),
+  attachments: z
+    .array(attachmentSchema)
+    .nullable()
+    .optional()
+    .describe(
+      "Files with base64 content, 10 MiB in total; on update the list replaces the stored one and null clears it",
+    ),
 };
 
 export const createDraftRequestSchema = z
@@ -147,6 +163,7 @@ export const draftSchema = z
     decided_by: z.string().nullable(),
     decided_at: z.string().nullable(),
     expires_at: z.string().nullable(),
+    attachments: z.array(attachment).describe("The draft's files, metadata only"),
   })
   .openapi("InboxDraft");
 

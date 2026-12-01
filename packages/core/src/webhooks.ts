@@ -250,6 +250,8 @@ const PUBLIC_FAILURE_REASONS: ReadonlyMap<string, string> = new Map([
  * state such as the SES account's own standing never reaches a customer.
  */
 export function publicFailureReason(internal: string): string {
+  // The worker's reason carries the signature after the code: "virus_found: <name>".
+  if (internal.startsWith("virus_found")) return "virus_found";
   return PUBLIC_FAILURE_REASONS.get(internal) ?? "provider_error";
 }
 

@@ -616,7 +616,8 @@ curl -X POST "https://api.millionsend.com/emails/receiving/4ef9a417-02e9-4d39-ad
   -d '{ "text": "Thanks, we are on it." }'
 ```
 
-- **Reply** takes `text` or `html`, `subject`, `cc`, `bcc` and `reply_all`.
+- **Reply** takes `text` or `html`, `subject`, `cc`, `bcc`, `reply_all` and
+  `attachments` (as on `POST /emails`).
   It goes to the message's `Reply-To`, or else its sender; `reply_all` adds
   its other recipients as `cc`, and `bcc` is never copied.
 - **Forward** takes `to` (required), `cc`, `bcc`, a note in `text` or

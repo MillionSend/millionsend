@@ -56,6 +56,7 @@ import {
   substituteUnsubscribeUrl,
   transitionQueueState,
   utcDay,
+  visibleLine,
   type WebhookEnqueue,
   webhookBatch,
 } from "@millionsend/core";
@@ -67,7 +68,13 @@ import { createTransport } from "nodemailer";
 import * as mimeFuncs from "nodemailer/lib/mime-funcs";
 import { MediaPoolError } from "../media/pool.js";
 import { saveMediaReview } from "../media/read.js";
-import { type MediaDeps, scanAttachments, scanReview } from "../media/scan.js";
+import {
+  findVirus,
+  type MediaDeps,
+  type ScanVirus,
+  scanAttachments,
+  scanReview,
+} from "../media/scan.js";
 import { noteForDigest } from "./monitor-digest.js";
 import { isSesQuotaRefusal, isSesThrottle, type SendQuotaControls } from "./ses-quota.js";
 import { clearSharedTenant, isTenantNotAssociated } from "./tenants.js";
@@ -173,6 +180,11 @@ export interface SendDeps {
   platformDomains?: ReadonlySet<string> | undefined;
   /** The parsing threads and cache the file scan uses; the process's own when absent. */
   media?: MediaDeps | undefined;
+  /**
+   * clamd over CLAMAV_HOST, scanning every attachment before the send;
+   * absent, files go out with the policy checks alone.
+   */
+  scanVirus?: ScanVirus | undefined;
   tracking?:
     | {
         secretKey: Buffer;
@@ -783,6 +795,18 @@ async function sendQueued(
   } catch (err) {
     if (isTransientError(err)) throw err;
     return fail("body_unreadable");
+  }
+
+  // Before screening, so infected mail fails rather than parks: no reviewer
+  // should be able to release malware. A scan without a verdict throws
+  // (VirusScanError), so the queue's backoff retries instead of sending blind.
+  if (deps.scanVirus && attachments && attachments.length > 0) {
+    const signature = await findVirus(attachments, deps.scanVirus, deps.media?.cache);
+    if (signature) {
+      const named = visibleLine(signature, 200);
+      console.warn(`email.send: ${email.id} carries ${named}, failed`);
+      return fail(`virus_found: ${named}`);
+    }
   }
 
   // Screening before SES: mail with a reason to be judged first waits for

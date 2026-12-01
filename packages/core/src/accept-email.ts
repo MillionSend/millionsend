@@ -193,6 +193,24 @@ export const MAX_SUBJECT_LENGTH = 998;
  */
 export const SES_MAX_MESSAGE_BYTES = 40 * 1024 * 1024;
 
+/** An attachment in Resend's wire shape (POST /emails, the inbox sends and drafts), validated at the API. */
+export interface WireAttachment {
+  filename?: string | false | null | undefined;
+  content?: string | undefined;
+  content_type?: string | undefined;
+  content_id?: string | undefined;
+}
+
+export function wireAttachments(attachments: readonly WireAttachment[]): EmailAttachment[] {
+  return attachments.map((a) => ({
+    ...(a.filename ? { filename: a.filename } : {}),
+    // The API schema requires content; the fallback only satisfies the optional wire type.
+    content: a.content ?? "",
+    ...(a.content_type ? { contentType: a.content_type } : {}),
+    ...(a.content_id ? { contentId: a.content_id } : {}),
+  }));
+}
+
 /** Decoded size of base64 attachments: 3 bytes per 4 chars; padding makes this a ≤2-byte overestimate. */
 export function estimateAttachmentBytes(
   attachments: readonly { content?: string | undefined }[],

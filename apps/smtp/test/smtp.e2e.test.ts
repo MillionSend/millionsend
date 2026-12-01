@@ -6,8 +6,10 @@ import {
   EnvKeyring,
   generateApiKey,
   hashRecipient,
+  MAX_ATTACHMENT_BYTES,
   MAX_SUBJECT_LENGTH,
   OVERAGE_HARD_CAP,
+  openAttachments,
   undeliverableRecipientMessage,
   utcDay,
 } from "@millionsend/core";
@@ -506,23 +508,64 @@ describe("smtp relay", () => {
     }
   });
 
-  it("rejects attachments with 554, program files and PDFs alike", async () => {
-    for (const attachment of [
-      { filename: "x.txt", content: "attached" },
-      { filename: "invoice.exe", content: Buffer.from("MZ") },
-      { filename: "fatura.pdf", content: Buffer.from("%PDF-1.7 statement") },
-    ]) {
-      await expect(
-        transport({ user: SMTP_USERNAME, pass: token }).sendMail({
-          from: "a@acme.dev",
-          to: "r@example.com",
-          subject: "s",
-          text: "t",
-          attachments: [attachment],
-        }),
-        attachment.filename,
-      ).rejects.toMatchObject({ responseCode: 554 });
-    }
+  it("accepts attachments and seals them as POST /emails does, inline parts by Content-ID", async () => {
+    const pdf = Buffer.from("%PDF-1.7 statement");
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    const info = await transport({ user: SMTP_USERNAME, pass: token }).sendMail({
+      from: "a@acme.dev",
+      to: "r@example.com",
+      subject: "with files",
+      text: "t",
+      html: '<p><img src="cid:logo@acme"></p>',
+      attachments: [
+        { filename: "fatura.pdf", content: pdf, contentType: "application/pdf" },
+        { filename: "logo.png", content: png, contentType: "image/png", cid: "logo@acme" },
+      ],
+    });
+    const row = await emailRow(info.response);
+    const stored = await openAttachments(row.attachments ?? "", keyring, {
+      teamId: row.teamId,
+      rowId: row.id,
+    });
+    expect(stored).toHaveLength(2);
+    expect(stored).toEqual(
+      expect.arrayContaining([
+        { filename: "fatura.pdf", content: pdf.toString("base64"), contentType: "application/pdf" },
+        {
+          filename: "logo.png",
+          content: png.toString("base64"),
+          contentType: "image/png",
+          contentId: "logo@acme",
+        },
+      ]),
+    );
+  });
+
+  it("refuses a program file with 554 naming the reason", async () => {
+    await expect(
+      transport({ user: SMTP_USERNAME, pass: token }).sendMail({
+        from: "a@acme.dev",
+        to: "r@example.com",
+        subject: "s",
+        text: "t",
+        attachments: [{ filename: "invoice.exe", content: Buffer.from("MZ") }],
+      }),
+    ).rejects.toMatchObject({
+      responseCode: 554,
+      response: expect.stringContaining("invoice.exe"),
+    });
+  });
+
+  it("refuses attachments past the size cap with 552", async () => {
+    await expect(
+      transport({ user: SMTP_USERNAME, pass: token }).sendMail({
+        from: "a@acme.dev",
+        to: "r@example.com",
+        subject: "s",
+        text: "t",
+        attachments: [{ filename: "big.txt", content: Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 97) }],
+      }),
+    ).rejects.toMatchObject({ responseCode: 552 });
   });
 
   it("refuses a monthly plan at its included volume with 452 until overage is on", async () => {

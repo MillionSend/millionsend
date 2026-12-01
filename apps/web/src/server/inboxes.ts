@@ -10,6 +10,7 @@ import {
   type DeliveryDeps,
   deriveInboxKeys,
   fetchEffectivePlan,
+  hasHeaderControlChar,
   type InboxActor,
   type InboxDeps,
   type InboxError,
@@ -30,10 +31,36 @@ import {
 import { type Db, schema } from "@millionsend/db";
 import { TRPCError } from "@trpc/server";
 import { and, count, desc, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
+import { z } from "zod";
 import { getKeyring } from "./keyring";
 import type { SessionRole } from "./membership";
 import { enqueueInboxForward, enqueueSharedSubdomain } from "./queue";
 import { RetryAfter } from "./retry-after";
+
+// No nested quantifier: grouping by four overflows V8's backtracking stack on MiB-long input.
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * Files a composer attaches. Core checks the size cap and program files on
+ * every send and draft, and the worker drops a content type that is no bare
+ * media type before it goes out.
+ */
+export const attachmentsInput = z.array(
+  z.object({
+    filename: z
+      .string()
+      .min(1)
+      .max(1000)
+      .refine(
+        (name) => !hasHeaderControlChar(name),
+        "filename must not contain control characters",
+      ),
+    content: z
+      .string()
+      .refine((b64) => b64.length % 4 === 0 && BASE64_RE.test(b64), "content must be valid base64"),
+    contentType: z.string().max(255).optional(),
+  }),
+);
 
 /** The dashboard acts as the signed-in person, who may approve held sends and release quarantine. */
 export function userActor(ctx: { session: { user: { id: string } } }): InboxActor {
