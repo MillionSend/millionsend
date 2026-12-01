@@ -422,6 +422,19 @@ describe("POST /inboxes and the inbox object", () => {
     expect(refused.status).toBe(422);
     const unknown = await call(teamKey, "PATCH", `/inboxes/${created.id}/safety`, { hidden: true });
     expect(unknown.status).toBe(422);
+    // An agent can't weigh a warning: its flags always hold.
+    expect(got).toMatchObject({ screening: true, flag_action: "quarantine" });
+    const warn = await call(teamKey, "PATCH", `/inboxes/${created.id}/safety`, {
+      flag_action: "warn",
+    });
+    expect(warn.status).toBe(422);
+    const people = await inbox(teamKey, { email_address: "people@in.acme.test", kind: "human" });
+    const peopleRules = await json(await call(teamKey, "GET", `/inboxes/${people.id}/safety`));
+    expect(peopleRules).toMatchObject({ screening: true, flag_action: "warn" });
+    const held = await call(teamKey, "PATCH", `/inboxes/${people.id}/safety`, {
+      flag_action: "quarantine",
+    });
+    expect(await json(held)).toMatchObject({ flag_action: "quarantine" });
   });
 });
 

@@ -246,6 +246,7 @@ do TLS, então só defina essas para um MX em outro host.
 | `MX_INGEST_SECRET` | Segredo bearer que o MX apresenta à API, com pelo menos 32 caracteres (`openssl rand -hex 32`). Defina junto com `RECEIVING_MX_HOST`: o app se recusa a subir com só uma das duas. O processo MX precisa do mesmo valor. |
 | `SHARED_INBOX_DOMAIN` | Domínio opcional para caixas de entrada que não precisam de DNS: cada equipe ganha um subdomínio dele (veja [Domínio compartilhado das caixas](#domínio-compartilhado-das-caixas)). O MX e o MX curinga dele precisam apontar para o `RECEIVING_MX_HOST`, e precisa existir uma identidade do SES para ele na região padrão. Exige `RECEIVING_MX_HOST`; sem ela, o domínio compartilhado não aparece. O que os endereços dele podem enviar é definido por `SHARED_INBOX_SEND`, `SHARED_INBOX_OPEN`, `SHARED_INBOX_TENANTS` e `SHARED_INBOX_TEAM_DAILY_CAP`, descritas lá. |
 | `CLAMAV_HOST` | clamd opcional que verifica todo e-mail recebido e todo anexo enviado, como `host[:porta]` (porta `3310` por padrão), ex.: `clamav:3310` para o serviço do compose (veja [Antivírus](#antivírus)). Sem ela, nada passa por antivírus. |
+| `UNSCANNED_ATTACHMENTS` | O que acontece com o e-mail recebido que nenhuma verificação de vírus liberou quando ele traz um executável, um script, um arquivo do Office com macros, um arquivo compactado com um deles ou um arquivo compactado cujo conteúdo não dá para listar inteiro: `hold_agents` (padrão: quarentena nas caixas de agentes, marcado como suspeito nas de pessoas), `hold` (quarentena em todas) ou `deliver` (só marcado como suspeito). Veja [Quando nada verifica](#quando-nada-verifica). |
 | `MX_INGEST_URL` | Processo MX: a origem da sua API mais `/internal/mx` (ex.: `https://api.example.com/internal/mx`). |
 | `MX_HOSTNAME` | Processo MX: o nome na saudação e no EHLO, normalmente igual ao `RECEIVING_MX_HOST`. |
 | `MX_PORT` | Processo MX: porta de escuta (padrão `2525`). Publique a porta 25 do host nela. |
@@ -783,16 +784,76 @@ O serviço roda a imagem oficial do ClamAV em Debian,
 `clamav/clamav`, baseada em Alpine, só existe para amd64). Ela mantém as
 assinaturas atualizadas sozinha no volume `clamav-db`. O clamd escuta na
 porta 3310 só dentro da rede do compose: o protocolo dele não tem
-autenticação nem criptografia, então nunca publique essa porta. Garanta memória
-no servidor: o clamd guarda as assinaturas na memória, mais de 1 GiB e cerca do
-dobro por um instante quando as recarrega a cada dia, e o ClamAV recomenda
-4 GiB de RAM para ele. Depois de cada início, ele leva até um minuto para
-carregá-las.
+autenticação nem criptografia, então nunca publique essa porta. Depois de
+cada início, ele leva até um minuto para carregar as assinaturas.
 
-Um clamd em outro lugar também funciona, numa rede privada:
-`CLAMAV_HOST=scanner.internal:3310`. As mensagens vão para ele pelo comando
-`INSTREAM` do clamd, então o `StreamMaxLength` dele precisa ser de pelo menos
-40 MB.
+#### Memória
+
+Estes são os números publicados pelo ClamAV
+([ClamAV no Docker](https://docs.clamav.net/manual/Installing/Docker.html)),
+não medições desta stack: carregar as assinaturas usa mais de 1,2 GiB, a
+recarga diária com o padrão `ConcurrentDatabaseReload yes` passa por um
+instante de 2,4 GiB, e o ClamAV pede pelo menos 3 GiB, de preferência 4 GiB
+(2 GiB "pode ser insuficiente").
+
+O serviço define `ConcurrentDatabaseReload no`
+(`CLAMD_CONF_ConcurrentDatabaseReload`, que a imagem grava no clamd.conf),
+então o clamd mantém uma cópia só e pausa as verificações enquanto recarrega;
+uma verificação que espera mais de 30 segundos vira `processing_failed`. O
+freshclam ainda carrega cada download novo uma vez para testá-lo, por isso o
+serviço tem `mem_limit: 3g`: reserve cerca de 3 GiB além do resto da stack.
+`FRESHCLAM_CONF_TestDatabases: "no"` economiza essa carga de teste, com o
+risco de que o ClamAV avisa: um download corrompido é mantido. O limite não
+foi medido: se o `docker compose ps` mostrar o contêiner reiniciando perto da
+atualização diária, as duas cópias passaram dele, então aumente o
+`mem_limit` ou desligue a carga de teste.
+
+#### Antivírus em outro servidor
+
+`CLAMAV_HOST=host:porta` (porta 3310 por padrão) aponta para qualquer clamd.
+As mensagens vão para ele pelo comando `INSTREAM` do clamd, então o
+`StreamMaxLength` dele precisa ser de pelo menos 40 MB. O protocolo do clamd
+não tem autenticação nem criptografia: quem alcança a porta pode mandar
+verificar, e toda mensagem passa em texto aberto. Nunca o publique na
+internet; alcance-o de um destes dois jeitos.
+
+**Uma rede privada.** WireGuard ou Tailscale entre os dois servidores, o
+`TCPAddr` do clamd preso ao endereço do túnel e uma regra de firewall que só
+deixa este servidor entrar: `CLAMAV_HOST=10.0.0.2:3310`, o endereço do
+antivírus no túnel.
+
+**Um túnel TLS.** stunnel nas duas pontas, cada uma conferindo o certificado
+da outra. No servidor do antivírus, o clamd escuta em `127.0.0.1:3310` e o
+stunnel recebe TLS na 3311, liberada no firewall só para este servidor:
+
+```ini
+; antivírus: /etc/stunnel/clamd.conf
+[clamd]
+accept = 0.0.0.0:3311
+connect = 127.0.0.1:3310
+cert = /etc/stunnel/scanner.pem
+key = /etc/stunnel/scanner.key
+CAfile = /etc/stunnel/client-ca.pem
+verifyChain = yes
+```
+
+Neste servidor, o stunnel abre o túnel e a API se conecta à ponta local:
+`CLAMAV_HOST=127.0.0.1:3310`, ou o nome do contêiner do stunnel no compose.
+
+```ini
+; este servidor: /etc/stunnel/clamd.conf
+[clamd]
+client = yes
+accept = 127.0.0.1:3310
+connect = scanner.example.com:3311
+cert = /etc/stunnel/client.pem
+key = /etc/stunnel/client.key
+CAfile = /etc/stunnel/scanner-ca.pem
+verifyChain = yes
+checkHost = scanner.example.com
+```
+
+#### Quando nada verifica
 
 Quando o clamd não responde (parado, ainda carregando, mais lento que 30
 segundos), o e-mail recebido é entregue com
@@ -803,26 +864,60 @@ sem verificação: ele fica na fila e é tentado de novo com intervalos
 crescentes, e falha com `retries_exhausted` se o clamd continuar fora quando
 as tentativas acabarem, entre uma hora e meia e três horas depois. E-mails sem anexo não são afetados.
 
-### Análise das caixas de agentes
+Sem `CLAMAV_HOST`, `virus_verdict` é `null`, que quer dizer não verificado:
+o painel marca esse e-mail, e cada anexo dele, como "Não verificado". O
+e-mail que nenhuma verificação liberou (`null` ou `processing_failed`) e que
+traz um executável ou script (pelo nome, pelo tipo declarado ou pelo
+conteúdo), um arquivo do Office com macros ou um arquivo compactado com um
+deles segue `UNSCANNED_ATTACHMENTS`. Só a lista de arquivos de um ZIP é
+lida, então também conta um arquivo compactado cujo conteúdo não dá para
+listar inteiro: RAR, 7z, tar, um ZIP dentro de um ZIP e um ZIP
+criptografado, grande demais ou corrompido.
 
-As caixas de agente
-[analisam](/pt-BR/concepts/agent-safety#análise-de-injeção-de-prompt) os
-e-mails de remetentes de fora em busca de injeção de prompt com o avaliador do
-[monitoramento de conteúdo](#monitoramento-de-conteúdo-opcional): com
-`ABUSE_JUDGE=typesafe` a análise roda, e com o avaliador desligado as caixas
-decidem só pelas próprias regras. Ela conta à parte do monitoramento de
-conteúdo, com os mesmos valores de `MONITOR_TEAM_DAILY_CAP` e
-`MONITOR_INSTANCE_DAILY_CAP`, mais 200 mensagens por caixa por dia; acima de
-qualquer um deles, o e-mail que precisa de análise vai para a quarentena em
-vez de ser entregue sem análise. Os resultados dela nunca mexem no risco de
-uma equipe nem seguram os envios dela.
+| Valor | Caixas de agentes | Caixas de pessoas |
+| --- | --- | --- |
+| `hold_agents` (padrão) | Quarentena como `risky_attachment` | Entregue, marcado como suspeito |
+| `hold` | Quarentena como `risky_attachment` | Quarentena como `risky_attachment` |
+| `deliver` | Entregue, marcado como suspeito | Entregue, marcado como suspeito |
+
+Um agente não sabe julgar um arquivo; uma pessoa sabe. Só uma pessoa libera
+essa retenção, no painel; numa caixa de agente com análise, a liberação
+consulta o avaliador antes. O e-mail pega-tudo, que não chega a nenhuma
+caixa, nunca fica retido por isso, e remover os arquivos para entregar o
+resto não é uma opção.
+
+### Análise do e-mail recebido
+
+As caixas [analisam](/pt-BR/concepts/agent-safety#análise-de-injeção-de-prompt)
+os e-mails de remetentes de fora com o avaliador do
+[monitoramento de conteúdo](#monitoramento-de-conteúdo-opcional): as caixas
+de agente em busca de injeção de prompt e phishing, as caixas de pessoas
+([ligado por padrão](/pt-BR/concepts/agent-safety#caixas-de-pessoas)) em
+busca de phishing. Com `ABUSE_JUDGE=typesafe` a análise roda, e com o
+avaliador desligado as caixas decidem só pelas próprias regras. Ela conta à
+parte do monitoramento de conteúdo, com os mesmos valores de
+`MONITOR_TEAM_DAILY_CAP` e `MONITOR_INSTANCE_DAILY_CAP`, mais 200 mensagens
+por caixa por dia. As caixas de pessoas gastam no máximo metade dos valores
+da equipe e da instância, então o e-mail delas nunca esgota o que as caixas
+de agente usam para analisar. Acima de qualquer limite, o e-mail que precisa
+de análise vai para a quarentena em vez de ser entregue sem análise, menos
+numa caixa de pessoas que avisa, que o entrega como as regras dela mandam,
+marcado como suspeito. Os
+resultados dela nunca mexem no risco de uma equipe nem seguram os envios
+dela.
 
 Cada mensagem analisada manda para a TypeSafe o remetente e os resultados de
 autenticação dele, o assunto e o texto visível com os códigos mascarados e os
 endereços reduzidos ao domínio, o texto oculto que foi removido, o texto e o
-domínio dos links (nunca acessados) e os nomes dos anexos. São e-mails de
-terceiros para os seus usuários: inclua isso no seu aviso de privacidade
-antes de ligar o avaliador.
+domínio dos links (nunca acessados) e os nomes dos anexos. Com a leitura de
+imagens (`ABUSE_VISION`, no monitoramento de conteúdo) configurada, a análise
+também lê as imagens embutidas e anexadas e os documentos anexados: as
+imagens vão para o leitor (Bedrock, ou a TypeSafe com
+`ABUSE_VISION=typesafe`) e o que ele leu vai para o avaliador; imagens
+remotas nunca são baixadas. São e-mails de terceiros para os seus usuários,
+e, como as caixas de pessoas são analisadas por padrão, muito mais deles do
+que só os e-mails de agentes: inclua isso no seu aviso de privacidade antes
+de ligar o avaliador, ou antes de atualizar uma instância que já roda um.
 
 ## Site de documentação
 

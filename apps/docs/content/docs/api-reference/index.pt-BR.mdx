@@ -89,7 +89,8 @@ deliberadas e explícitas:
   que o pega-tudo esteja ligado (`receiving_catch_all`, um recurso pago na
   nuvem); os outros endereços são recusados durante a conversa SMTP. Os
   e-mails recebidos ganham campos de extensão (`screening`, `spam_verdict`,
-  `virus_verdict`, `extracted_text`, `extracted` e outros), o `text` vem sem
+  `virus_verdict`, em que `null` quer dizer não verificado, `extracted_text`,
+  `extracted` e outros), o `text` vem sem
   caracteres invisíveis, e o e-mail infectado fica retido, com os downloads
   respondendo `410 email_blocked`. O MillionSend acrescenta long-polling
   (`?wait=`), `POST /emails/receiving/{id}/reply` e `/forward` pelo servidor,

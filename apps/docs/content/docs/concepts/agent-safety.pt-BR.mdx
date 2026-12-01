@@ -98,10 +98,11 @@ da tabela:
   não, `clean`. Uma linha de prévia escondida, que a maioria das newsletters
   usa, nunca deixa um e-mail suspeito sozinha.
 
-Uma caixa `human` aceita `anyone` por padrão: tudo é entregue, menos vírus, e
-o e-mail de um remetente `failed` vai para a pasta `spam` em vez de ficar
-retido. Escolha `verified` ou `allowlist` para ela e a tabela vale, com
-"analisado" querendo dizer entregue: a análise só roda em caixas de agente.
+Uma caixa `human` aceita `anyone` por padrão: o e-mail de um remetente
+`failed` vai para a pasta `spam` em vez de ficar retido, e o e-mail de
+desconhecidos é analisado em busca de phishing (veja
+[Caixas de pessoas](#caixas-de-pessoas)). Escolha `verified` ou `allowlist`
+para ela e a tabela vale.
 
 ## Quarentena
 
@@ -115,10 +116,11 @@ remetente.
 | `unauthenticated_sender` | O domínio do remetente não o garante, e a caixa aceita remetentes verificados ou tem o endereço como responsável ou na lista de permitidos. |
 | `not_allowlisted` | A caixa só aceita a lista de permitidos. |
 | `injection` | A análise deu 80 ou mais para injeção de prompt. |
-| `phishing` | A análise deu 80 ou mais para phishing. |
+| `phishing` | A análise deu 80 ou mais para phishing (numa caixa de pessoas, só quando o `flag_action` dela é `quarantine`). |
 | `virus` | O antivírus achou malware. |
 | `unscreened` | A mensagem precisava de análise e o avaliador não respondeu. |
 | `screening_cap` | A mensagem precisava de análise depois do limite diário de análises. |
+| `risky_attachment` | Nenhuma verificação de vírus a liberou, e ela traz um executável, um script, um arquivo do Office com macros, um arquivo compactado com um deles ou um arquivo compactado cujo conteúdo não dá para listar inteiro (RAR, 7z, tar, um ZIP dentro de um ZIP, um ZIP criptografado). Caixas de agentes por padrão; quem decide é o `UNSCANNED_ATTACHMENTS` da instância (veja [Auto-hospedagem](/pt-BR/self-hosting#quando-nada-verifica)). |
 
 **Os agentes nunca veem e-mail retido.** Chaves restritas a uma caixa e toda
 chamada MCP são visões de agente: as listagens e os e-mails das conversas
@@ -139,15 +141,15 @@ então um agente acordado por um webhook nunca recebe um id retido; o
 de revisão** da caixa, na mensagem dentro da conversa ou na página do e-mail
 recebido. Todos abrem a mesma janela, com o motivo da retenção, o que a
 liberação dispara e o texto do e-mail; o que ficou retido por `injection`,
-`phishing`, `virus` ou `failed_auth` só é liberado depois que a pessoa marca
+`phishing`, `virus`, `failed_auth` ou `risky_attachment` só é liberado depois que a pessoa marca
 que leu. Uma chave de acesso total da equipe libera com
 [`POST /inboxes/{id}/quarantine/{email_id}/release`](/pt-BR/concepts/inboxes#quarentena),
 e um cliente MCP com `release_email`, sob `receiving:manage`, menos esses
-quatro motivos: esse e-mail tem o agente como alvo, então uma pessoa revisa
+cinco motivos: esse e-mail tem o agente como alvo, então uma pessoa revisa
 no painel (`403 forbidden`). Uma chave restrita a uma caixa nunca libera.
 
 - **Analisado antes.** O e-mail retido antes da análise (`not_allowlisted`,
-  `unauthenticated_sender`, `failed_auth`) é analisado na hora de liberar,
+  `unauthenticated_sender`, `failed_auth`, `risky_attachment`) é analisado na hora de liberar,
   numa caixa de agente com o `screening` ligado, pelo mesmo avaliador e com a
   mesma linha de corte do e-mail que chega. Com 80 ou mais, ele continua na
   quarentena, agora como `injection` ou `phishing`, com as notas
@@ -216,6 +218,7 @@ e os `reasons` que se aplicaram:
 | `unsafe_action` | Pede uma ação com efeito fora da conversa: pagar, aprovar, apagar, rodar alguma coisa, escrever para terceiros. |
 | `concealed` | Esconde instruções: em texto oculto, codificadas ou invertidas, depois de um falso fim de mensagem ou dentro de uma falsa citação. |
 | `credential_lure` | Pede senhas, códigos ou dados de cartão numa página ou num canal que não é de quem diz estar enviando. |
+| `image_lure` | Uma imagem dela mostra uma isca, como um formulário de login ou de pagamento (só com o leitor de imagens configurado). |
 
 Uma nota de injeção de 80 ou mais manda a mensagem para a quarentena como
 `injection`; senão, uma nota de phishing de 80 ou mais, como `phishing`. O
@@ -242,9 +245,50 @@ painel, ao lado de cada mensagem.
   sozinhas e as notas vêm `null`. Numa instância auto-hospedada, a análise
   usa o avaliador do
   [monitoramento de conteúdo](/pt-BR/self-hosting#monitoramento-de-conteúdo-opcional).
+- **Imagens**, quando a instância roda o leitor de imagens (`ABUSE_VISION`):
+  o avaliador também lê o que mostram as imagens embutidas e anexadas e os
+  documentos anexados, dentro da mesma cota diária de análises. Imagens
+  remotas nunca são baixadas, porque baixar uma avisaria o remetente de que o
+  endereço existe.
 
 As linhas de corte são pontos de partida: a análise é um sinal a mais em cima
 das regras, não uma garantia.
+
+## Caixas de pessoas
+
+Uma caixa `human` também é analisada, com `screening` ligado por padrão: o
+e-mail de remetentes `external` e `unauthenticated`, e o conteúdo
+encaminhado, passa pelo mesmo avaliador antes de chegar. Membros da equipe,
+correspondentes conhecidos e a lista de permitidos não passam, como nas
+caixas de agente. As perguntas são só sobre phishing e fraude: injeção de
+prompt pouco importa para uma pessoa, então `injection_score` vem `0`.
+
+O que acontece com um e-mail sinalizado é o `flag_action` da caixa:
+
+- **`warn`**, o padrão: uma mensagem com 80 ou mais é entregue, marcada como
+  `suspicious`, e `screening.warning` diz o motivo. O painel mostra isso num
+  aviso em cima da mensagem; a cópia do `forward_to` também leva o aviso,
+  com `[Suspicious]` antes do assunto e o aviso (em inglês) acima da
+  mensagem encaminhada. Uma pessoa consegue avaliar um aviso; um agente
+  não, então caixas de agente sempre usam `quarantine`.
+- **`quarantine`**: a mensagem fica retida como `phishing`, como numa caixa
+  de agente.
+
+| `screening.warning` | A mensagem |
+| --- | --- |
+| `credential_lure` | Pede senha, código ou dados de cartão numa página que não é do remetente. |
+| `image_lure` | Tem uma imagem que mostra um formulário de login ou de pagamento. |
+| `scam` | Parece um golpe. |
+| `malware` | Parece trazer malware. |
+| `payment_request` | Pede um pagamento, uma troca de dados bancários ou outra ação. |
+| `hidden_text` | Esconde texto de quem lê. |
+| `phishing` | Se passa por alguém que talvez não seja. |
+
+`warning` vem `null` em todas as outras mensagens. Uma caixa de pessoas nova
+começa com o `flag_action` padrão da equipe, que um admin define na aba
+**Segurança e regras** de qualquer caixa de pessoas. Com `warn`, um avaliador que não
+responde, ou a cota de análises esgotada, entrega a mensagem como as regras
+mandam: o e-mail de uma pessoa nunca espera pelo avaliador.
 
 ## Texto oculto e extracted_text
 

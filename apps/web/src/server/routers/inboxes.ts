@@ -19,6 +19,7 @@ import {
   getInbox,
   getInboxSafety,
   getThread,
+  INBOX_FLAG_ACTIONS,
   INBOX_KINDS,
   type InboxSafety,
   inboxSafetyPatchSchema,
@@ -589,8 +590,14 @@ export const inboxesRouter = router({
     const safety = await getInboxSafety(ctx.db, { teamId: ctx.teamId, inboxId: input.id });
     if (!safety) throw new TRPCError({ code: "NOT_FOUND" });
     const members = await teamMemberEmails(ctx.db, ctx.teamId);
+    const [team] = await ctx.db
+      .select({ flagAction: schema.teams.inboxFlagAction })
+      .from(schema.teams)
+      .where(eq(schema.teams.id, ctx.teamId));
     return {
       safety,
+      // What a new people's inbox's flag_action starts as.
+      teamFlagAction: team?.flagAction ?? "warn",
       // forward_to may name these, besides the owner addresses.
       memberEmails: members.sort(),
       retentionDays: effectiveSetting(
@@ -627,6 +634,17 @@ export const inboxesRouter = router({
       });
       if (!result.ok) throw inboxFailure(result.error);
       return result.safety;
+    }),
+
+  setTeamFlagAction: adminProcedure
+    .use(receivingOnly)
+    .input(z.object({ flagAction: z.enum(INBOX_FLAG_ACTIONS) }))
+    .mutation(async ({ ctx, input }) => {
+      await ctx.db
+        .update(schema.teams)
+        .set({ inboxFlagAction: input.flagAction })
+        .where(eq(schema.teams.id, ctx.teamId));
+      return { flagAction: input.flagAction };
     }),
 
   threads: router({

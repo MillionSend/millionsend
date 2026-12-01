@@ -8,6 +8,7 @@ export interface ReceivedVerdicts {
   quarantined: boolean;
   /** Some inbox let it in as suspicious. */
   suspicious: boolean;
+  attachmentCount: number;
 }
 
 export type ReceivedState =
@@ -17,12 +18,15 @@ export type ReceivedState =
   | "spam"
   | "suspicious"
   | "unscanned"
+  | "not_scanned"
   | "clean";
 
 /**
  * The one state a received email's row leads with, the most urgent first.
- * No virus verdict means no scanner is configured, which reads as clean;
- * unscanned is a configured scanner that failed on this message.
+ * unscanned is a configured scanner that failed on this message;
+ * not_scanned, attachments that arrived with no scanner configured. Mail
+ * without attachments and no scanner reads as clean: the badge would sit on
+ * every row and say nothing.
  */
 export function receivedState(row: ReceivedVerdicts): ReceivedState {
   if (row.virusVerdict === "fail") return "virus";
@@ -31,6 +35,7 @@ export function receivedState(row: ReceivedVerdicts): ReceivedState {
   if (row.spamVerdict === "fail") return "spam";
   if (row.suspicious) return "suspicious";
   if (row.virusVerdict === "processing_failed") return "unscanned";
+  if (row.virusVerdict === null && row.attachmentCount > 0) return "not_scanned";
   return "clean";
 }
 
@@ -42,5 +47,6 @@ export const RECEIVED_STATE_TONE: Record<ReceivedState, "danger" | "warn" | "neu
   spam: "warn",
   suspicious: "warn",
   unscanned: "neutral",
+  not_scanned: "neutral",
   clean: "neutral",
 };

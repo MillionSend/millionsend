@@ -10,8 +10,11 @@ import {
   type MediaFindings,
   type MediaIssue,
   type MediaReview,
+  opaqueFacts,
   type PromiseCache,
   postFailureCode,
+  type ReceivedMediaReader,
+  receivedFiles,
   sealMediaReview,
   sha256Hex,
 } from "@millionsend/core";
@@ -562,6 +565,33 @@ export async function readMediaForJudge(
         issues.has("vision_blocked") || issues.has("vision_refused") ? [] : await previews(items),
       issues: [...issues],
     }),
+  };
+}
+
+const refuseFetch: typeof getImage = async () => {
+  throw new Error("remote images are never fetched for received mail");
+};
+
+/**
+ * The inbound judge's read of a received message's images and files, with
+ * the same reader and caps as outbound mail's. Remote images are never
+ * fetched: a fetch tells the sender the address is live and the mail
+ * opened. Inline and attached images are read.
+ */
+export function receivedMediaReader(deps: MediaReadDeps): ReceivedMediaReader {
+  return async (raw, parsed) => {
+    const files = await receivedFiles(raw);
+    const bodyImages = opaqueFacts({ html: parsed.html, text: parsed.text, attachments: 0 })
+      .imageRefs.map((ref) => ref.src)
+      // An allowlist, not an http denylist: URL parsing drops tabs, newlines
+      // and leading control characters, so "ht\ttps://" would still fetch.
+      .filter((src) => /^\s*(?:data:|cid:|<)/i.test(src));
+    if (files.length === 0 && bodyImages.length === 0) return null;
+    const read = await readMediaForJudge(
+      { attachments: files, bodyImages, readBodyImages: true },
+      { ...deps, fetchImage: refuseFetch },
+    );
+    return { findings: read.findings, images: read.images };
   };
 }
 

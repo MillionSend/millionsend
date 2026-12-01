@@ -1,5 +1,6 @@
 import { escapeHtml, visibleText } from "../html.js";
 import { extractAddrSpec, normalizeAddress } from "../suppressions.js";
+import type { InboxWarning } from "./types.js";
 
 /** RFC 5322's line limit, which also bounds one msg-id. */
 const MSG_ID_MAX = 998;
@@ -89,6 +90,26 @@ export function forwardDate(at: Date): string {
 }
 
 export const FORWARD_MARKER = "---------- Forwarded message ---------";
+
+/** Tags a forward_to copy of a message a people's inbox delivered with a warning. */
+export const FORWARD_WARNING_TAG = "[Suspicious]";
+
+/**
+ * The note a warned message's forward_to copy opens with: the person reading
+ * the copy never sees the dashboard's banner. Mirrors the dashboard's en
+ * warning copy (apps/web/messages/en/inboxes.json, warning.*).
+ */
+export const FORWARD_WARNINGS: Record<InboxWarning, string> = {
+  phishing: "Be careful: this looks like phishing. The sender may not be who they claim to be.",
+  credential_lure:
+    "Be careful: this asks for a password, code or card details on a page the sender doesn't own.",
+  image_lure: "Be careful: an image in this message shows a login or payment form.",
+  payment_request:
+    "Be careful: this asks you to pay, change bank details or take another action from an unverified sender.",
+  hidden_text: "Be careful: this message hides text from you, a common trick in phishing.",
+  scam: "Be careful: this looks like a scam.",
+  malware: "Be careful: this looks like it carries malware. Don't open its attachments or links.",
+};
 
 /** One message as a forward quotes it. */
 export interface ForwardedOriginal {

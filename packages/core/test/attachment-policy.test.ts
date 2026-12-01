@@ -4,6 +4,7 @@ import {
   BLOCKED_CONTENT_TYPES,
   BLOCKED_EXTENSIONS,
   fileExtensions,
+  riskyUnscanned,
   sentContentType,
 } from "../src/attachment-policy.js";
 import { readZipDirectory, readZipEntry, sniffFileType, sniffImageType } from "../src/file-type.js";
@@ -384,6 +385,40 @@ describe("attachmentVerdict: names", () => {
     ]) {
       expect(verdict(name, PDF).action, name).toBe("allow");
     }
+  });
+});
+
+describe("riskyUnscanned: held when no virus scan read received mail", () => {
+  const risky = (filename: string, bytes: Uint8Array, contentType?: string) =>
+    riskyUnscanned({ filename, bytes, contentType });
+
+  it("holds programs and scripts, macro Office files, and archives holding either", () => {
+    expect(risky("setup.exe", text("x"))).toBe(true);
+    expect(risky("invoice.pdf", PE)).toBe(true);
+    expect(risky("invoice.js", text("WScript.Echo(1)"))).toBe(true);
+    expect(risky("a.txt", text("x"), "application/x-msdownload")).toBe(true);
+    expect(risky("sheet.xlsm", text("x"))).toBe(true);
+    expect(risky("report.docx", zip([...DOCX_ENTRIES, { name: "word/vbaProject.bin" }]))).toBe(
+      true,
+    );
+    expect(risky("docs.zip", zip([{ name: "run.vbs" }]))).toBe(true);
+    expect(risky("docs.zip", zip([{ name: "Q3.docm" }]))).toBe(true);
+  });
+
+  it("holds archives whose contents can't all be listed", () => {
+    expect(risky("invoice.rar", text("Rar!\x1a\x07\x01\0"))).toBe(true);
+    expect(risky("invoice.7z", text("7z\xbc\xaf\x27\x1c"))).toBe(true);
+    expect(risky("invoice.tar.gz", new Uint8Array([0x1f, 0x8b, 8, 0]))).toBe(true);
+    expect(risky("docs.zip", zip([{ name: "inner.zip" }]))).toBe(true);
+    expect(risky("docs.zip", zip([{ name: "a.pdf", encrypted: true }]))).toBe(true);
+    expect(risky("docs.zip", text("PK\x03\x04 not a directory"))).toBe(true);
+  });
+
+  it("lets other files through, risky to send or not", () => {
+    expect(risky("report.docx", DOCX)).toBe(false);
+    expect(risky("invoice.pdf", PDF)).toBe(false);
+    expect(risky("docs.zip", zip([{ name: "a.pdf" }]))).toBe(false);
+    expect(risky("invoice.html", text("<html></html>"))).toBe(false);
   });
 });
 

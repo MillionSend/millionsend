@@ -1037,6 +1037,7 @@ async function inboxAttention(team = teamId) {
         allowlist: [],
         owner_addresses: [],
         screening: true,
+        flag_action: "quarantine",
         extract_codes: true,
         send_policy: "reply_only",
         require_approval: false,

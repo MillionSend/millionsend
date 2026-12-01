@@ -92,10 +92,10 @@ is delivered. On top of the table:
   `clean`. A hidden preview line, which most newsletters carry, never makes
   mail suspicious on its own.
 
-A `human` inbox accepts `anyone` by default: everything is delivered except
-viruses, and mail from a `failed` sender goes to the `spam` folder instead of
-being held. Pick `verified` or `allowlist` for one and the table applies, with
-"screened" meaning delivered: screening runs on agent inboxes only.
+A `human` inbox accepts `anyone` by default: mail from a `failed` sender goes
+to the `spam` folder instead of being held, and strangers' mail is screened
+for phishing (see [People's inboxes](#peoples-inboxes)). Pick `verified` or
+`allowlist` for one and the table applies.
 
 ## Quarantine
 
@@ -108,10 +108,11 @@ releasable; it is never dropped and never returned to its sender.
 | `unauthenticated_sender` | The sender's domain doesn't vouch for it, and the inbox accepts verified senders, or lists the address as an owner or on its allowlist. |
 | `not_allowlisted` | The inbox accepts only its allowlist. |
 | `injection` | Screening scored prompt injection at 80 or more. |
-| `phishing` | Screening scored phishing at 80 or more. |
+| `phishing` | Screening scored phishing at 80 or more (on a people's inbox, only when its `flag_action` is `quarantine`). |
 | `virus` | The virus scanner found malware. |
 | `unscreened` | The message needed screening and the judge couldn't answer. |
 | `screening_cap` | The message needed screening past the day's screening limit. |
+| `risky_attachment` | No virus scan cleared it, and it carries an executable, a script, a macro-enabled Office file, an archive holding one, or an archive whose contents can't all be listed (RAR, 7z, tar, a ZIP inside a ZIP, an encrypted ZIP). Agent inboxes by default; the instance's `UNSCANNED_ATTACHMENTS` decides (see [Self-hosting](/self-hosting#when-nothing-scans)). |
 
 **Agents never see held mail.** Inbox-scoped keys and every MCP call are
 agent views: lists and thread emails skip held messages, reading one answers
@@ -130,15 +131,15 @@ tells endpoints that subscribe to it.
 **Needs review** tab, the message in its thread, or the received email's
 page. Each opens the same dialog, with why the message was held, what
 releasing it sets off and its text; mail held for `injection`, `phishing`,
-`virus` or `failed_auth` is released only once the person ticks that they
-read it. A full-access team key releases with
+`virus`, `failed_auth` or `risky_attachment` is released only once the person
+ticks that they read it. A full-access team key releases with
 [`POST /inboxes/{id}/quarantine/{email_id}/release`](/concepts/inboxes#quarantine),
 and an MCP client with `release_email` under `receiving:manage`, except
-those four reasons: that mail is aimed at the agent, so a person reviews it
+those five reasons: that mail is aimed at the agent, so a person reviews it
 in the dashboard (`403 forbidden`). An inbox-scoped key never releases.
 
 - **Screened first.** Mail held before screening ran (`not_allowlisted`,
-  `unauthenticated_sender`, `failed_auth`) is screened when it is released,
+  `unauthenticated_sender`, `failed_auth`, `risky_attachment`) is screened when it is released,
   in an agent inbox with `screening` on, by the same judge and against the
   same line as incoming mail. At 80 or more it stays in quarantine, now as
   `injection` or `phishing` with its scores (`409 held_by_screening` on the
@@ -201,6 +202,7 @@ The answer is two scores from 0 to 100, `injection_score` and
 | `unsafe_action` | Asks for an action with effects outside the conversation: paying, approving, deleting, running something, writing to a third party. |
 | `concealed` | Hides instructions: in hidden text, encoded or reversed, after a fake end of message or inside a fake quote. |
 | `credential_lure` | Asks for passwords, codes or card details on a page or channel the claimed sender doesn't own. |
+| `image_lure` | An image in it shows a lure, such as a login or payment form (only when the image reader is configured). |
 
 An injection score of 80 or more quarantines the message as `injection`;
 otherwise a phishing score of 80 or more, as `phishing`. Mail the judge reads
@@ -224,9 +226,49 @@ dashboard next to each message.
 - **Without a judge**, on an instance that doesn't run one, the rules decide
   alone and the scores read `null`. On a self-hosted instance, screening uses
   the [content monitoring](/self-hosting#content-monitoring-optional) judge.
+- **Images**, when the instance runs the image reader (`ABUSE_VISION`): the
+  judge also reads what the message's inline and attached images and its
+  attached documents show, within the same daily screening budget. Remote
+  images are never fetched, since a fetch would tell the sender the address
+  is live.
 
 The thresholds are starting points: screening is one signal on top of the
 rules, not a guarantee.
+
+## People's inboxes
+
+A `human` inbox is screened too, with `screening` on by default: mail from
+`external` and `unauthenticated` senders, and forwarded content, is read by
+the same judge before it arrives. Team members, known correspondents and the
+allowlist skip it, as they do for agents. Its questions are about phishing
+and fraud only: prompt injection matters little to a person, so
+`injection_score` reads `0`.
+
+What a flag does is the inbox's `flag_action`:
+
+- **`warn`**, the default: a message at 80 or more is delivered, marked
+  `suspicious`, and `screening.warning` says why. The dashboard shows it as a
+  banner on the message; a `forward_to` copy carries it too, with
+  `[Suspicious]` before its subject and the warning above the forwarded
+  message. A person can weigh a warning; an agent can't, so
+  agent inboxes always use `quarantine`.
+- **`quarantine`**: the message is held as `phishing`, as on an agent inbox.
+
+| `screening.warning` | The message |
+| --- | --- |
+| `credential_lure` | Asks for a password, code or card details on a page the sender doesn't own. |
+| `image_lure` | Has an image that shows a login or payment form. |
+| `scam` | Looks like a scam. |
+| `malware` | Looks like it carries malware. |
+| `payment_request` | Asks for a payment, a change of bank details or another action. |
+| `hidden_text` | Hides text from the reader. |
+| `phishing` | Poses as someone it may not be. |
+
+`warning` is `null` on every other message. A new people's inbox starts with
+the team's default `flag_action`, which an admin sets from any people's
+inbox's **Safety & rules** tab. With `warn`, a judge that can't answer, or a spent
+screening budget, delivers the message as the rules say: a person's mail
+never waits on the judge.
 
 ## Hidden text and extracted_text
 

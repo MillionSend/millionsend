@@ -393,7 +393,7 @@ describe("received mail as Inboxes reads it", () => {
       .where(eq(schema.receivedEmails.id, infected));
     await db
       .update(schema.receivedEmails)
-      .set({ extractedKinds: ["code"] })
+      .set({ extractedKinds: ["code"], virusVerdict: "pass" })
       .where(eq(schema.receivedEmails.id, withCode));
   });
 
@@ -407,6 +407,16 @@ describe("received mail as Inboxes reads it", () => {
     expect(await ids({ verdict: "virus" })).toEqual([infected]);
     const clean = await ids({ verdict: "clean" });
     expect(clean).toContain(withCode);
+    // Attachments no scanner read are not clean.
+    await db
+      .update(schema.receivedEmails)
+      .set({ virusVerdict: null })
+      .where(eq(schema.receivedEmails.id, withCode));
+    expect(await ids({ verdict: "clean" })).not.toContain(withCode);
+    await db
+      .update(schema.receivedEmails)
+      .set({ virusVerdict: "pass" })
+      .where(eq(schema.receivedEmails.id, withCode));
     expect(clean).not.toContain(held);
     expect(clean).not.toContain(infected);
     expect(await ids({ search: "infect" })).toEqual([infected]);

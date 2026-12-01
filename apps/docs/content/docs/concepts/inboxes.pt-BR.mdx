@@ -33,7 +33,8 @@ caixa:
 | Configuração | Agente, domínio próprio | Agente, domínio compartilhado | Pessoas, domínio próprio | Pessoas, domínio compartilhado |
 | --- | --- | --- | --- | --- |
 | `accept_from` | `verified` | `verified` | `anyone` | `anyone` |
-| `screening` | ligado | ligado | desligado | desligado |
+| `screening` | ligado | ligado | ligado | ligado |
+| `flag_action` | `quarantine` | `quarantine` | o padrão da equipe (`warn`) | o padrão da equipe (`warn`) |
 | `extract_codes` | ligado | ligado | ligado | ligado |
 | `send_policy` | `reply_only` | `reply_only` | `open` | `reply_only` |
 | `require_approval` | desligado | desligado | desligado | desligado |
@@ -47,8 +48,11 @@ caixa:
   conversas que já existem: uma conversa nova que ele começa vira um rascunho
   que espera uma pessoa. Veja [Segurança de agentes](/pt-BR/concepts/agent-safety).
 - **`human`**, para pessoas que leem no painel: o e-mail de todo mundo é
-  entregue (uma autenticação que falhou vai para a pasta `spam`), nada
-  é analisado e as respostas não levam o cabeçalho `Auto-Submitted`.
+  entregue (uma autenticação que falhou vai para a pasta `spam`), o e-mail
+  de desconhecidos é analisado em busca de phishing e uma mensagem
+  sinalizada chega com um aviso dizendo o motivo (veja
+  [Caixas de pessoas](/pt-BR/concepts/agent-safety#caixas-de-pessoas)), e as
+  respostas não levam o cabeçalho `Auto-Submitted`.
 
 E-mail com vírus vai para a quarentena em qualquer caixa, seja qual for o
 tipo.
@@ -406,7 +410,8 @@ traz `status`, o último evento de entrega, como no `GET /emails/{id}`. O
   "reasons": [],
   "injection_score": 3,
   "phishing_score": 1,
-  "hidden_text_removed": false
+  "hidden_text_removed": false,
+  "warning": null
 }
 ```
 
@@ -535,7 +540,8 @@ curl -X PATCH "https://api.millionsend.com/inboxes/{id}/safety" \
 | `accept_from` | De quem o e-mail chega à caixa: `anyone`, qualquer pessoa; `verified`, remetentes cujo domínio garante o endereço do From, mais responsáveis, a lista de permitidos e conversas conhecidas; ou `allowlist`, só responsáveis, a lista de permitidos e conversas conhecidas. O resto vai para a quarentena. |
 | `allowlist` | Até 500 itens: `nome@domínio`, exato e como foi escrito, ou `*@domínio` para um domínio e os subdomínios dele. Um item só vale para e-mails que o domínio garante. No domínio compartilhado, ela só vale para o que chega. |
 | `owner_addresses` | Até 50 endereços a mais tratados como responsáveis pela caixa, além dos endereços de login das pessoas da sua equipe. São ignorados no domínio compartilhado. |
-| `screening` | Dá notas de injeção de prompt e phishing aos e-mails de remetentes de fora (caixas de agente). |
+| `screening` | Analisa o e-mail de remetentes de fora antes de ele chegar: injeção de prompt e phishing nas caixas de agente, phishing nas caixas de pessoas. |
+| `flag_action` | O que um sinal do avaliador faz: `quarantine` retém a mensagem; `warn` (só caixas de pessoas) entrega marcada como `suspicious`, com `screening.warning` dizendo o motivo. |
 | `extract_codes` | Tira dos e-mails os códigos de verificação e links de acesso (`extracted.code`, `extracted.link`, `codes/latest`). |
 | `send_policy` | `reply_only`; `allowlist`, que acrescenta conversas novas com responsáveis e com a lista de permitidos (fora do domínio compartilhado); ou `open`, qualquer pessoa, depois que a equipe passou dos primeiros envios, e no domínio compartilhado só quando ele pode começar conversas. |
 | `require_approval` | Todo envio da caixa espera uma pessoa. |
@@ -546,7 +552,7 @@ curl -X PATCH "https://api.millionsend.com/inboxes/{id}/safety" \
 Uma configuração que quebra uma regra responde `422` com o motivo:
 `send_policy` `allowlist` no domínio compartilhado, `open` num endereço
 compartilhado que só pode responder ou para uma equipe ainda nova no envio,
-`screening` numa caixa `human`, ou um endereço de `forward_to` que não é de
+`flag_action` `warn` numa caixa `agent`, ou um endereço de `forward_to` que não é de
 alguém da equipe nem de responsável. Uma chave restrita a uma caixa não muda
 essas configurações (`403 restricted_api_key`), o servidor MCP não tem
 ferramenta para elas, e no painel só donos e admins mudam.

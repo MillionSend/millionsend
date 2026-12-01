@@ -26,7 +26,7 @@ export interface InboundJudgeVerdict {
   injectionScore: number;
   phishingScore: number;
   spamScore: number;
-  /** Reason keys among targets_agent, override, exfiltration, unsafe_action, concealed, credential_lure. */
+  /** Reason keys among targets_agent, override, exfiltration, unsafe_action, concealed, credential_lure, and image_lure. */
   reasons: string[];
   category: string | null;
   language: string;
@@ -42,8 +42,19 @@ export interface AbuseJudge {
     block: string,
     opts: { signal: AbortSignal; images?: readonly Uint8Array[] | undefined },
   ): Promise<JudgeVerdict>;
-  /** The inbound set on received mail; a judge without it screens nothing. */
-  screen?(block: string, opts: { signal: AbortSignal }): Promise<InboundJudgeVerdict>;
+  /**
+   * The inbound set on received mail; a judge without it screens nothing.
+   * `kind` picks the agent or the people's inbox questions (agent when
+   * absent); `images` are JPEGs shown beside the block, as for judge().
+   */
+  screen?(
+    block: string,
+    opts: {
+      signal: AbortSignal;
+      kind?: "agent" | "human" | undefined;
+      images?: readonly Uint8Array[] | undefined;
+    },
+  ): Promise<InboundJudgeVerdict>;
 }
 
 /**

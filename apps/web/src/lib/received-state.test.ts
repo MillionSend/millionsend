@@ -7,6 +7,7 @@ const clean: ReceivedVerdicts = {
   pending: false,
   quarantined: false,
   suspicious: false,
+  attachmentCount: 0,
 };
 
 describe("receivedState", () => {
@@ -17,6 +18,7 @@ describe("receivedState", () => {
       pending: true,
       quarantined: true,
       suspicious: true,
+      attachmentCount: 1,
     };
     expect(receivedState(everything)).toBe("virus");
     expect(receivedState({ ...everything, virusVerdict: "pass" })).toBe("quarantined");
@@ -35,8 +37,13 @@ describe("receivedState", () => {
     expect(receivedState({ ...clean, pending: true })).toBe("screening");
   });
 
-  it("reads no scanner at all as clean, and a gray spam verdict as no verdict against it", () => {
+  it("reads no scanner as not scanned when files came, clean otherwise; gray spam as no verdict", () => {
     expect(receivedState({ ...clean, virusVerdict: null, spamVerdict: null })).toBe("clean");
+    expect(receivedState({ ...clean, virusVerdict: null, attachmentCount: 2 })).toBe("not_scanned");
+    expect(receivedState({ ...clean, virusVerdict: "pass", attachmentCount: 2 })).toBe("clean");
+    expect(
+      receivedState({ ...clean, virusVerdict: null, attachmentCount: 2, suspicious: true }),
+    ).toBe("suspicious");
     expect(receivedState({ ...clean, spamVerdict: "gray" })).toBe("clean");
   });
 
@@ -48,6 +55,7 @@ describe("receivedState", () => {
       spam: "warn",
       suspicious: "warn",
       unscanned: "neutral",
+      not_scanned: "neutral",
       clean: "neutral",
     });
   });

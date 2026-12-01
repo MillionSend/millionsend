@@ -6,6 +6,7 @@ import {
   decideScreening,
   heldReason,
   INBOUND_QUARANTINE_SCORE,
+  inboxWarning,
   judgeReceived,
   type Keyring,
   type MonitorSettings,
@@ -15,6 +16,7 @@ import {
   nextJudgeRetry,
   openReceivedAttachments,
   type QuarantineReason,
+  type ReceivedMediaReader,
   runAfterCommit,
   TRANSIENT_JUDGE_ERRORS,
   type WebhookEnqueue,
@@ -39,17 +41,22 @@ type ScreenDeps = {
   now?: (() => Date) | undefined;
   /** Waits between throttled calls; tests skip the wait. */
   sleep?: ((ms: number) => Promise<void>) | undefined;
+  /** Reads images and files for the judge while ABUSE_VISION is configured. */
+  readMedia?: ReceivedMediaReader | undefined;
 };
 
 /**
  * The received.screen job: the inbound judge for one membership held
  * pending. Over a cap the mail is quarantined screening_cap; a judge that
  * fails (after a few throttle retries) leaves it quarantined unscreened:
- * agent inboxes fail closed, and a person can release either. A failure
- * that may clear (timeout, upstream, throttled) is screened again on
- * JUDGE_RETRY_DELAYS_MS while the hold stands: a clean verdict delivers it,
- * a holding one swaps the reason. The verdict moves this message only: no
- * monitor sample, no team risk.
+ * inboxes whose flags quarantine fail closed, and a person can release
+ * either. A failure that may clear (timeout, upstream, throttled) is
+ * screened again on JUDGE_RETRY_DELAYS_MS while the hold stands: a clean
+ * verdict delivers it, a holding one swaps the reason. A people's inbox
+ * whose flags warn (safety.flag_action) never holds for the judge: a flag
+ * delivers the message suspicious with a warning, and a judge that can't
+ * answer delivers it as the inbox's rules say (suspicious over the cap). The verdict moves this
+ * message only: no monitor sample, no team risk.
  */
 export async function screenReceived(
   db: Db,
@@ -79,6 +86,7 @@ export async function screenReceived(
     .from(i)
     .where(eq(i.id, job.inboxId));
   if (!row || !inbox) return;
+  const warns = inbox.kind === "human" && inbox.safety.flag_action === "warn";
   const key = { receivedEmailId: row.id, inboxId: job.inboxId };
   const after = afterCommit();
   const attachments = await openReceivedAttachments(row, deps.keyring);
@@ -129,22 +137,30 @@ export async function screenReceived(
     virus: row.virusVerdict,
     judgeAvailable: false,
     forwardedContent: false,
+    riskyAttachment: attachments.some((a) => a.risky),
+    // Ingest already held what the instance's policy holds; here it only marks the mail suspicious.
+    unscannedPolicy: "deliver",
   });
   const scheduleRetry = async (status: string) => {
     const next = nextJudgeRetry(status, job.retry, now);
     if (next) await deps.enqueueRetry({ ...key, retry: next.retry }, next.at);
   };
-  if (!deps.judge?.screen) {
-    if (retrying) return;
-    // No judge to ask (ABUSE_JUDGE off, or a judge without the inbound set).
-    if (rules.action === "quarantine") await quarantine(rules.reason ?? "unscreened", undefined);
+  const byRules = async (set?: { judge: NonNullable<typeof membership.judge> }) => {
+    // Over the cap is what a flood buys: such mail arrives marked, never vouched for as clean.
+    const unvouched = set?.judge.status === "screening_cap";
+    if (rules.action === "quarantine") await quarantine(rules.reason ?? "unscreened", set);
     else
       await deliver(
-        rules.verdict === "suspicious" ? "suspicious" : "clean",
+        rules.verdict === "suspicious" || unvouched ? "suspicious" : "clean",
         rules.action === "spam",
-        {},
+        set ?? {},
       );
     return finish();
+  };
+  if (!deps.judge?.screen) {
+    if (retrying && !warns) return;
+    // No judge to ask (ABUSE_JUDGE off, or a judge without the inbound set).
+    return byRules();
   }
 
   const { verdict, record } = await judgeReceived(
@@ -156,9 +172,18 @@ export async function screenReceived(
       timeoutMs: deps.timeoutMs,
       retries: JUDGE_THROTTLE_RETRIES,
       sleep: deps.sleep,
+      readMedia: deps.readMedia,
     },
-    { row, tier: membership.senderTrust, inboxId: job.inboxId, now, retry: retrying },
+    {
+      row,
+      tier: membership.senderTrust,
+      kind: inbox.kind,
+      inboxId: job.inboxId,
+      now,
+      retry: retrying,
+    },
   );
+  if (!verdict && warns) return byRules({ judge: record });
   if (!verdict) {
     if (retrying) {
       await db
@@ -196,7 +221,10 @@ export async function screenReceived(
     judge: record,
   };
   const held = heldReason(verdict);
-  if (held && retrying) {
+  if (held && warns) {
+    const spam = verdict.spamScore >= INBOUND_QUARANTINE_SCORE || rules.action === "spam";
+    await deliver("suspicious", spam, { ...set, warning: inboxWarning(verdict) });
+  } else if (held && retrying) {
     await markUnscreenedHeld(db, { row, key, reason: held, set });
   } else if (held) {
     await quarantine(held, set);

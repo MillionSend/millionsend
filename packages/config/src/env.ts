@@ -46,6 +46,14 @@ export const API_RATE_LIMIT_PER_MINUTE_DEFAULT = 600;
 export const CONTENT_REVEAL_MODES = ["off", "on"] as const;
 export type ContentRevealMode = (typeof CONTENT_REVEAL_MODES)[number];
 
+/**
+ * What received mail that no virus scan cleared does when it carries an
+ * executable, a script, a macro-enabled Office file, or an archive holding
+ * one or whose contents can't all be listed: held in quarantine in every inbox, in agent inboxes only, or nowhere.
+ */
+export const UNSCANNED_ATTACHMENT_POLICIES = ["hold", "hold_agents", "deliver"] as const;
+export type UnscannedAttachmentPolicy = (typeof UNSCANNED_ATTACHMENT_POLICIES)[number];
+
 /** Where the optional content-monitor judge runs; "off" is the default everywhere. */
 export const ABUSE_JUDGE_PROVIDERS = ["off", "typesafe"] as const;
 export type AbuseJudgeProvider = (typeof ABUSE_JUDGE_PROVIDERS)[number];
@@ -498,6 +506,9 @@ export const env = createEnv({
     // and outgoing attachments for viruses; unset, nothing is scanned. Read
     // through clamavHost().
     CLAMAV_HOST: z.string().optional(),
+    // Received mail no scan cleared (no CLAMAV_HOST, or clamd failed on it)
+    // with a risky attachment type. Read through unscannedAttachmentPolicy().
+    UNSCANNED_ATTACHMENTS: z.enum(UNSCANNED_ATTACHMENT_POLICIES).default("hold_agents"),
 
     // Social login for the dashboard. A provider's sign-in button appears
     // only when BOTH its client id and secret are set.
@@ -803,6 +814,11 @@ export function sharedInboxDomain(e: Env = env): string | undefined {
 /** Where clamd listens (host[:port]); undefined when no mail is scanned for viruses. */
 export function clamavHost(e: Env = env): string | undefined {
   return e.CLAMAV_HOST || undefined;
+}
+
+export function unscannedAttachmentPolicy(e: Env = env): UnscannedAttachmentPolicy {
+  return ((e.UNSCANNED_ATTACHMENTS as unknown as string | undefined) ||
+    "hold_agents") as UnscannedAttachmentPolicy;
 }
 
 // PLATFORM_DOMAIN mirrors packages/core/src/domain-lifecycle.ts (this

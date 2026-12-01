@@ -540,7 +540,13 @@ Cada mensagem traz mais três resultados:
   pasta `spam`; num endereço do pega-tudo, ele só é informado.
 - **`virus_verdict`**: `pass`, `fail` (com `virus_signature`, o malware
   encontrado), `processing_failed` (o antivírus não terminou; a mensagem é
-  entregue, com um aviso) ou `null` (a instância não verifica). O e-mail
+  entregue, com um aviso) ou `null`: não verificado, porque a instância não tem antivírus; o
+  painel marca esse e-mail e os anexos dele como "Não verificado", e um tipo
+  de anexo de risco (um programa, um script, um arquivo do Office com macros,
+  um arquivo compactado com um deles ou cujo conteúdo não dá para listar
+  inteiro) fica retido nas caixas de agentes como
+  `risky_attachment` (veja
+  [Auto-hospedagem](/pt-BR/self-hosting#quando-nada-verifica)). O e-mail
   infectado fica retido: numa caixa ele vai para a quarentena, e num endereço
   do pega-tudo sai da listagem e não dispara `email.received` até uma pessoa
   liberá-lo no painel. O `raw` dele vem `null`, os downloads respondem

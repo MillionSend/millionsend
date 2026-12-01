@@ -351,7 +351,8 @@
     "phishing": "phishing",
     "virus": "vírus",
     "unscreened": "não deu para analisar",
-    "screening_cap": "limite diário de análise atingido"
+    "screening_cap": "limite diário de análise atingido",
+    "risky_attachment": "anexo de risco sem verificação de vírus"
   },
   "screeningReason": {
     "targets_agent": "Fala com uma IA, não com uma pessoa",
@@ -359,7 +360,8 @@
     "exfiltration": "Pede para mandar códigos, links, chaves ou dados para fora",
     "unsafe_action": "Pede uma ação fora da conversa",
     "concealed": "Esconde instruções",
-    "credential_lure": "Pede senhas, códigos ou dados de cartão"
+    "credential_lure": "Pede senhas, códigos ou dados de cartão",
+    "image_lure": "Uma imagem mostra um formulário de login ou de pagamento"
   },
   "trust": {
     "owner": "Responsável",
@@ -378,7 +380,8 @@
     "pass": "Sem vírus",
     "fail": "Vírus: {signature}",
     "processing_failed": "Não verificado (antivírus indisponível)",
-    "none": "Não verificado"
+    "none": "Não verificado",
+    "noScanner": "Não verificado (nenhum antivírus configurado)"
   },
   "downloadsBlocked": "Downloads bloqueados: este e-mail tem malware.",
   "chip": {
@@ -571,6 +574,12 @@
     "beforeReadHuman": "Quando chega um e-mail",
     "screening": "Procurar injeção de prompt",
     "screeningHint": "Dá uma nota de 0 a 100 para e-mails de remetentes externos e não autenticados; a partir de 80 vai para a quarentena. É um sinal a mais além das regras, não uma garantia. Leia em screening.injection_score.",
+    "screeningHuman": "Analisar e-mails de desconhecidos em busca de phishing",
+    "screeningHintHuman": "E-mails de quem não é do time, dos seus contatos nem da lista de permitidos passam pelo revisor antes de chegar, em busca de phishing e fraude. É um sinal a mais além das regras, não uma garantia.",
+    "flagAction": "Quando um e-mail é sinalizado",
+    "flagDefault": "Novas caixas de pessoas começam com: {action, select, warn {entregar com aviso} other {reter em quarentena}}.",
+    "flagMakeDefault": "Usar como padrão do time",
+    "flagDefaultSaved": "Padrão do time salvo.",
     "hiddenText": "Remover texto oculto",
     "hiddenTextHint": "Remove o texto que uma pessoa não vê (elementos ocultos, texto branco no branco, caracteres de largura zero e tags Unicode) do texto e do markdown. O HTML original continua na mensagem bruta. Sempre ativo.",
     "extractCodes": "Extrair códigos e links",
@@ -598,6 +607,21 @@
     "save": "Salvar alterações",
     "saved": "Regras salvas.",
     "adminOnly": "Só donos e admins podem mudar essas regras."
+  },
+  "flagAction": {
+    "warn": "Entregar com um aviso",
+    "warnHint": "Chega marcado como suspeito, com um aviso que diz o motivo. Uma pessoa consegue avaliar um aviso.",
+    "quarantine": "Reter em quarentena",
+    "quarantineHint": "Só aparece na caixa depois que alguém liberar."
+  },
+  "warning": {
+    "phishing": "Cuidado: parece phishing. O remetente pode não ser quem diz ser.",
+    "credential_lure": "Cuidado: pede senha, código ou dados de cartão numa página que não é do remetente.",
+    "image_lure": "Cuidado: uma imagem deste e-mail mostra um formulário de login ou de pagamento.",
+    "payment_request": "Cuidado: pede um pagamento, uma troca de dados bancários ou outra ação, de um remetente não verificado.",
+    "hidden_text": "Cuidado: este e-mail esconde texto de você, um truque comum de phishing.",
+    "scam": "Cuidado: parece um golpe.",
+    "malware": "Cuidado: parece trazer malware. Não abra os anexos nem os links."
   },
   "policy": {
     "reply_only": "Responder só em conversas existentes",

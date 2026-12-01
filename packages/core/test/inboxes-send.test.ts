@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { acceptEmail, QUOTA_BACKLOG_DAYS } from "../src/accept-email.js";
 import { warmupCap } from "../src/domain-warmup.js";
 import type { InboxActor } from "../src/inboxes/activity.js";
-import { msgIds } from "../src/inboxes/compose.js";
+import { FORWARD_WARNINGS, msgIds } from "../src/inboxes/compose.js";
 import {
   forwardMarker,
   secretMac,
@@ -812,6 +812,25 @@ describe("the forward_to pass", () => {
       ["email.forwarded", t.id],
       ["email.sent", email.id],
     ]);
+  });
+
+  it("tags a warned message's copy and opens it with the warning", async () => {
+    const inbox = await addInbox(w, {
+      local: "forwarding-warned",
+      safety: { forward_to: [w.owner] },
+    });
+    const t = await thread(inbox);
+    await db
+      .update(schema.receivedEmailInboxes)
+      .set({ verdict: "suspicious", warning: "credential_lure" })
+      .where(eq(schema.receivedEmailInboxes.receivedEmailId, t.id));
+    const out = await forwardToForwardTargets(db, w.deps, {
+      receivedEmailId: t.id,
+      inboxId: inbox.id,
+    });
+    const email = sent(out as SendOutcome).email;
+    expect(email.subject).toBe("[Suspicious] Fwd: Question");
+    expect(email.text?.startsWith(FORWARD_WARNINGS.credential_lure)).toBe(true);
   });
 
   it("forwards from the shared domain to members' sign-in addresses only, never owner_addresses", async () => {

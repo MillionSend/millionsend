@@ -511,7 +511,11 @@ Each message carries three more results:
   only reported.
 - **`virus_verdict`**: `pass`, `fail` (with `virus_signature`, the malware
   found), `processing_failed` (the scanner couldn't finish; the message is
-  delivered, with a warning) or `null` (the instance doesn't scan). Infected
+  delivered, with a warning) or `null`: not scanned, because the instance has no virus scanner; the
+  dashboard marks such mail and its attachments "Not scanned", and a risky
+  attachment type (a program, a script, a macro-enabled Office file, an
+  archive holding one or whose contents can't all be listed) is held in agent inboxes as `risky_attachment` (see
+  [Self-hosting](/self-hosting#when-nothing-scans)). Infected
   mail is held: in an inbox it is quarantined, and at a catch-all address it
   leaves the list and fires no `email.received` until a person releases it
   in the dashboard. Its `raw` reads `null`, its downloads answer

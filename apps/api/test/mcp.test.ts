@@ -1505,8 +1505,9 @@ describe("dashboard admin parity", () => {
       { name: "delete_suppression", arguments: { id: bounced } },
     ],
     "inboxes.delete": [{ name: "delete_inbox", arguments: { inbox_id: id } }],
-    // No tool changes an inbox's safety rules or erases received mail.
+    // No tool changes an inbox's safety rules, the team's default for them, or erases received mail.
     "inboxes.updateSafety": [],
+    "inboxes.setTeamFlagAction": [],
     "receiving.delete": [],
     "webhooks.create": [
       {

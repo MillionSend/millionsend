@@ -31,6 +31,7 @@ import { Skeleton, SkeletonBadge, SkeletonChip } from "@/components/skeleton";
 import { BtnSpinner } from "@/components/spinner";
 import { Table } from "@/components/table";
 import { toast } from "@/components/toast";
+import { Tooltip } from "@/components/tooltip";
 import { Truncated } from "@/components/truncated";
 import {
   AUTH_CHECKS,
@@ -372,9 +373,17 @@ export function ReceivedEmailView() {
 
   const { envelope } = email;
   const virus = email.virus.verdict === "fail";
+  // Each attachment says so when no scan read it: no scanner configured, or one that failed.
+  const unscannedTip =
+    email.virus.verdict === null
+      ? t("virus.noScanner")
+      : email.virus.verdict === "processing_failed"
+        ? t("virus.processing_failed")
+        : null;
   // Held in two inboxes, the banner releases one at a time, the dialog naming which.
   const held = email.memberships.find((m) => m.verdict === "quarantined");
   const pending = email.memberships.some((m) => m.verdict === "pending");
+  const warning = email.memberships.find((m) => m.warning !== null)?.warning ?? null;
   const subtitle = [
     formatRelative(email.createdAt, locale),
     formatBytes(email.sizeBytes),
@@ -492,6 +501,8 @@ export function ReceivedEmailView() {
         </Banner>
       ) : pending ? (
         <Banner tone="warn">{t("message.screening")}</Banner>
+      ) : warning ? (
+        <Banner tone="warn">{t(`warning.${warning}`)}</Banner>
       ) : null}
 
       <div className="ms-meta-grid" style={META_GRID}>
@@ -589,7 +600,7 @@ export function ReceivedEmailView() {
           <span style={{ color: virus ? "var(--ms-danger)" : undefined }}>
             {virus
               ? t("virus.fail", { signature: email.virus.signature ?? "" })
-              : t(`virus.${email.virus.verdict ?? "none"}`)}
+              : t(`virus.${email.virus.verdict ?? "noScanner"}`)}
           </span>
         </MetaItem>
         {email.hiddenTextRemoved ? (
@@ -652,6 +663,13 @@ export function ReceivedEmailView() {
                       value={attachment.filename ?? t("detail.unnamed")}
                       mono
                       tail={attachment.inline ? t("detail.inline") : undefined}
+                      action={
+                        unscannedTip ? (
+                          <Tooltip inline text={unscannedTip}>
+                            <span className="ms-badge ms-badge-neutral">{t("virus.none")}</span>
+                          </Tooltip>
+                        ) : undefined
+                      }
                     />
                     <td className="ms-cell-fill ms-mono" style={{ color: "var(--ms-muted)" }}>
                       <Truncated text={attachment.contentType} />

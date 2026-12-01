@@ -140,6 +140,23 @@ describe("parseReceivedMetadata", () => {
     ]);
   });
 
+  it("marks the attachments a missing virus scan holds mail for, by name and by bytes", async () => {
+    const metadata = await parseReceivedMetadata(
+      await mime({
+        from: "ana@sender.example",
+        to: "agent@inbound.acme.test",
+        text: "Files",
+        attachments: [
+          { filename: "q3.xlsm", content: Buffer.from("x") },
+          // The name as sent, direction control and all: cleaning it for storage must not hide it.
+          { filename: "invoice\u202Eexe.pdf", content: Buffer.from("x") },
+          { filename: "report.pdf", content: PDF, contentType: "application/pdf" },
+        ],
+      }),
+    );
+    expect(metadata.attachments.map((a) => a.risky)).toEqual([true, true, undefined]);
+  });
+
   it("flattens header injection, bidi tricks and unusable addresses before anything is stored", async () => {
     const raw = Buffer.from(
       [

@@ -162,8 +162,8 @@ holds in quarantine or is still screening, and message text comes fenced as
 untrusted (see [Tool results](#tool-results)). It can't approve drafts or
 change an inbox's safety settings; `create_inbox` makes agent inboxes only and
 takes `accept_from` and no other safety setting. `release_email` never
-releases mail held for prompt injection, phishing, a virus or failed
-authentication, which a person reviews in the dashboard, and never trusts a
+releases mail held for prompt injection, phishing, a virus, a risky
+attachment no virus scan read (`risky_attachment`) or failed authentication, which a person reviews in the dashboard, and never trusts a
 sender. Other held mail it releases only on screening's verdict: screening
 reads the email at every release, keeps it in quarantine at 80 or more, and
 while it can't run, nothing is released (`screening_unavailable`). See
@@ -175,8 +175,8 @@ while it can't run, nothing is released (`screening_unavailable`). See
 | `get_email` | `emails:read` | Get one email with its delivery status. |
 | `get_usage` | `emails:read` | Plan, send limit (daily on Free and Starter, monthly on Pro and Scale), domain limit, today's accepted count (on Free, shared by all the Free teams you created) and, on monthly plans, the billing period's usage — check before bulk work. |
 | `list_received_emails` | `receiving:read` | List the emails received at your [receiving domains](/concepts/receiving), newest first; filter by inbox, sender, recipient or unread. |
-| `get_received_email` | `receiving:read` | Get one received email. `format` picks the content: `extracted` (the default: sender, trust, screening and the cleaned reply text), `text`, `html` or `raw` (a download link only). With `html`, `html_format` defaults to `cid`, keeping inline images out of the result. |
-| `list_received_email_attachments` | `receiving:read` | List a received email's attachments with their download links. |
+| `get_received_email` | `receiving:read` | Get one received email. `format` picks the content: `extracted` (the default: sender, trust, screening and the cleaned reply text), `text`, `html` or `raw` (a download link only). With `html`, `html_format` defaults to `cid`, keeping inline images out of the result. `virus_verdict` `null` means not scanned: no virus scanner is configured. `screening.warning` says why a people's inbox delivered a message the judge flagged, instead of holding it. |
+| `list_received_email_attachments` | `receiving:read` | List a received email's attachments with their download links. They are not virus-scanned when the email's `virus_verdict` is `null` or `processing_failed`. |
 | `get_received_email_attachment` | `receiving:read` | Get one attachment of a received email with its download link. |
 | `wait_for_received_email` | `receiving:read` | Wait up to 50 seconds (45 by default) for a new email to an inbox or address, optionally from a sender or with a subject. Answers `received` with the email, `timeout`, or `quarantined` with the id and the quarantine reason when a match was held. |
 | `get_verification_code` | `receiving:read` | The verification code or sign-in link of one email, or the newest one an inbox received, optionally from a sender, received after a given time (`received_after`, such as a used code's `received_at`) and waiting up to 50 seconds. |

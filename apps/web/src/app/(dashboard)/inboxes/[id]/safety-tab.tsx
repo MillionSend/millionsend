@@ -20,6 +20,7 @@ import { useUnsavedChangesWarning } from "@/lib/use-unsaved-warning";
 import { ACCEPT_FROM, acceptFromHint, acceptFromWarns, type InboxDetail } from "../parts";
 
 const POLICIES = ["reply_only", "allowlist", "open"] as const;
+const FLAG_ACTIONS = ["warn", "quarantine"] as const;
 const SHARED_HINT = {
   plan: "policy.sharedPlan",
   instance: "policy.sharedOnly",
@@ -60,6 +61,7 @@ export function SafetyTab({ inbox, admin }: { inbox: InboxDetail; admin: boolean
       inbox={inbox}
       admin={admin}
       stored={query.data.safety}
+      teamFlagAction={query.data.teamFlagAction}
       memberEmails={query.data.memberEmails}
       retentionDays={query.data.retentionDays}
     />
@@ -70,12 +72,15 @@ export function SafetyForm({
   inbox,
   admin,
   stored,
+  teamFlagAction,
   memberEmails,
   retentionDays,
 }: {
   inbox: InboxDetail;
   admin: boolean;
   stored: InboxSafety;
+  /** What a new people's inbox's flag_action starts as; absent hides the team default. */
+  teamFlagAction?: InboxSafety["flag_action"] | undefined;
   memberEmails: string[];
   retentionDays: number;
 }) {
@@ -97,6 +102,16 @@ export function SafetyForm({
           queryKey: trpc.inboxes.safety.queryKey({ id: inbox.id }),
         });
         setDraft(null);
+      },
+    }),
+  );
+  const teamDefault = useMutation(
+    trpc.inboxes.setTeamFlagAction.mutationOptions({
+      onSuccess: async () => {
+        toast(t("safety.flagDefaultSaved"));
+        await queryClient.invalidateQueries({
+          queryKey: trpc.inboxes.safety.queryKey({ id: inbox.id }),
+        });
       },
     }),
   );
@@ -174,16 +189,63 @@ export function SafetyForm({
       </SectionCard>
 
       <SectionCard title={t(agent ? "safety.beforeRead" : "safety.beforeReadHuman")}>
-        {agent ? (
-          <Rule label={t("safety.screening")} note={t("safety.screeningHint")}>
-            <Switch
-              checked={rules.screening}
-              disabled={locked}
-              onChange={(on) => set("screening", on)}
-              ariaLabel={t("safety.screening")}
-            />
-          </Rule>
-        ) : null}
+        <Rule
+          label={t(agent ? "safety.screening" : "safety.screeningHuman")}
+          note={t(agent ? "safety.screeningHint" : "safety.screeningHintHuman")}
+        >
+          <Switch
+            checked={rules.screening}
+            disabled={locked}
+            onChange={(on) => set("screening", on)}
+            ariaLabel={t(agent ? "safety.screening" : "safety.screeningHuman")}
+          />
+        </Rule>
+        {agent || !rules.screening ? null : (
+          <div style={{ marginBottom: 14 }}>
+            <div
+              role="radiogroup"
+              aria-label={t("safety.flagAction")}
+              style={{ display: "grid", gap: 6 }}
+            >
+              <span style={{ fontSize: "var(--ms-fs-label)", color: "var(--ms-bone)" }}>
+                {t("safety.flagAction")}
+              </span>
+              {FLAG_ACTIONS.map((value) => (
+                <label key={value} className="ms-radio-card">
+                  <input
+                    type="radio"
+                    name="flag-action"
+                    checked={rules.flag_action === value}
+                    disabled={locked}
+                    onChange={() => set("flag_action", value)}
+                  />
+                  <span>
+                    {t(`flagAction.${value}`)}
+                    <div className="sub">{t(`flagAction.${value}Hint`)}</div>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {teamFlagAction ? (
+              <p style={{ ...hint, margin: "6px 0 0" }}>
+                {t("safety.flagDefault", { action: teamFlagAction })}
+                {admin && rules.flag_action !== teamFlagAction ? (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="ms-link"
+                      disabled={teamDefault.isPending}
+                      onClick={() => teamDefault.mutate({ flagAction: rules.flag_action })}
+                    >
+                      {t("safety.flagMakeDefault")}
+                    </button>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+          </div>
+        )}
         <Rule label={t("safety.hiddenText")} note={t("safety.hiddenTextHint")}>
           <Switch checked disabled onChange={() => {}} ariaLabel={t("safety.hiddenText")} />
         </Rule>

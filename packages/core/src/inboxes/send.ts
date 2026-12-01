@@ -43,6 +43,8 @@ import { enqueueTeamWebhookEvents, type WebhookEnqueue } from "../webhooks.js";
 import { type InboxActor, isAgentActor, recordInboxActivity } from "./activity.js";
 import {
   addressKey,
+  FORWARD_WARNING_TAG,
+  FORWARD_WARNINGS,
   forwardedMessage,
   forwardSubject,
   headerValue,
@@ -2210,8 +2212,9 @@ export async function forwardToForwardTargets(
     .from(schema.teams)
     .where(eq(schema.teams.id, teamId));
   if (!billing) return null;
+  const warning = membership.warning ? FORWARD_WARNINGS[membership.warning] : null;
   const content = forwardedMessage(
-    { html: null, text: null },
+    { html: null, text: warning },
     {
       from: formatMailbox({ name: row.fromName || undefined, address: row.from }),
       date: row.createdAt,
@@ -2233,7 +2236,7 @@ export async function forwardToForwardTargets(
     to: targets,
     cc: [],
     bcc: [],
-    subject: forwardSubject(row.subject === "" ? null : row.subject),
+    subject: `${warning ? `${FORWARD_WARNING_TAG} ` : ""}${forwardSubject(row.subject === "" ? null : row.subject)}`,
     html: content.html,
     text: content.text,
     // ponytail: files past the cap or refused stay behind; the owner opens

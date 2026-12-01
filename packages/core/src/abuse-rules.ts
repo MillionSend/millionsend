@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { abuseRulesFile } from "@millionsend/config";
 import { z } from "zod";
 import { MEDIA_ISSUES } from "./abuse-judge/media.js";
-import { DEFAULT_ABUSE_RULES } from "./abuse-rules-defaults.js";
+import { DEFAULT_ABUSE_RULES, DEFAULT_INBOUND_PERSON_POLICY } from "./abuse-rules-defaults.js";
 import { CHECK_IDS } from "./email-insights.js";
 
 /**
@@ -48,6 +48,19 @@ const INBOUND_KEYS = {
   ],
   choice: ["category", "language"],
 };
+/**
+ * The inbound questions a people's inbox asks, where present: phishing and
+ * fraud. Prompt injection is left out, since a person, not an agent, reads it.
+ */
+export const PERSON_INBOUND_KEYS: readonly string[] = [
+  "is_phishing",
+  "credential_lure",
+  "unsafe_action",
+  "concealed",
+  "is_spam",
+  "category",
+  "language",
+];
 /** One question per shared-name field (SharedNameReview's), each a noul. */
 const NAME_FIELDS = ["username", "from_name", "label"];
 /**
@@ -69,7 +82,15 @@ export const abuseRulesSchema = z
         providerException: z.string(),
         reasonKeys: words,
       }),
-      inbound: z.strictObject({ ...questionSet, reasonKeys: words }),
+      inbound: z.strictObject({
+        ...questionSet,
+        /**
+         * The policy for a people's inbox, asked with PERSON_INBOUND_KEYS only.
+         * Defaulted: a rules file written before people's inboxes were screened must still load.
+         */
+        personPolicy: z.string().min(1).default(DEFAULT_INBOUND_PERSON_POLICY),
+        reasonKeys: words,
+      }),
       names: z.strictObject({
         policy: z.string().min(1),
         questions: z.record(z.string(), question),

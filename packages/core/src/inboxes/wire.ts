@@ -155,7 +155,13 @@ export function threadSummaryWire(
 export function screeningWire(
   m: Pick<
     MembershipRow,
-    "verdict" | "senderTrust" | "quarantineReason" | "reasons" | "injectionScore" | "phishingScore"
+    | "verdict"
+    | "senderTrust"
+    | "quarantineReason"
+    | "reasons"
+    | "injectionScore"
+    | "phishingScore"
+    | "warning"
   >,
   hidden: ReceivedHiddenText | null,
 ): ScreeningWire {
@@ -168,6 +174,7 @@ export function screeningWire(
     injection_score: m.injectionScore,
     phishing_score: m.phishingScore,
     hidden_text_removed: hiddenTextRemoved(hidden),
+    warning: m.warning,
   };
 }
 

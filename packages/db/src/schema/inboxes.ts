@@ -56,6 +56,21 @@ export const inboxQuarantineReasonEnum = pgEnum("inbox_quarantine_reason", [
   "virus",
   "unscreened",
   "screening_cap",
+  "risky_attachment",
+]);
+
+/**
+ * Why a people's inbox delivered a message the inbound judge flagged, with a
+ * warning instead of a hold (core inboxWarning reads it off the verdict).
+ */
+export const inboxWarningEnum = pgEnum("inbox_warning", [
+  "phishing",
+  "credential_lure",
+  "image_lure",
+  "payment_request",
+  "hidden_text",
+  "scam",
+  "malware",
 ]);
 
 export const inboxDraftTypeEnum = pgEnum("inbox_draft_type", ["standalone", "reply"]);
@@ -75,8 +90,10 @@ export interface InboxSafety {
   allowlist: string[];
   /** Owners besides the team members' login addresses. */
   owner_addresses: string[];
-  /** The inbound judge; always false for kind human. */
+  /** The inbound judge on mail from strangers: phishing and prompt injection for agents, phishing for people. */
   screening: boolean;
+  /** What a judge's flag does: hold the message, or (people's inboxes only) deliver it with a warning. */
+  flag_action: "warn" | "quarantine";
   /** Exposes extracted.code/link and codes/latest (secret MACs are recorded regardless). */
   extract_codes: boolean;
   send_policy: "reply_only" | "allowlist" | "open";
@@ -238,6 +255,8 @@ export const receivedEmailInboxes = pgTable(
     reasons: text("reasons").array().notNull().default([]),
     injectionScore: smallint("injection_score"),
     phishingScore: smallint("phishing_score"),
+    // Set when a flagged message was delivered with a warning instead of held.
+    warning: inboxWarningEnum("warning"),
     judge: jsonb("judge").$type<InboxJudgeRecord>(),
     // When agents could first see it.
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),

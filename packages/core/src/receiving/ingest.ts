@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { UnscannedAttachmentPolicy } from "@millionsend/config";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { and, eq, isNotNull } from "drizzle-orm";
@@ -74,6 +75,8 @@ export interface IngestDeps {
   scanVirus?: ((raw: Buffer) => Promise<VirusResult>) | undefined;
   /** A scan that could not run; the message is delivered by the other rules. */
   reportScanFailure?: ((reason: string) => void) | undefined;
+  /** UNSCANNED_ATTACHMENTS; absent reads as its default, hold_agents. */
+  unscannedPolicy?: UnscannedAttachmentPolicy | undefined;
   /** An inbound judge runs in the worker (ABUSE_JUDGE): without one, mail that would wait for it is delivered. */
   judgeAvailable?: boolean | undefined;
   enqueueScreening?:
@@ -559,6 +562,8 @@ async function admit(
     virus: row.virusVerdict,
     judgeAvailable: deps.judgeAvailable ?? false,
     forwardedContent: facts.forwardedContent,
+    riskyAttachment: p.attachments.some((a) => a.risky),
+    unscannedPolicy: deps.unscannedPolicy,
   });
   // A failed sender's spam opens a thread of its own, filed under Spam: in a
   // live thread it would sit in the inbox, and a forged reply quoting a known

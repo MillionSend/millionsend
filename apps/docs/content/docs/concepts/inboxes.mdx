@@ -28,7 +28,8 @@ kind sets the defaults of the inbox's [safety settings](#safety-settings):
 | Setting | Agent, own domain | Agent, shared domain | People, own domain | People, shared domain |
 | --- | --- | --- | --- | --- |
 | `accept_from` | `verified` | `verified` | `anyone` | `anyone` |
-| `screening` | on | on | off | off |
+| `screening` | on | on | on | on |
+| `flag_action` | `quarantine` | `quarantine` | the team's default (`warn`) | the team's default (`warn`) |
 | `extract_codes` | on | on | on | on |
 | `send_policy` | `reply_only` | `reply_only` | `open` | `reply_only` |
 | `require_approval` | off | off | off | off |
@@ -42,8 +43,11 @@ kind sets the defaults of the inbox's [safety settings](#safety-settings):
   conversation it starts becomes a draft that waits for a person. See
   [Agent safety](/concepts/agent-safety).
 - **`human`**, for people reading in the dashboard: everyone's mail is
-  delivered (a failed authentication lands in the `spam` folder), nothing is
-  screened, and replies carry no `Auto-Submitted` header.
+  delivered (a failed authentication lands in the `spam` folder), strangers'
+  mail is screened for phishing and a flagged message arrives with a warning
+  saying why (see
+  [People's inboxes](/concepts/agent-safety#peoples-inboxes)), and replies
+  carry no `Auto-Submitted` header.
 
 Mail carrying a virus is quarantined in every inbox, whatever its kind.
 
@@ -382,7 +386,8 @@ without invisible characters, and `html` exactly as received.
   "reasons": [],
   "injection_score": 3,
   "phishing_score": 1,
-  "hidden_text_removed": false
+  "hidden_text_removed": false,
+  "warning": null
 }
 ```
 
@@ -507,7 +512,8 @@ curl -X PATCH "https://api.millionsend.com/inboxes/{id}/safety" \
 | `accept_from` | Whose mail reaches the inbox: `anyone`; `verified`, senders whose domain vouches for the From address, plus owners, the allowlist and known threads; or `allowlist`, owners, the allowlist and known threads only. The rest is quarantined. |
 | `allowlist` | Up to 500 entries: `name@domain`, exact and as written, or `*@domain` for a domain and its subdomains. An entry counts only for mail whose domain vouches for it. On the shared domain it counts for incoming mail only. |
 | `owner_addresses` | Up to 50 more addresses treated as the inbox's owners, besides your team members' sign-in addresses. Ignored on the shared domain. |
-| `screening` | Score mail from outside senders for prompt injection and phishing (agent inboxes). |
+| `screening` | Screen mail from outside senders before it arrives: prompt injection and phishing on agent inboxes, phishing on people's inboxes. |
+| `flag_action` | What a flag does: `quarantine` holds the message; `warn` (people's inboxes only) delivers it marked `suspicious`, with `screening.warning` saying why. |
 | `extract_codes` | Pull verification codes and sign-in links out of mail (`extracted.code`, `extracted.link`, `codes/latest`). |
 | `send_policy` | `reply_only`; `allowlist`, which adds new conversations with owners and the allowlist (not on the shared domain); or `open`, anyone, once the team is past its first sends, and on the shared domain only where it may start conversations. |
 | `require_approval` | Every send from the inbox waits for a person. |
@@ -517,7 +523,7 @@ curl -X PATCH "https://api.millionsend.com/inboxes/{id}/safety" \
 
 A setting that breaks a rule answers `422` with the reason: `send_policy`
 `allowlist` on the shared domain, `open` on a shared address that may only
-reply or for a team still new to sending, `screening` on a `human` inbox, or
+reply or for a team still new to sending, `flag_action` `warn` on an `agent` inbox, or
 a `forward_to` address that is neither a member's nor an owner address. An
 inbox-scoped key can't change these settings (`403 restricted_api_key`), the
 MCP server has no tool for them, and in the dashboard only owners and admins

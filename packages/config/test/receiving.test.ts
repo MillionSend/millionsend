@@ -6,6 +6,7 @@ import {
   receivingEnabled,
   receivingMxHost,
   sharedInboxDomain,
+  unscannedAttachmentPolicy,
 } from "../src/env.js";
 
 function fakeEnv(overrides: Record<string, string | boolean>): Env {
@@ -109,4 +110,11 @@ describe("the shared inbox domain", () => {
       ),
     ).not.toThrow();
   });
+});
+
+it("holds risky unscanned attachments in agent inboxes unless told otherwise", () => {
+  expect(unscannedAttachmentPolicy(fakeEnv({}))).toBe("hold_agents");
+  // Under SKIP_ENV_VALIDATION an empty value arrives as "".
+  expect(unscannedAttachmentPolicy(fakeEnv({ UNSCANNED_ATTACHMENTS: "" }))).toBe("hold_agents");
+  expect(unscannedAttachmentPolicy(fakeEnv({ UNSCANNED_ATTACHMENTS: "deliver" }))).toBe("deliver");
 });

@@ -78,6 +78,12 @@ export const WAITS_PER_TEAM_PER_PROCESS = 20;
 export const WAITS_PER_PROCESS = 200;
 export const INBOUND_QUARANTINE_SCORE = 80;
 export const INBOUND_JUDGE_PER_INBOX_DAILY = 200;
+/**
+ * The part of the team's and the instance's daily inbound judge caps that
+ * people's inboxes may spend. The rest is kept for agent inboxes, which hold
+ * everything over the cap: people's mail must never starve them.
+ */
+export const HUMAN_JUDGE_SHARE = 0.5;
 export const CLAMAV_TIMEOUT_MS = 30_000;
 export const CLAMAV_MAX_BYTES = MAX_RECEIVED_MESSAGE_BYTES;
 /** to + cc + bcc of one reply, forward or draft (Resend's limit). */

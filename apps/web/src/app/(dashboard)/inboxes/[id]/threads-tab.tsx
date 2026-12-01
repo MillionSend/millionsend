@@ -28,6 +28,7 @@ import { BtnSpinner, Spinner } from "@/components/spinner";
 import { StatusBadge, StatusDot } from "@/components/status-badge";
 import { toast } from "@/components/toast";
 import { Tooltip } from "@/components/tooltip";
+import { WarnCard } from "@/components/warn-card";
 import { authenticatedSender } from "@/lib/auth-result";
 import { isForwardSubject } from "@/lib/email-preview";
 import { addrSpec, formatBytes, formatRelative, mailDomain, senderName } from "@/lib/format";
@@ -698,6 +699,8 @@ export function MessageCard({
         <p style={{ margin: "10px 0 0", fontSize: 13, color: "var(--ms-muted)" }}>
           {t("message.screening")}
         </p>
+      ) : inbound && message.screening.warning ? (
+        <WarnCard>{t(`warning.${message.screening.warning}`)}</WarnCard>
       ) : null}
       {/* Held mail keeps its text, whole: it is read to decide on a release. */}
       {message.html && !held ? (

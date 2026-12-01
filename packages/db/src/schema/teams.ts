@@ -51,6 +51,9 @@ export const suspensionReasonEnum = pgEnum("suspension_reason", [
   "review",
 ]);
 
+/** What the inbound judge's flag does in a people's inbox: InboxSafety.flag_action. */
+export const inboxFlagActionEnum = pgEnum("inbox_flag_action", ["warn", "quarantine"]);
+
 export const teams = pgTable(
   "teams",
   {
@@ -127,6 +130,8 @@ export const teams = pgTable(
     suspendedAt: timestamp("suspended_at", { withTimezone: true }),
     suspensionReason: suspensionReasonEnum("suspension_reason"),
     suspensionNote: text("suspension_note"),
+    // What a new people's inbox's safety.flag_action starts as.
+    inboxFlagAction: inboxFlagActionEnum("inbox_flag_action").notNull().default("warn"),
     // Operator override: none of the team's domains warm up.
     warmupTrustedAt: timestamp("warmup_trusted_at", { withTimezone: true }),
     // When the operator was alerted to the team's send burst: once per team.

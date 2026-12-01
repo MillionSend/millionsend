@@ -84,8 +84,8 @@ remaining deltas are deliberate and loud:
   mail only at its inboxes' addresses unless its catch-all is on
   (`receiving_catch_all`, a paid feature on Cloud); other addresses are
   refused during the SMTP session. Received mail gains extension fields
-  (`screening`, `spam_verdict`, `virus_verdict`, `extracted_text`,
-  `extracted` and more), `text` comes without invisible characters, and
+  (`screening`, `spam_verdict`, `virus_verdict`, where `null` means not
+  scanned, `extracted_text`, `extracted` and more), `text` comes without invisible characters, and
   infected mail is held, with its downloads answering `410 email_blocked`.
   MillionSend adds long-polling (`?wait=`), server-side
   `POST /emails/receiving/{id}/reply` and `/forward`, and
