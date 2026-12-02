@@ -19,7 +19,7 @@ export const MAIL_PREFERENCE_GROUPS = [
   {
     group: "broadcasts",
     cloudOnly: false,
-    keys: ["broadcast.sent", "broadcast.held_quota", "broadcast.held"],
+    keys: ["broadcast.sent", "broadcast.held_quota", "broadcast.held", "advice.use_broadcasts"],
   },
   { group: "sending", cloudOnly: false, keys: ["quota", "deliverability"] },
   {

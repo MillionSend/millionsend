@@ -31,6 +31,7 @@ export const ACCOUNT_MAIL_KINDS = [
   "broadcast.sending",
   "broadcast.held_quota",
   "broadcast.held",
+  "advice.use_broadcasts",
   "quota.warning",
   "quota.reached",
   "quota.paused",

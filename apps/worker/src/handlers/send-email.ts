@@ -62,7 +62,7 @@ import {
 } from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
-import { type EmailSendPriority, emailSendPriority } from "@millionsend/queue";
+import { EMAIL_SEND_PRIORITY, type EmailSendPriority, emailSendPriority } from "@millionsend/queue";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { createTransport } from "nodemailer";
 import * as mimeFuncs from "nodemailer/lib/mime-funcs";
@@ -738,7 +738,7 @@ async function sendQueued(
     await deps.reschedule?.(
       email.id,
       new Date(Date.now() + SHARED_PAUSED_RETRY_MS),
-      emailSendPriority(email),
+      EMAIL_SEND_PRIORITY.bulk,
     );
     return "deferred";
   }
@@ -758,7 +758,7 @@ async function sendQueued(
       // wake-up, not at a slot hours away. An upgrade cannot wake it sooner,
       // since the queue keeps one waiting job per email.
       const wake = Math.min(slot.getTime(), Date.now() + FREE_BURST_WINDOW_MS);
-      await deps.reschedule?.(email.id, new Date(wake), emailSendPriority(email));
+      await deps.reschedule?.(email.id, new Date(wake), EMAIL_SEND_PRIORITY.bulk);
       return "deferred";
     }
   }
@@ -817,6 +817,7 @@ async function sendQueued(
   let screened: { id: string; unjudged: boolean } | null = null;
   let probation = false;
   let afterSend = false;
+  let templateKey: string | undefined;
   let media: SendMedia | null = null;
   if (deps.monitor && !systemMail && !onboarding) {
     // Read once for the linkage check and the gate.
@@ -856,7 +857,8 @@ async function sendQueued(
       now: new Date(),
     });
     if (gate.action === "wait") {
-      if (gate.until) await deps.reschedule?.(email.id, gate.until, emailSendPriority(email));
+      // Re-checks queue at the bulk priority so they never outrank fresh mail.
+      if (gate.until) await deps.reschedule?.(email.id, gate.until, EMAIL_SEND_PRIORITY.bulk);
       return "deferred";
     }
     if (gate.action === "park") {
@@ -874,6 +876,7 @@ async function sendQueued(
     screened = gate.sample;
     probation = gate.probation === true;
     afterSend = gate.afterSend === true;
+    templateKey = gate.contentKey;
   }
 
   // App-layer engagement tracking: when the domain has click or open tracking
@@ -1309,7 +1312,7 @@ async function sendQueued(
           emailId: email.id,
           broadcastId: email.broadcastId,
           kind: email.broadcastId ? "broadcast_copy" : "destination",
-          novelty: true,
+          afterSend: true,
           now,
         });
       } else {
@@ -1320,6 +1323,7 @@ async function sendQueued(
           emailId: email.id,
           broadcast: email.broadcastId !== null,
           probation,
+          contentKey: templateKey,
           anomalies:
             (insights?.checks.filter(
               (c) => c.status === "fail" && abuseRules().keys.anomalyChecks.includes(c.id),

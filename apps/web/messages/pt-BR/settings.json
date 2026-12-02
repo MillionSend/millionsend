@@ -545,6 +545,10 @@
         "label": "Transmissão atrasada",
         "note": "Uma transmissão aguarda para sair e é retomada automaticamente."
       },
+      "advice_use_broadcasts": {
+        "label": "Newsletter enviada pela API",
+        "note": "Uma vez, quando uma equipe envia e-mails com cara de campanha pela API em vez de por uma transmissão."
+      },
       "quota": {
         "label": "Cota de envio",
         "note": "Ao se aproximar, atingir e passar do limite do plano."

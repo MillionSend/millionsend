@@ -545,6 +545,10 @@
         "label": "Broadcast delayed",
         "note": "A broadcast is waiting to send and resumes on its own."
       },
+      "advice_use_broadcasts": {
+        "label": "Newsletter sent through the API",
+        "note": "Once, when a team sends campaign-like mail through the API instead of as a broadcast."
+      },
       "quota": {
         "label": "Sending quota",
         "note": "Nearing, reaching and running past your plan's cap."

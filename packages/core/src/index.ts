@@ -285,6 +285,7 @@ export {
   warmupPastHorizon,
 } from "./broadcast-pacing.js";
 export type { FingerprintMessage } from "./campaign-fingerprints.js";
+export { contentKey } from "./campaign-fingerprints.js";
 export {
   type FingerprintSources,
   forgetAbuseRecords,
@@ -422,6 +423,7 @@ export {
   isDisposableDomain,
   refreshDisposableDomains,
 } from "./disposable-domains.js";
+export { BROADCASTS_DOCS_URL } from "./docs-links.js";
 export {
   createDomainAgeResolver,
   DomainAgeRetryableError,
@@ -802,6 +804,8 @@ export {
   destinationStanding,
   destinationVerdictParks,
   judgeAfterSend,
+  KEY_CLEAN_VERDICTS,
+  KEY_REUSE_MS,
   keepsOperatorClearance,
   LINK_AGE_LOOKUPS_PER_VERDICT,
   linkDomainsAged,
@@ -854,7 +858,13 @@ export {
   segmentFilterSchema,
   segmentWhere,
 } from "./segment-filter.js";
-export { claimSendBursts, type SendBurst } from "./send-bursts.js";
+export {
+  type BroadcastLikeTeam,
+  claimSendBursts,
+  findBroadcastLikeTeams,
+  type SendBurst,
+  USE_BROADCASTS_KIND,
+} from "./send-bursts.js";
 export {
   formatMailbox,
   type Mailbox,
@@ -1248,5 +1258,6 @@ export * from "./receiving/spam.js";
 export * from "./receiving/trust.js";
 export * from "./receiving/verification.js";
 export * from "./receiving/wait.js";
+export { FLOOD_SENDS_PER_MINUTE, noteTransactionalSends } from "./send-flood.js";
 export * from "./slug.js";
 export { linksDisabled } from "./team-standing.js";

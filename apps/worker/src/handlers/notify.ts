@@ -3,6 +3,7 @@ import {
   type AccountMailKind,
   accountLocale,
   accountMailPhrase,
+  BROADCASTS_DOCS_URL,
   buildAccountMail,
   CANCEL_REMINDER_DAYS,
   claimNewAccountAlerts,
@@ -14,6 +15,7 @@ import {
   effectivePlan,
   enqueueTeamWebhookDeliveries,
   fetchDeliverabilityHealth,
+  findBroadcastLikeTeams,
   formatMailAge,
   formatMailDate,
   formatMailDateTime,
@@ -42,6 +44,7 @@ import {
   resultRows,
   type SystemMailKind,
   teamQuota,
+  USE_BROADCASTS_KIND,
   utcDay,
   WARN_BOUNCE_RATE,
   WARN_COMPLAINT_RATE,
@@ -1120,6 +1123,29 @@ export async function sweepNotifications(db: Db, deps: NotifyDeps): Promise<{ se
         );
       }
     });
+  }
+
+  for (const t of await findBroadcastLikeTeams(db, now)) {
+    if (
+      !(await claimNotification(db, {
+        teamId: t.teamId,
+        kind: USE_BROADCASTS_KIND,
+        periodKey: "once",
+      }))
+    ) {
+      continue;
+    }
+    await attempt(t.teamId, "advice.use_broadcasts", "mail", () =>
+      mailOwners(
+        t.teamId,
+        "advice.use_broadcasts",
+        account("advice.use_broadcasts", "/broadcasts", (locale) => ({
+          team: t.name,
+          count: t.apiEmails.toLocaleString(locale),
+          docs: BROADCASTS_DOCS_URL,
+        })),
+      ),
+    );
   }
 
   if (deps.isCloud) {

@@ -140,6 +140,9 @@ export const monitorSamples = pgTable(
     // What screening could not clear in the message's images and files
     // (core MEDIA_ISSUES), which can park the mail waiting on this verdict.
     mediaIssues: jsonb("media_issues").$type<string[]>(),
+    // The screened message's template (core contentKey): later copies of it
+    // go out on this verdict instead of each being judged.
+    contentKey: text("content_key"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     judgedAt: timestamp("judged_at", { withTimezone: true }),
   },
@@ -150,6 +153,9 @@ export const monitorSamples = pgTable(
     index("monitor_samples_team_pending_screening_idx")
       .on(t.teamId)
       .where(sql`${t.status} = 'pending' and ${t.screening}`),
+    index("monitor_samples_team_content_idx")
+      .on(t.teamId, t.contentKey, t.createdAt)
+      .where(sql`${t.contentKey} is not null`),
     // The instance-wide daily cap and the retention prune count by age alone.
     index("monitor_samples_created_idx").on(t.createdAt),
     // The set-null foreign keys fire on every email and broadcast delete.

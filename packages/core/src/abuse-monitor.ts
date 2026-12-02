@@ -506,8 +506,11 @@ const dayStart = (now: Date) => new Date(`${utcDay(now)}T00:00:00Z`);
  * Write the pending sample and hand it to the judge queue, unless a daily
  * cap says no. Only after-send draws count toward the caps, and only they
  * meet them: mail waiting on a verdict before SES is never let through
- * unjudged by a cap. The team cap also spares an after-send draw of mail to
- * a destination still in its probation (`novelty`); the instance cap spares
+ * unjudged by a cap. An after-send draw of mail to a destination still in
+ * its probation (`novelty`) gets twice the team cap, so ordinary draws cannot
+ * crowd it out and a high-volume team cannot draw every copy; mail screening
+ * let out on another email's verdict (`afterSend`) meets no team cap, so a
+ * hold verdict on it stops the next one; the instance cap spares
  * the first-sends, anomaly and agent first-contact kinds, the ones worth the
  * most.
  */
@@ -523,20 +526,24 @@ export async function recordMonitorSample(
     now: Date;
     /** Mail waits on this verdict before SES: no cap applies. */
     screening?: boolean | undefined;
-    /** Mail to a destination cleared within its probation: no team cap applies. */
+    /** Mail to a destination cleared within its probation: twice the team cap applies. */
     novelty?: boolean | undefined;
+    /** Mail screening let out on another email's verdict: no team cap applies. */
+    afterSend?: boolean | undefined;
     /** The new destinations screening keys the sample by until the judge writes its own. */
     destinations?: string[] | undefined;
+    /** The screened message's template (contentKey). */
+    contentKey?: string | undefined;
   },
 ): Promise<string | null> {
   if (!input.screening) {
     const drawn = and(gte(ms.createdAt, dayStart(input.now)), eq(ms.screening, false));
-    if (!input.novelty) {
+    if (!input.afterSend) {
       const [team] = await db
         .select({ n: sql<number>`count(*)::int` })
         .from(ms)
         .where(and(eq(ms.teamId, input.teamId), drawn));
-      if ((team?.n ?? 0) >= s.teamDailyCap) return null;
+      if ((team?.n ?? 0) >= s.teamDailyCap * (input.novelty ? 2 : 1)) return null;
     }
     if (
       input.kind !== "first_sends" &&
@@ -556,6 +563,7 @@ export async function recordMonitorSample(
       kind: input.kind,
       screening: input.screening ?? false,
       destinations: input.destinations,
+      contentKey: input.contentKey,
       createdAt: input.now,
     })
     .returning({ id: ms.id });
@@ -570,6 +578,9 @@ export async function recordMonitorSample(
   });
   return sample.id;
 }
+
+/** The longest a template sent on earlier verdicts goes without an after-send draw. */
+const KEY_FLOOR_MS = 10 * 60_000;
 
 /**
  * The hook behind every accepted transactional send: count it, draw, and
@@ -587,6 +598,8 @@ export async function sampleAcceptedEmail(
     anomalies: number;
     /** It carries a destination cleared within its probation. */
     probation?: boolean | undefined;
+    /** It went out on its template's verdicts (screening contentKey): the draw is keyed too. */
+    contentKey?: string | undefined;
     now?: Date;
   },
 ): Promise<{ sampleId: string | null; decision: RateDecision | null }> {
@@ -598,22 +611,48 @@ export async function sampleAcceptedEmail(
     anomalies: input.anomalies,
   });
   const probation = input.probation === true && decision.tier !== "exempt";
-  if (
-    !probation &&
-    (decision.rate <= 0 ||
-      samplingFraction(deps.samplingKey, `${input.teamId}:${input.emailId}`) >= decision.rate)
-  ) {
-    return { sampleId: null, decision };
-  }
-  const sampleId = await recordMonitorSample(db, deps, s, {
+  const drawn =
+    probation ||
+    (decision.rate > 0 &&
+      samplingFraction(deps.samplingKey, `${input.teamId}:${input.emailId}`) < decision.rate);
+  const sampleId = drawn
+    ? await recordMonitorSample(db, deps, s, {
+        teamId: input.teamId,
+        emailId: input.emailId,
+        broadcastId: null,
+        kind: probation ? "destination" : decision.kind,
+        now,
+        novelty: probation,
+        contentKey: input.contentKey,
+      })
+    : null;
+  if (sampleId || !input.contentKey || decision.tier === "exempt") return { sampleId, decision };
+  // A template sent on earlier verdicts is still drawn every KEY_FLOOR_MS,
+  // past the rate and the team cap, so a swap behind it meets a verdict
+  // within minutes all day.
+  const [recent] = await db
+    .select({ id: ms.id })
+    .from(ms)
+    .where(
+      and(
+        eq(ms.teamId, input.teamId),
+        eq(ms.contentKey, input.contentKey),
+        eq(ms.screening, false),
+        gte(ms.createdAt, new Date(now.getTime() - KEY_FLOOR_MS)),
+      ),
+    )
+    .limit(1);
+  if (recent) return { sampleId: null, decision };
+  const floor = await recordMonitorSample(db, deps, s, {
     teamId: input.teamId,
     emailId: input.emailId,
     broadcastId: null,
-    kind: probation ? "destination" : decision.kind,
+    kind: decision.kind,
     now,
-    novelty: probation,
+    afterSend: true,
+    contentKey: input.contentKey,
   });
-  return { sampleId, decision };
+  return { sampleId: floor, decision };
 }
 
 /**

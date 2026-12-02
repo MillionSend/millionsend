@@ -76,7 +76,10 @@ export type JobName = keyof JobPayloads;
  * Fetch order inside the email.send queue: pg-boss serves the higher priority
  * first, then the older job. A transactional email (API, SMTP relay,
  * onboarding) must never wait behind a broadcast fan-out or a quota drain of
- * one, so bulk mail enqueues at 0 and transactional at 1.
+ * one, so bulk mail enqueues at 0 and transactional at 1. The bulk tier also
+ * holds a team's transactional mail past its per-minute share (core
+ * send-flood) and every re-check a send schedules for itself; the worker
+ * keeps lanes that serve only this tier, so it moves under any load above it.
  */
 export const EMAIL_SEND_PRIORITY = { transactional: 1, bulk: 0 } as const;
 export type EmailSendPriority = (typeof EMAIL_SEND_PRIORITY)[keyof typeof EMAIL_SEND_PRIORITY];
@@ -585,6 +588,8 @@ export class Queue {
        * in-memory limiter.
        */
       groupConcurrency?: number;
+      /** Take only jobs at or below this priority (a lane reserved for the bottom tier). */
+      maxPriority?: number;
     } = {},
   ): Promise<void> {
     await this.#ensureQueue(name, JOB_QUEUE_POLICY);
@@ -600,6 +605,7 @@ export class Queue {
           : {}),
         notifyPollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2,
         ...(opts.groupConcurrency !== undefined ? { groupConcurrency: opts.groupConcurrency } : {}),
+        ...(opts.maxPriority !== undefined ? { maxPriority: opts.maxPriority } : {}),
       },
       (jobs: { data: JobPayloads[N]; signal: AbortSignal }[]) => this.#run(name, handler, jobs),
     );

@@ -70,6 +70,7 @@ import {
   newDomainLimitFullMessage,
   newDomainLimitPlanCap,
   newDomainLimitStatus,
+  noteTransactionalSends,
   numericPropertyValue,
   PACING_HORIZON_MAX_RETENTION_DAYS,
   PLAN_CONTACT_LIMIT,
@@ -264,7 +265,10 @@ export interface ApiDeps {
    * Hands an accepted email to the send queue. REQUIRED: accepting mail
    * without a producer would strand it in "queued" forever.
    */
-  enqueueEmailSend: (emailId: string, opts?: { startAfter?: Date }) => Promise<void>;
+  enqueueEmailSend: (
+    emailId: string,
+    opts?: { startAfter?: Date; bulk?: boolean },
+  ) => Promise<void>;
   /**
    * Hands a scheduled broadcast to the fan-out queue. Optional: without it a
    * send still commits (status scheduled) and the broadcasts.reconcile sweep
@@ -4435,11 +4439,12 @@ export function createApi(deps: ApiDeps): OpenAPIHono<Env> {
       });
       for (const item of accepted) {
         if (item.parked) continue;
+        const bulk = noteTransactionalSends(auth.teamId);
         try {
-          await deps.enqueueEmailSend(
-            item.id,
-            item.startAfter ? { startAfter: item.startAfter } : {},
-          );
+          await deps.enqueueEmailSend(item.id, {
+            ...(item.startAfter ? { startAfter: item.startAfter } : {}),
+            ...(bulk ? { bulk } : {}),
+          });
         } catch (err) {
           console.error("batch email.send enqueue failed; reconcile sweep will recover", err);
         }

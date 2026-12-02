@@ -1,5 +1,5 @@
 import type { CampaignFingerprintKind } from "@millionsend/db/schema";
-import { decodeEntities, stripHiddenElements } from "./abuse-judge/body.js";
+import { decodeEntities, extractImageRefs, stripHiddenElements } from "./abuse-judge/body.js";
 import { abuseRules, DEFAULT_ABUSE_RULES, fromAbuseRules } from "./abuse-rules.js";
 import { stripInvisible } from "./customer-text.js";
 import { extractAnchors, visibleText } from "./email-insights.js";
@@ -317,4 +317,95 @@ export function fingerprintsMatch(mine: Fingerprint, stored: Fingerprint): boole
     default:
       return stored.kind === mine.kind && stored.value === mine.value;
   }
+}
+
+/** The first greeting and the one or two words after it, where a merge field puts a name. */
+const GREETING_NAME =
+  /\b(?:ola|oi|hi|hello|hey|dear|hola|bonjour|prezad[oa]s?|car[oa]s?|querid[oa]s?|bom dia|boa tarde|boa noite)\b[\s,!]+\p{L}+(?:\s+\p{L}+)?/u;
+const ADDRESS_IN_TEXT = /[^\s<>"'()]+@[^\s<>"'()]+\.[a-z]{2,}/gi;
+/** A display name short enough to be a merge field: one or two name-length words. */
+const NAME_FIELD = /^\p{L}{2,20}(?: \p{L}{2,20})?$/u;
+
+export interface ContentKeyMessage extends FingerprintMessage {
+  replyTo: readonly string[] | null;
+  /** Its To recipients: a lone recipient's short display name is masked out as a merge field. */
+  to: readonly string[];
+  /** Every destination screening resolved for it (screening teamDestinationStanding `all`). */
+  destinations: readonly string[];
+  attachments: number;
+}
+
+/**
+ * One key for every copy of a template a team sends: the sender, Reply-To,
+ * subject, every word the judge reads (the preheader, the visible body, the
+ * text the stripper hides, the text part), every destination screening
+ * resolves (redirect targets, form actions, links in files), the images it
+ * shows, the phone numbers and addresses it names, and how many files it
+ * carries. Numbers in the words are dropped (order and invoice numbers
+ * differ per copy), and so are the name after the first greeting and, for a
+ * single recipient, the first whole-word match of a one- or two-word display
+ * name (merge fields). What a lure would swap — a destination, an image, a
+ * phone number, an address to pay or write to, a sender, any other word —
+ * stays in the key, so a switch is a new key.
+ */
+export function contentKey(message: ContentKeyMessage): string {
+  const own = new Set<string>();
+  let name: string[] | null = null;
+  for (const recipient of message.to) {
+    const mailbox = parseMailbox(recipient);
+    if (mailbox) own.add(mailbox.address.toLowerCase());
+    const folded = fold(mailbox?.name ?? "")
+      .trim()
+      .replace(/\s+/g, " ");
+    if (message.to.length === 1 && NAME_FIELD.test(folded)) name = folded.split(" ");
+  }
+  const words = (text: string) => {
+    const tokens = fold(text)
+      .replace(URL_IN_TEXT, " ")
+      .replace(ADDRESS_IN_TEXT, " ")
+      .replace(GREETING_NAME, " ")
+      .split(/[^\p{L}]+/u)
+      .filter((word) => word.length > 0);
+    if (name) {
+      const at = tokens.findIndex((_, i) => name?.every((word, j) => tokens[i + j] === word));
+      if (at >= 0) tokens.splice(at, name.length);
+    }
+    return tokens.join(" ");
+  };
+  // The body the judge reads (readBody): a blank HTML part means the text part.
+  const html = message.html?.trim() ? message.html : null;
+  const stripped = html === null ? null : stripHiddenElements(html);
+  const shown =
+    stripped === null ? (message.text ?? "") : decodeEntities(visibleText(stripped.html));
+  const preview = stripped ? decodeEntities(stripped.preview) : "";
+  const hidden = stripped ? decodeEntities(stripped.hidden) : "";
+  const textPart = stripped ? (message.text ?? "") : "";
+  const images =
+    html === null
+      ? []
+      : extractImageRefs(html).map((ref) =>
+          /^https?:/i.test(ref.src) ? ref.src.toLowerCase() : ref.src,
+        );
+  const everything = `${message.subject}\n${preview}\n${shown}\n${hidden}\n${message.text ?? ""}`;
+  const addresses = new Set(
+    (everything.match(ADDRESS_IN_TEXT) ?? [])
+      .map((address) => address.toLowerCase())
+      .filter((address) => !own.has(address)),
+  );
+  return sha256Hex(
+    JSON.stringify([
+      fold(message.from).trim(),
+      [...(message.replyTo ?? [])].map((r) => fold(r).trim()).sort(),
+      words(message.subject),
+      words(preview),
+      words(shown),
+      words(hidden),
+      words(textPart),
+      [...message.destinations].sort(),
+      [...new Set(images)].sort(),
+      phoneKeys(everything).sort(),
+      [...addresses].sort(),
+      message.attachments,
+    ]),
+  );
 }

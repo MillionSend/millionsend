@@ -392,6 +392,7 @@ describe("the gate's read of the team", () => {
         domainId: null,
         broadcastId: null,
         from: "T <hi@read-once.dev>",
+        subject: "Hello",
         to: ["r@example.org"],
         cc: null,
         bcc: null,
@@ -559,8 +560,9 @@ describe("mail that reaches only its own team", () => {
       inboxId: null,
       threadId: null,
       screenReleasedAt: null,
+      subject: "s",
     };
-    await db.insert(schema.emails).values({ ...email, subject: "s", latestStatus: "queued" });
+    await db.insert(schema.emails).values({ ...email, latestStatus: "queued" });
     await db.insert(schema.monitorSamples).values({
       teamId,
       emailId: email.id,

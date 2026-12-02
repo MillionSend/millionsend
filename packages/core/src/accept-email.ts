@@ -23,6 +23,7 @@ import { admitNewAccount, releaseNewAccount } from "./new-account-limit.js";
 import { monthlyCapacity, type QuotaTeamRow, type TeamQuota, teamQuota } from "./plans.js";
 import { quotaChargeAt, releaseQuota, reserveQuota } from "./quota.js";
 import { type UndeliverableReason, undeliverableRecipients } from "./recipient-domains.js";
+import { noteTransactionalSends } from "./send-flood.js";
 import { parseSingleSender } from "./sender-address.js";
 import { extractAddrSpec, findSuppressed, normalizeAddress } from "./suppressions.js";
 import { type SendRefusal, sendRefusal } from "./team-standing.js";
@@ -86,7 +87,11 @@ export interface AcceptEmailDeps {
   keyring: Keyring;
   /** Cloud enforces plan quotas; self-host sends without caps. */
   isCloud: boolean;
-  enqueueEmailSend: (emailId: string, opts?: { startAfter?: Date }) => Promise<void>;
+  /** `bulk`: enqueue at the bulk priority (the team is past its per-minute share, send-flood). */
+  enqueueEmailSend: (
+    emailId: string,
+    opts?: { startAfter?: Date; bulk?: boolean },
+  ) => Promise<void>;
   /** Thread-token keys: a send from an inbox address resolves its thread through them. */
   inboxKeys?: InboxKeys | undefined;
   /** SHARED_INBOX_DOMAIN: its addresses send only from their own inbox, under the shared domain's rules. */
@@ -862,10 +867,11 @@ export async function acceptEmail(
   // after its own commit — the insert here is not yet durable.
   if (!opts.tx && !accepted.parked) {
     try {
-      await deps.enqueueEmailSend(
-        accepted.id,
-        payload.scheduledAt ? { startAfter: payload.scheduledAt } : {},
-      );
+      const bulk = auth.billing !== "uncapped" && noteTransactionalSends(auth.teamId);
+      await deps.enqueueEmailSend(accepted.id, {
+        ...(payload.scheduledAt ? { startAfter: payload.scheduledAt } : {}),
+        ...(bulk ? { bulk } : {}),
+      });
     } catch (err) {
       console.error("email.send enqueue failed; reconcile sweep will recover", err);
     }
