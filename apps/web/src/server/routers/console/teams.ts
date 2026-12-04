@@ -644,7 +644,7 @@ export const consoleTeamsRouter = router({
       }
       if (input.notify) {
         await mailTeamOwners(ctx.db, team, "team.sending_pause_lifted", "/metrics", (locale) => ({
-          limit: formatMailPercent(locale, PAUSE_BOUNCE_RATE),
+          limit: formatMailPercent(locale, team.bouncePauseRate ?? PAUSE_BOUNCE_RATE),
           waiting:
             lifted.parked > 0
               ? accountMailPhrase({ locale, kind: "team.sending_pause_lifted", key: "waiting" })

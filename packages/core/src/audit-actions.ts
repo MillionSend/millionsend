@@ -71,6 +71,8 @@ export const AUDIT_ACTIONS = [
   // An operator's bypass of a team's new-account limit; the instance's rows too.
   "monitor.limit_bypassed",
   "monitor.limit_bypass_revoked",
+  // An operator's own hard-bounce pause line for a team; the instance's rows too.
+  "monitor.bounce_pause_rate_set",
   "monitor.broadcasts_paused",
   "monitor.broadcasts_resumed",
   "warmup.trust_granted",

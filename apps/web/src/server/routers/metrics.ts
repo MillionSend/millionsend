@@ -8,7 +8,6 @@ import {
   fetchContentFactors,
   fetchDeliverabilityHealth,
   MIN_OUTCOME_SENDS,
-  PAUSE_BOUNCE_RATE,
   PAUSE_COMPLAINT_RATE,
   utcDay,
   WARN_BOUNCE_RATE,
@@ -203,7 +202,7 @@ export const metricsRouter = router({
       thresholds: {
         warnBounce: WARN_BOUNCE_RATE,
         warnComplaint: WARN_COMPLAINT_RATE,
-        pauseBounce: PAUSE_BOUNCE_RATE,
+        pauseBounce: health.pauseBounceRate,
         pauseComplaint: PAUSE_COMPLAINT_RATE,
       },
     };

@@ -11,9 +11,13 @@ import {
   MIN_GUARDRAIL_VOLUME,
   MIN_PAUSE_COMPLAINTS,
   MIN_PAUSE_HARD_BOUNCES,
+  PAUSE_BOUNCE_RATE,
+  PAUSE_COMPLAINT_RATE,
   PAUSE_WINDOW_DAYS,
   pauseLiftRefusal,
   THROTTLED_BROADCAST_RATE_PER_SECOND,
+  WARN_BOUNCE_RATE,
+  WARN_COMPLAINT_RATE,
   type WindowCounts,
 } from "../src/deliverability.js";
 import { DAY_MS, utcDay } from "../src/utc-day.js";
@@ -50,7 +54,13 @@ describe("evaluateDeliverability", () => {
     const r = evaluateDeliverability(today(10_000, 400));
     expect(r.status).toBe("warning");
     expect(r.reasons).toEqual([
-      { metric: "bounce", rate: 0.04, tier: "warning", windowDays: GUARDRAIL_WINDOW_DAYS },
+      {
+        metric: "bounce",
+        rate: 0.04,
+        tier: "warning",
+        limit: WARN_BOUNCE_RATE,
+        windowDays: GUARDRAIL_WINDOW_DAYS,
+      },
     ]);
   });
 
@@ -59,7 +69,13 @@ describe("evaluateDeliverability", () => {
     const r = evaluateDeliverability(today(10_000, 500));
     expect(r.status).toBe("paused");
     expect(r.reasons).toEqual([
-      { metric: "bounce", rate: 0.05, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
+      {
+        metric: "bounce",
+        rate: 0.05,
+        tier: "paused",
+        limit: PAUSE_BOUNCE_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
     ]);
   });
 
@@ -67,8 +83,20 @@ describe("evaluateDeliverability", () => {
     const r = evaluateDeliverability(today(10_000, 600, 20));
     expect(r.status).toBe("paused");
     expect(r.reasons).toEqual([
-      { metric: "bounce", rate: 0.06, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
-      { metric: "complaint", rate: 0.002, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
+      {
+        metric: "bounce",
+        rate: 0.06,
+        tier: "paused",
+        limit: PAUSE_BOUNCE_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
+      {
+        metric: "complaint",
+        rate: 0.002,
+        tier: "paused",
+        limit: PAUSE_COMPLAINT_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
     ]);
   });
 
@@ -84,8 +112,20 @@ describe("evaluateDeliverability", () => {
     const r = evaluateDeliverability(today(10_000, 600, 5));
     expect(r.status).toBe("paused");
     expect(r.reasons).toEqual([
-      { metric: "bounce", rate: 0.06, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
-      { metric: "complaint", rate: 0.0005, tier: "warning", windowDays: GUARDRAIL_WINDOW_DAYS },
+      {
+        metric: "bounce",
+        rate: 0.06,
+        tier: "paused",
+        limit: PAUSE_BOUNCE_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
+      {
+        metric: "complaint",
+        rate: 0.0005,
+        tier: "warning",
+        limit: WARN_COMPLAINT_RATE,
+        windowDays: GUARDRAIL_WINDOW_DAYS,
+      },
     ]);
   });
 
@@ -100,7 +140,13 @@ describe("evaluateDeliverability", () => {
     const r = evaluateDeliverability(today(MIN_GUARDRAIL_VOLUME, MIN_GUARDRAIL_VOLUME));
     expect(r.status).toBe("paused");
     expect(r.reasons).toEqual([
-      { metric: "bounce", rate: 1, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
+      {
+        metric: "bounce",
+        rate: 1,
+        tier: "paused",
+        limit: PAUSE_BOUNCE_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
     ]);
   });
 
@@ -110,7 +156,13 @@ describe("evaluateDeliverability", () => {
     const r = evaluateDeliverability(today(150, 0, 2));
     expect(r.status).toBe("warning");
     expect(r.reasons).toEqual([
-      { metric: "complaint", rate: 2 / 150, tier: "warning", windowDays: GUARDRAIL_WINDOW_DAYS },
+      {
+        metric: "complaint",
+        rate: 2 / 150,
+        tier: "warning",
+        limit: WARN_COMPLAINT_RATE,
+        windowDays: GUARDRAIL_WINDOW_DAYS,
+      },
     ]);
   });
 
@@ -118,7 +170,13 @@ describe("evaluateDeliverability", () => {
     const r = evaluateDeliverability(today(200, 0, MIN_PAUSE_COMPLAINTS));
     expect(r.status).toBe("paused");
     expect(r.reasons).toEqual([
-      { metric: "complaint", rate: 0.015, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
+      {
+        metric: "complaint",
+        rate: 0.015,
+        tier: "paused",
+        limit: PAUSE_COMPLAINT_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
     ]);
   });
 
@@ -135,7 +193,13 @@ describe("evaluateDeliverability", () => {
     const cooled = evaluateDeliverability({ warn: counts(10_000, 600), pause: counts(1000, 10) });
     expect(cooled.status).toBe("warning");
     expect(cooled.reasons).toEqual([
-      { metric: "bounce", rate: 0.06, tier: "warning", windowDays: GUARDRAIL_WINDOW_DAYS },
+      {
+        metric: "bounce",
+        rate: 0.06,
+        tier: "warning",
+        limit: WARN_BOUNCE_RATE,
+        windowDays: GUARDRAIL_WINDOW_DAYS,
+      },
     ]);
     // Long window 0.5% (clean) but the last two days are a 10% spike with
     // enough hard bounces: paused, and the reason reports the short window.
@@ -143,7 +207,13 @@ describe("evaluateDeliverability", () => {
     expect(spiking.status).toBe("paused");
     expect(spiking.bounceRate).toBeCloseTo(0.005);
     expect(spiking.reasons).toEqual([
-      { metric: "bounce", rate: 0.1, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
+      {
+        metric: "bounce",
+        rate: 0.1,
+        tier: "paused",
+        limit: PAUSE_BOUNCE_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
     ]);
   });
 
@@ -153,7 +223,13 @@ describe("evaluateDeliverability", () => {
     const r = evaluateDeliverability(today(10_000, 0, 2, 2_000));
     expect(r.complaintRate).toBe(0.001);
     expect(r.reasons).toEqual([
-      { metric: "complaint", rate: 0.001, tier: "warning", windowDays: GUARDRAIL_WINDOW_DAYS },
+      {
+        metric: "complaint",
+        rate: 0.001,
+        tier: "warning",
+        limit: WARN_COMPLAINT_RATE,
+        windowDays: GUARDRAIL_WINDOW_DAYS,
+      },
     ]);
     // Five complaints under the floor of sends that could draw one, whatever the total.
     expect(evaluateDeliverability(today(10_000, 0, 5, MIN_GUARDRAIL_VOLUME - 1)).status).toBe("ok");
@@ -163,10 +239,22 @@ describe("evaluateDeliverability", () => {
     expect(evaluateDeliverability(today(50, 0, 3)).status).toBe("ok");
     expect(evaluateDeliverability(today(50, 0, 1), MIN_GUARDRAIL_VOLUME, 0).status).toBe("ok");
     expect(evaluateDeliverability(today(50, 0, 2), MIN_GUARDRAIL_VOLUME, 0).reasons).toEqual([
-      { metric: "complaint", rate: 0.04, tier: "warning", windowDays: GUARDRAIL_WINDOW_DAYS },
+      {
+        metric: "complaint",
+        rate: 0.04,
+        tier: "warning",
+        limit: WARN_COMPLAINT_RATE,
+        windowDays: GUARDRAIL_WINDOW_DAYS,
+      },
     ]);
     expect(evaluateDeliverability(today(50, 0, 3), MIN_GUARDRAIL_VOLUME, 0).reasons).toEqual([
-      { metric: "complaint", rate: 0.06, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
+      {
+        metric: "complaint",
+        rate: 0.06,
+        tier: "paused",
+        limit: PAUSE_COMPLAINT_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
     ]);
     expect(evaluateDeliverability(today(50, 50), MIN_GUARDRAIL_VOLUME, 0).status).toBe("ok");
   });
@@ -193,9 +281,33 @@ describe("broadcastSendSpacingMs", () => {
   });
 });
 
+describe("evaluateDeliverability with a team's own bounce pause line", () => {
+  it("pauses at the raised line and names it", () => {
+    const at = (bounced: number) =>
+      evaluateDeliverability(
+        today(10_000, bounced),
+        MIN_GUARDRAIL_VOLUME,
+        MIN_GUARDRAIL_VOLUME,
+        0.08,
+      );
+    expect(at(799).reasons).toEqual([
+      {
+        metric: "bounce",
+        rate: 0.0799,
+        tier: "warning",
+        limit: WARN_BOUNCE_RATE,
+        windowDays: GUARDRAIL_WINDOW_DAYS,
+      },
+    ]);
+    expect(at(800).reasons).toEqual([
+      { metric: "bounce", rate: 0.08, tier: "paused", limit: 0.08, windowDays: PAUSE_WINDOW_DAYS },
+    ]);
+  });
+});
+
 describe("pauseLiftRefusal", () => {
   const pause = (metric: "bounce" | "complaint") =>
-    ({ metric, rate: 0.08, tier: "paused", windowDays: PAUSE_WINDOW_DAYS }) as const;
+    ({ metric, rate: 0.08, tier: "paused", limit: 0.05, windowDays: PAUSE_WINDOW_DAYS }) as const;
   const refusal = (over: Partial<Parameters<typeof pauseLiftRefusal>[0]> = {}) =>
     pauseLiftRefusal({
       suspended: false,
@@ -276,8 +388,53 @@ describe("fetchDeliverabilityHealth", () => {
     });
     expect(health.status).toBe("paused");
     expect(health.reasons).toEqual([
-      { metric: "bounce", rate: 0.06, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
+      {
+        metric: "bounce",
+        rate: 0.06,
+        tier: "paused",
+        limit: PAUSE_BOUNCE_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
     ]);
+  });
+
+  it("judges a team's bounces against its own pause line", async () => {
+    const teamId = await createTeam(db, "deliverability-own-line");
+    // 6% today: over the default line, under the team's 8%.
+    await db.insert(schema.usageCounters).values({
+      teamId,
+      day: utcDay(nowMs),
+      sent: 5_000,
+      bounced: 300,
+      hardBounced: 300,
+    });
+    await db.update(schema.teams).set({ bouncePauseRate: 0.08 }).where(eq(schema.teams.id, teamId));
+    const raised = await fetchDeliverabilityHealth(db, teamId, { now });
+    expect(raised.pauseBounceRate).toBe(0.08);
+    expect(raised.status).toBe("warning");
+    expect(raised.reasons).toEqual([
+      {
+        metric: "bounce",
+        rate: 0.06,
+        tier: "warning",
+        limit: WARN_BOUNCE_RATE,
+        windowDays: GUARDRAIL_WINDOW_DAYS,
+      },
+    ]);
+
+    await db.update(schema.teams).set({ bouncePauseRate: null }).where(eq(schema.teams.id, teamId));
+    const fallback = await fetchDeliverabilityHealth(db, teamId, { now });
+    expect(fallback.pauseBounceRate).toBe(PAUSE_BOUNCE_RATE);
+    expect(fallback.status).toBe("paused");
+  });
+
+  it("refuses a pause line outside the allowed range", async () => {
+    const teamId = await createTeam(db, "deliverability-line-range");
+    for (const rate of [0.05, 0.1]) {
+      await expect(
+        db.update(schema.teams).set({ bouncePauseRate: rate }).where(eq(schema.teams.id, teamId)),
+      ).rejects.toThrow();
+    }
   });
 
   it("ignores transient bounces", async () => {
@@ -343,7 +500,13 @@ describe("fetchDeliverabilityHealth", () => {
     });
     expect(health.status).toBe("paused");
     expect(health.reasons).toEqual([
-      { metric: "complaint", rate: 0.0015, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
+      {
+        metric: "complaint",
+        rate: 0.0015,
+        tier: "paused",
+        limit: PAUSE_COMPLAINT_RATE,
+        windowDays: PAUSE_WINDOW_DAYS,
+      },
     ]);
   });
 
@@ -368,7 +531,13 @@ describe("fetchDeliverabilityHealth", () => {
       const health = await fetchDeliverabilityHealth(db, teamId, { now });
       expect(health.complaintSent).toBe(50);
       expect(health.reasons).toEqual([
-        { metric: "complaint", rate: 0.06, tier: "paused", windowDays: PAUSE_WINDOW_DAYS },
+        {
+          metric: "complaint",
+          rate: 0.06,
+          tier: "paused",
+          limit: PAUSE_COMPLAINT_RATE,
+          windowDays: PAUSE_WINDOW_DAYS,
+        },
       ]);
     }
     // A paid team of the same creator stands alone.
@@ -437,6 +606,7 @@ describe("fetchDeliverabilityHealth", () => {
         windowDays: PAUSE_WINDOW_DAYS,
       },
       lifted: { sent: 0, hardBounced: 0 },
+      pauseBounceRate: PAUSE_BOUNCE_RATE,
     });
   });
 });

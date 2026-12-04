@@ -10,7 +10,6 @@ import {
   claimNotification,
   clearNotifications,
   DAY_MS,
-  type DeliverabilityReason,
   dailyCeiling,
   effectivePlan,
   enqueueTeamWebhookDeliveries,
@@ -31,8 +30,6 @@ import {
   newDomainLimitStatus,
   nextUtcDayStart,
   OVERAGE_HARD_CAP,
-  PAUSE_BOUNCE_RATE,
-  PAUSE_COMPLAINT_RATE,
   type PlanSnapshot,
   parseAuditActor,
   planCapPhrase,
@@ -170,15 +167,6 @@ async function endpointStandings(db: Db): Promise<EndpointStanding[]> {
     `),
   );
 }
-
-const lineFor = (r: DeliverabilityReason): number =>
-  r.tier === "paused"
-    ? r.metric === "bounce"
-      ? PAUSE_BOUNCE_RATE
-      : PAUSE_COMPLAINT_RATE
-    : r.metric === "bounce"
-      ? WARN_BOUNCE_RATE
-      : WARN_COMPLAINT_RATE;
 
 /**
  * The team a Free pool's notices are claimed on: its oldest team still in the
@@ -590,7 +578,7 @@ export async function sweepNotifications(db: Db, deps: NotifyDeps): Promise<{ se
       periodKey: health.status,
     });
     if (!claimed) continue;
-    const limit = lineFor(reason);
+    const limit = reason.limit;
     const kind = health.status === "paused" ? "deliverability.paused" : "deliverability.warning";
     await notify(
       team.teamId,

@@ -15,8 +15,6 @@ import {
   injectPreheader,
   MAX_SUBJECT_LENGTH,
   type MergeContact,
-  PAUSE_BOUNCE_RATE,
-  PAUSE_COMPLAINT_RATE,
   parseSingleSender,
   regionPause,
   reservedSenderRefusal,
@@ -100,9 +98,7 @@ async function sendGuard(ctx: { db: Db; teamId: string }): Promise<TRPCError | n
       ? t(refusal.suspension === "review" ? "sendGuard.pendingReview" : "sendGuard.suspended")
       : t(`sendGuard.${refusal.pause.metric}`, {
           rate: pct.format(refusal.pause.rate),
-          limit: pct.format(
-            refusal.pause.metric === "bounce" ? PAUSE_BOUNCE_RATE : PAUSE_COMPLAINT_RATE,
-          ),
+          limit: pct.format(refusal.pause.limit),
           days: refusal.pause.windowDays,
         });
   return new TRPCError({ code: "PRECONDITION_FAILED", message });
