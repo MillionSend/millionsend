@@ -20,7 +20,9 @@ import { eq, sql } from "drizzle-orm";
 import nodemailer from "nodemailer";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AUTH_FAILURES_PER_MINUTE,
   createSmtpServer,
+  MAX_AUTH_FAILURES,
   MAX_CONNECTIONS_PER_IP,
   MAX_RCPT_TO,
   SMTP_USERNAME,
@@ -478,6 +480,72 @@ describe("smtp relay", () => {
       socket.destroy();
       expect(line).toMatch(/^220/);
     } finally {
+      await new Promise<void>((resolve) => own.close(resolve));
+    }
+  });
+
+  it("blocks an address once its failed AUTHs across connections reach the per-minute cap", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:05Z"));
+    const own = createSmtpServer(serverDeps());
+    await new Promise<void>((resolve) => own.listen(0, "127.0.0.1", resolve));
+    const ownPort = (own.server.address() as AddressInfo).port;
+    try {
+      const bad = `AUTH PLAIN ${Buffer.from(`\0${SMTP_USERNAME}\0ms_live_wrong`).toString("base64")}`;
+      const sessions = Math.ceil(AUTH_FAILURES_PER_MINUTE / MAX_AUTH_FAILURES);
+      for (let i = 0; i < sessions; i++) {
+        await dialogue(["EHLO client.test", bad, bad, bad], ownPort);
+      }
+      const blocked = await greeting(ownPort);
+      blocked.socket.destroy();
+      expect(blocked.line).toMatch(/^421 .*failed authentication/);
+      // The block lifts with the next minute.
+      vi.setSystemTime(new Date("2026-01-01T00:01:05Z"));
+      const { socket, line } = await greeting(ownPort);
+      socket.destroy();
+      expect(line).toMatch(/^220/);
+    } finally {
+      vi.useRealTimers();
+      await new Promise<void>((resolve) => own.close(resolve));
+    }
+  });
+
+  it("counts a forwarder's connections by the client address its PROXY header names", async () => {
+    const own = createSmtpServer({ ...serverDeps(), proxyFrom: ["127.0.0.1"] });
+    await new Promise<void>((resolve) => own.listen(0, "127.0.0.1", resolve));
+    const ownPort = (own.server.address() as AddressInfo).port;
+    const proxied = (client: string): Promise<{ socket: Socket; line: string }> =>
+      new Promise((resolve, reject) => {
+        const socket = connect(ownPort, "127.0.0.1", () => {
+          socket.write(
+            client === "not-a-header"
+              ? "EHLO client.test\r\n"
+              : `PROXY TCP4 ${client} 127.0.0.1 40000 587\r\n`,
+          );
+        });
+        socket.setEncoding("utf8");
+        socket.once("data", (line: string) => resolve({ socket, line }));
+        socket.on("error", reject);
+      });
+    const open: Socket[] = [];
+    try {
+      for (let i = 0; i < MAX_CONNECTIONS_PER_IP; i++) {
+        const { socket, line } = await proxied("203.0.113.9");
+        open.push(socket);
+        expect(line).toMatch(/^220/);
+      }
+      const same = await proxied("203.0.113.9");
+      open.push(same.socket);
+      expect(same.line).toMatch(/^421/);
+      const other = await proxied("198.51.100.7");
+      open.push(other.socket);
+      expect(other.line).toMatch(/^220/);
+      // A trusted forwarder's connection without the header is refused.
+      const bare = await proxied("not-a-header");
+      open.push(bare.socket);
+      expect(bare.line).toMatch(/Invalid PROXY/);
+    } finally {
+      for (const socket of open) socket.destroy();
       await new Promise<void>((resolve) => own.close(resolve));
     }
   });

@@ -297,6 +297,68 @@ mail, and abuse of it, then never touches the platform's own reputation.
    domain identity, but not which key signs it, so this check is what proves
    the signature.
 
+## SMTP submission forwarder
+
+The same box can front the app's SMTP relay (`PROCESS=smtp`), so customers
+reach it at a public name while the app host's address stays private:
+
+```
+customer's SMTP client
+  → smtp.<your domain>:587          A record → this box, DNS only (grey)
+  → haproxy, profile smtp-forward   plain TCP + PROXY protocol v1 header
+  → the relay over a private network (e.g. a tailnet), which does STARTTLS
+```
+
+The forwarder never sees a key or a password: TLS starts at the relay, so the
+certificate lives on the app host. Steps:
+
+1. **Private network.** The box must reach the relay's host on a private
+   address (Tailscale on both is enough). Note this box's private address.
+2. **App host.** Publish the relay on its private address only, and trust
+   this box's PROXY header. In the app's `.env`:
+
+   ```bash
+   COMPOSE_PROFILES=...,smtp
+   SMTP_PORT=587
+   SMTP_BIND_ADDRESS=<app host's private address>
+   SMTP_PROXY_FROM=<this box's private address>
+   SMTP_PUBLIC_HOST=smtp.<your domain>
+   SMTP_TLS_CERT_PATH=/tls/fullchain.pem
+   SMTP_TLS_KEY_PATH=/tls/privkey.pem
+   ```
+
+   The certificate for `smtp.<your domain>` comes from a DNS-01 challenge
+   (the name points here, so HTTP-01 on the app host cannot work). Copy it
+   with a deploy hook, as in step 5, and restart `smtp` after each renewal:
+   the relay reads the keypair at boot. If Docker starts before the private
+   interface has its address, the bind fails; `net.ipv4.ip_nonlocal_bind=1`
+   on the app host avoids that.
+3. **Security group.** Add inbound `587/tcp` from `0.0.0.0/0`.
+4. **DNS.** `A smtp → this box's Elastic IP`, DNS only, no AAAA.
+5. **This box.** Fetch the config next to the compose file, then add two
+   lines to `.env` and start:
+
+   ```bash
+   cd /opt/millionsend-mx
+   curl -fsSLO https://raw.githubusercontent.com/MillionSend/millionsend/main/deploy/mx/docker-compose.yml
+   curl -fsSLO https://raw.githubusercontent.com/MillionSend/millionsend/main/deploy/mx/haproxy.cfg
+   echo 'COMPOSE_PROFILES=smtp-forward' >> .env
+   echo 'SMTP_RELAY_UPSTREAM=<app host private address>:587' >> .env
+   docker compose up -d
+   ```
+
+6. **Check** from anywhere:
+
+   ```bash
+   openssl s_client -starttls smtp -connect smtp.<your domain>:587 \
+     -servername smtp.<your domain> -verify_hostname smtp.<your domain> -brief </dev/null
+   ```
+
+   `Verification: OK` means the chain reached the relay and its certificate
+   matches. If the handshake fails instead, compare `SMTP_PROXY_FROM` with
+   the address the relay sees this box connect from: when they differ, the
+   relay takes the PROXY header for an SMTP command and refuses it.
+
 ## Operations
 
 - **Logs** are one JSON object per line: `listening`, `tls_loaded`,

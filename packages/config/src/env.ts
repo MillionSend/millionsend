@@ -180,6 +180,13 @@ export const env = createEnv({
     // Explicit escape hatch for a private, trusted network. False by default
     // because AUTH PLAIN/LOGIN exposes the API key without TLS.
     SMTP_ALLOW_INSECURE_AUTH: boolFromString,
+    // Addresses of TCP forwarders in front of the relay. Connections from
+    // them must open with a PROXY protocol v1 header naming the client, so
+    // the per-IP limits count the client rather than the forwarder.
+    SMTP_PROXY_FROM: z
+      .string()
+      .default("")
+      .transform((v) => parseCommaList(v) ?? []),
 
     // Envelope-encryption KEK for email bodies at rest, and the HKDF root of
     // the tracking/unsubscribe token keys. Always required: cloud wraps new

@@ -21,7 +21,6 @@ import {
   parseMailbox,
   parseSingleSender,
   reservedSenderRefusal,
-  SES_MAX_MESSAGE_BYTES,
   SHARED_REPLY_ONLY_MESSAGE,
   sendRefusalError,
   TEAM_RATE_LIMIT_PER_MINUTE_DEFAULT,
@@ -37,8 +36,9 @@ import { SMTPServer, type SMTPServerDataStream, type SMTPServerSession } from "s
 /** Mirrors Resend's SMTP contract: fixed username, an API key as password. */
 export const SMTP_USERNAME = "millionsend";
 
-// Nothing larger than SES takes can ever send.
-export const MAX_MESSAGE_BYTES = SES_MAX_MESSAGE_BYTES;
+// The relay buffers each message whole, so the cap times MAX_CLIENTS bounds
+// its memory. Matches the API's request body cap, under SES's 40 MiB.
+export const MAX_MESSAGE_BYTES = 25 * 1024 * 1024;
 
 /** Same per-field cap as POST /emails, applied to the envelope. */
 export const MAX_RCPT_TO = 50;
@@ -46,12 +46,21 @@ export const MAX_CLIENTS = 100;
 export const MAX_CONNECTIONS_PER_IP = 10;
 /** Failed AUTH attempts per connection before it is dropped. */
 export const MAX_AUTH_FAILURES = 3;
+/**
+ * Failed AUTH attempts per client address a minute, across connections, as on
+ * the API: each attempt costs a key lookup, and reconnecting resets the
+ * per-connection count.
+ */
+export const AUTH_FAILURES_PER_MINUTE = 20;
+const MAX_BLOCKED_ADDRESSES = 10_000;
 
 export interface SmtpDeps extends AcceptEmailDeps {
   /** STARTTLS keypair; omitted → AUTH stays disabled unless explicitly allowed. */
   tls?: { key: Buffer; cert: Buffer } | undefined;
   /** Private-network escape hatch. Never enable on an untrusted network. */
   allowInsecureAuth?: boolean | undefined;
+  /** Forwarder addresses whose connections open with a PROXY protocol header. */
+  proxyFrom?: string[] | undefined;
   /** Defaults to MAX_MESSAGE_BYTES; lowered only by tests. */
   maxMessageBytes?: number | undefined;
   /** ONBOARDING_EMAIL_FROM: refused as a From like on the HTTP API. */
@@ -315,6 +324,9 @@ export function createSmtpServer(deps: SmtpDeps): SMTPServer {
   // Sessions admitted by onConnect; onClose also fires for rejected ones.
   const admitted = new Set<string>();
   const authFailures = new Map<string, number>();
+  const countAuthFailure = fixedWindowCounter();
+  // Client address → when it may authenticate again.
+  const authBlockedUntil = new Map<string, number>();
   // Refused recipients never enter the envelope, so the envelope cap can't
   // bound how many domain checks one session drives.
   const rcptRefusals = new Map<string, number>();
@@ -327,7 +339,17 @@ export function createSmtpServer(deps: SmtpDeps): SMTPServer {
     authMethods: ["PLAIN", "LOGIN"],
     size: maxMessageBytes,
     maxClients: MAX_CLIENTS,
+    ...(deps.proxyFrom?.length ? { useProxy: deps.proxyFrom } : {}),
     onConnect(session, callback) {
+      const blockedUntil = authBlockedUntil.get(session.remoteAddress) ?? 0;
+      if (blockedUntil > Date.now()) {
+        const retryAfterSec = Math.ceil((blockedUntil - Date.now()) / 1000);
+        callback(
+          smtpError(421, `Too many failed authentication attempts, try again in ${retryAfterSec}s`),
+        );
+        return;
+      }
+      authBlockedUntil.delete(session.remoteAddress);
       const open = connectionsByIp.get(session.remoteAddress) ?? 0;
       if (open >= MAX_CONNECTIONS_PER_IP) {
         callback(smtpError(421, "Too many connections from your address, try again later"));
@@ -358,9 +380,19 @@ export function createSmtpServer(deps: SmtpDeps): SMTPServer {
       })().catch((err) => {
         const failures = (authFailures.get(session.id) ?? 0) + 1;
         authFailures.set(session.id, failures);
+        const fromIp = countAuthFailure(session.remoteAddress);
+        const blocked = fromIp.count >= AUTH_FAILURES_PER_MINUTE;
+        if (blocked) {
+          if (authBlockedUntil.size > MAX_BLOCKED_ADDRESSES) {
+            const now = Date.now();
+            for (const [ip, until] of authBlockedUntil)
+              if (until <= now) authBlockedUntil.delete(ip);
+          }
+          authBlockedUntil.set(session.remoteAddress, Date.now() + fromIp.retryAfterSec * 1000);
+        }
         // 421 makes smtp-server close the connection after the reply.
         callback(
-          failures >= MAX_AUTH_FAILURES
+          blocked || failures >= MAX_AUTH_FAILURES
             ? smtpError(421, "Too many failed authentication attempts")
             : toSmtpError(err),
         );

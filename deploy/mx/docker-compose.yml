@@ -1,6 +1,8 @@
 # The cloud inbound MX box (mx.millionsend-dns.com); runbook in README.md
 # next to this file. It holds no database and no app secret beyond
 # MX_INGEST_SECRET: every message goes to the API over HTTPS.
+# Profile smtp-forward adds the SMTP submission forwarder (README, "SMTP
+# submission forwarder"): TCP only, no keys.
 services:
   mx:
     image: "ghcr.io/millionsend/millionsend:${MILLIONSEND_TAG:?set MILLIONSEND_TAG in .env}"
@@ -31,5 +33,27 @@ services:
     tmpfs:
       - /tmp
     # Rotated on disk by default, unlike json-file.
+    logging:
+      driver: local
+
+  smtp-forward:
+    image: haproxy:3.2-alpine
+    environment:
+      # host:port of the relay, reached over the private network.
+      SMTP_RELAY_UPSTREAM: "${SMTP_RELAY_UPSTREAM:-}"
+    ports:
+      # IPv4 only, like the MX: the PROXY header must carry the real client.
+      - "0.0.0.0:587:2587"
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    profiles: ["smtp-forward"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
     logging:
       driver: local

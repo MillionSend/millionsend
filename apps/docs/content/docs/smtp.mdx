@@ -1,0 +1,90 @@
+---
+title: SMTP
+description: Send through MillionSend from any app that has SMTP settings.
+---
+
+For software that speaks SMTP instead of HTTP, such as CMS plugins, legacy apps
+and anything with an "SMTP settings" form. Every message goes through the same
+pipeline as `POST /emails`: verified domains, suppressions, quotas, screening
+and delivery events all apply, and the email shows up in the dashboard like
+any other.
+
+## Connection details
+
+<DeploymentTabs>
+<DeploymentTab deployment="cloud">
+
+| Setting    | Value                                 |
+| ---------- | ------------------------------------- |
+| Host       | `smtp.millionsend.com`                |
+| Port       | `587`                                 |
+| Encryption | STARTTLS (required before logging in) |
+| Username   | `millionsend`                         |
+| Password   | an `ms_` API key                      |
+
+</DeploymentTab>
+<DeploymentTab deployment="self-hosted">
+
+The host and port your instance publishes the relay on; the dashboard shows
+them under **Settings → SMTP**. Username `millionsend`, password an `ms_` API
+key. See [Self-hosting](/self-hosting#smtp-relay) to turn the relay on.
+
+</DeploymentTab>
+</DeploymentTabs>
+
+Use STARTTLS, not implicit TLS: port 465 is not offered. The relay refuses to
+log in on a connection that has not started TLS, so the API key never crosses
+the network in the clear.
+
+A sending-access key is enough. A key restricted to one domain can only send
+from that domain.
+
+## Example
+
+```js
+import nodemailer from "nodemailer";
+
+const transport = nodemailer.createTransport({
+  host: "smtp.millionsend.com",
+  port: 587,
+  secure: false, // STARTTLS upgrades the connection
+  requireTLS: true,
+  auth: { user: "millionsend", pass: process.env.MILLIONSEND_API_KEY },
+});
+
+await transport.sendMail({
+  from: "Acme <hello@acme.com>",
+  to: "someone@example.com",
+  subject: "Hello",
+  html: "<p>Sent over SMTP.</p>",
+});
+```
+
+The `From` address must be on a domain your team has verified.
+
+## Limits
+
+- **Size:** 25 MiB per message, attachments included (`552` past it).
+- **Recipients:** 50 per message (`452` past it).
+- **Rate:** each message counts against the key's per-minute budget, the same
+  one its API requests spend, and the team's 3,000 messages a minute across
+  all keys. Past either, the relay answers `451 4.7.1` at `MAIL FROM`, so the
+  client keeps the message and retries.
+- **Connections:** 10 at a time from one address. After 20 failed logins in a
+  minute, an address is refused until the minute ends.
+
+## Headers
+
+Of the message's own headers the relay carries only `In-Reply-To` and
+`References`, so replies thread. Custom headers such as `X-*` or `OTP-Token`
+need [`POST /emails`](/api-reference).
+
+## Replies you may see
+
+| Reply   | Meaning                                                                     |
+| ------- | --------------------------------------------------------------------------- |
+| `535`   | Wrong username, or the password is not a valid API key                      |
+| `451`   | Temporary: a rate limit, or the team's sending is paused. The client retries |
+| `550`   | All recipients are suppressed, or the team is suspended                     |
+| `5.1.2` | A recipient's domain can never receive mail; the other recipients still go  |
+| `552`   | The message is over 25 MiB                                                  |
