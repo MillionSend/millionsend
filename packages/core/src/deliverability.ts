@@ -29,6 +29,13 @@ export const WARN_BOUNCE_RATE = 0.04;
 export const WARN_COMPLAINT_RATE = 0.0005;
 export const PAUSE_BOUNCE_RATE = 0.05;
 export const PAUSE_COMPLAINT_RATE = 0.001;
+/**
+ * The hard-bounce pause lines an operator may give one team instead of
+ * PAUSE_BOUNCE_RATE (teams.bounce_pause_rate, whose CHECK mirrors the range).
+ * The top stays clear of SES's 10% account pause line: every team in the
+ * region shares that account's rate.
+ */
+export const TEAM_PAUSE_BOUNCE_RATES = [0.06, 0.07, 0.08] as const;
 
 /**
  * Below this many sends in a window no tier fires regardless of rate: a
@@ -82,6 +89,8 @@ export interface DeliverabilityReason {
   metric: "bounce" | "complaint";
   rate: number;
   tier: "warning" | "paused";
+  /** The line the rate was judged against, so messages name the team's own. */
+  limit: number;
   /** Window the rate was measured over, so messages can name it truthfully. */
   windowDays: number;
 }
@@ -116,6 +125,8 @@ export interface DeliverabilityEvaluation {
 }
 
 export interface DeliverabilityHealth extends DeliverabilityEvaluation {
+  /** The team's hard-bounce pause line: an operator's raised one, else PAUSE_BOUNCE_RATE. */
+  pauseBounceRate: number;
   /**
    * Sends in the warning window as SES counted them. The bounce rate divides
    * by these minus `lifted.sent`.
@@ -154,6 +165,7 @@ export function evaluateDeliverability(
   windows: { warn: WindowCounts; pause: WindowCounts },
   minVolume: number = MIN_GUARDRAIL_VOLUME,
   complaintMinVolume: number = minVolume,
+  pauseBounceRate: number = PAUSE_BOUNCE_RATE,
 ): DeliverabilityEvaluation {
   const { warn, pause } = windows;
   const reasons: DeliverabilityReason[] = [];
@@ -172,17 +184,29 @@ export function evaluateDeliverability(
       pauseRate >= lines.pause &&
       pause[events] >= lines.minPauseEvents
     ) {
-      reasons.push({ metric, rate: pauseRate, tier: "paused", windowDays: PAUSE_WINDOW_DAYS });
+      reasons.push({
+        metric,
+        rate: pauseRate,
+        tier: "paused",
+        limit: lines.pause,
+        windowDays: PAUSE_WINDOW_DAYS,
+      });
       return;
     }
     const warnRate = rateOf(warn[events], warn[sends]);
     if (warn[sends] >= floor && warnRate >= lines.warn && warn[events] >= lines.minWarnEvents) {
-      reasons.push({ metric, rate: warnRate, tier: "warning", windowDays: GUARDRAIL_WINDOW_DAYS });
+      reasons.push({
+        metric,
+        rate: warnRate,
+        tier: "warning",
+        limit: lines.warn,
+        windowDays: GUARDRAIL_WINDOW_DAYS,
+      });
     }
   };
   judge("bounce", {
     warn: WARN_BOUNCE_RATE,
-    pause: PAUSE_BOUNCE_RATE,
+    pause: pauseBounceRate,
     minPauseEvents: MIN_PAUSE_HARD_BOUNCES,
     minWarnEvents: 1,
   });
@@ -230,7 +254,12 @@ export async function fetchDeliverabilityHealth(
 
   const t = schema.teams;
   const [team] = await db
-    .select({ plan: t.plan, currentPeriodEnd: t.currentPeriodEnd, poolOwnerId: t.poolOwnerId })
+    .select({
+      plan: t.plan,
+      currentPeriodEnd: t.currentPeriodEnd,
+      poolOwnerId: t.poolOwnerId,
+      bouncePauseRate: t.bouncePauseRate,
+    })
     .from(t)
     .where(eq(t.id, teamId));
   const ownerId = team ? freePoolOwner(team, at) : null;
@@ -297,12 +326,16 @@ export async function fetchDeliverabilityHealth(
     complained: n(row?.pauseComplained),
   };
 
+  // A Free pool is judged as one record, so no one team's line applies to it.
+  const pauseBounceRate = (!ownerId && team?.bouncePauseRate) || PAUSE_BOUNCE_RATE;
   return {
     ...evaluateDeliverability(
       { warn, pause },
       MIN_GUARDRAIL_VOLUME,
       ownerId ? 0 : MIN_GUARDRAIL_VOLUME,
+      pauseBounceRate,
     ),
+    pauseBounceRate,
     sent: n(row?.sent),
     complaintSent: warn.complaintSent,
     windowDays: GUARDRAIL_WINDOW_DAYS,

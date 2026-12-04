@@ -313,6 +313,7 @@ describe("metrics.health", () => {
       metric: "bounce",
       rate: 0.06,
       tier: "paused",
+      limit: 0.05,
       windowDays: 2,
     });
     expect(result.thresholds).toEqual({

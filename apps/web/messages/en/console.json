@@ -1058,6 +1058,20 @@
           "foreverSub": "Revoking is one click and goes on the record",
           "confirm": "Bypass"
         }
+      },
+      "bouncePause": {
+        "title": "Bounce pause line",
+        "atDefault": "Sending pauses at a {line} hard-bounce rate over two days, the default.",
+        "raised": "Sending pauses at a {line} hard-bounce rate over two days, raised from the default {default}.",
+        "action": "Change line",
+        "default": "Default ({line})",
+        "toast": "{team} · bounce pause line {line}",
+        "dialog": {
+          "title": "Bounce pause line for {team}",
+          "lead": "For a team whose lists bounce above the default for a known reason. The warning at {warn} and every other check stay. The line stops at {max}: every team in the region shares the SES account's rate, which SES may pause at 10%.",
+          "line": "Pause at",
+          "confirm": "Save line"
+        }
       }
     },
     "metric": {

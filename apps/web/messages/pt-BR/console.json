@@ -1058,6 +1058,20 @@
           "foreverSub": "Revogar leva um clique e fica registrado",
           "confirm": "Dispensar"
         }
+      },
+      "bouncePause": {
+        "title": "Linha de pausa por bounces",
+        "atDefault": "O envio pausa com taxa de hard bounce de {line} em dois dias, o padrão.",
+        "raised": "O envio pausa com taxa de hard bounce de {line} em dois dias, acima do padrão de {default}.",
+        "action": "Alterar linha",
+        "default": "Padrão ({line})",
+        "toast": "{team} · linha de pausa por bounces em {line}",
+        "dialog": {
+          "title": "Linha de pausa por bounces de {team}",
+          "lead": "Para uma equipe cujas listas têm mais bounces que o padrão por um motivo conhecido. O alerta em {warn} e todas as outras verificações continuam valendo. A linha vai até {max}: todas as equipes da região dividem a taxa da conta SES, que a SES pode pausar em 10%.",
+          "line": "Pausar em",
+          "confirm": "Salvar linha"
+        }
       }
     },
     "metric": {

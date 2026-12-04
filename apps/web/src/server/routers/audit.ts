@@ -24,6 +24,7 @@ const OPERATOR_ONLY_ACTIONS = [
   "monitor.vouch_revoked",
   "monitor.limit_bypassed",
   "monitor.limit_bypass_revoked",
+  "monitor.bounce_pause_rate_set",
 ];
 
 /**

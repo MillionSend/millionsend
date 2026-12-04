@@ -18,6 +18,7 @@ import {
   setMonitorOverride,
   setTeamLimitBypass,
   setTeamVouch,
+  TEAM_PAUSE_BOUNCE_RATES,
 } from "@millionsend/core";
 import { schema } from "@millionsend/db";
 import { TRPCError } from "@trpc/server";
@@ -245,6 +246,39 @@ export const consoleMonitorRouter = router({
       });
       await kickQuotaDrain();
       return { until };
+    }),
+
+  /**
+   * Give a team its own hard-bounce pause line, or null to return it to
+   * PAUSE_BOUNCE_RATE. Takes effect on the next send check: no cache holds
+   * the standing.
+   */
+  setBouncePauseRate: operatorProcedure
+    .input(
+      z.object({
+        teamId: z.uuid(),
+        rate: z.union([z.literal(TEAM_PAUSE_BOUNCE_RATES), z.null()]),
+        reason: z.string().trim().min(1).max(500),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const team = await loadTeam(ctx.db, input.teamId);
+      await ctx.db
+        .update(schema.teams)
+        .set({ bouncePauseRate: input.rate })
+        .where(eq(schema.teams.id, team.id));
+      await auditOperator(ctx, {
+        teamId: null,
+        action: "monitor.bounce_pause_rate_set",
+        target: { type: "team", id: team.id },
+        metadata: {
+          team: team.name,
+          from: team.bouncePauseRate,
+          to: input.rate,
+          reason: input.reason,
+        },
+      });
+      return { rate: input.rate };
     }),
 
   revokeLimitBypass: operatorProcedure

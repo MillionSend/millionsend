@@ -3,12 +3,7 @@ import { schema } from "@millionsend/db";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { recordAudit } from "./audit.js";
 import { recordContactActivity } from "./contact-activities.js";
-import {
-  type DeliverabilityReason,
-  fetchDeliverabilityHealth,
-  PAUSE_BOUNCE_RATE,
-  PAUSE_COMPLAINT_RATE,
-} from "./deliverability.js";
+import { type DeliverabilityReason, fetchDeliverabilityHealth } from "./deliverability.js";
 import { OPERATOR_PARK_REASONS } from "./screening.js";
 import { unsubscribeSuspendedMembers } from "./system-contacts.js";
 
@@ -303,8 +298,7 @@ export function sendRefusalError(refusal: SendRefusal): {
   message: string;
 } {
   if (refusal.reason === "team_suspended") return suspendedSendRefusal(refusal.suspension);
-  const { metric, rate, windowDays } = refusal.pause;
-  const limit = metric === "bounce" ? PAUSE_BOUNCE_RATE : PAUSE_COMPLAINT_RATE;
+  const { metric, rate, windowDays, limit } = refusal.pause;
   const [what, over] =
     metric === "bounce" ? ["hard bounce", "over"] : ["complaint", "on mail sent over"];
   return {

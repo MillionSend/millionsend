@@ -29,6 +29,7 @@ import { trpcErrorCode } from "@/lib/trpc-error";
 import { useTeamActions } from "../team-actions";
 import { CancelButton, LiftPauseDialog, useLiftRefusal } from "../teams/hold-dialogs";
 import { LinkedTeams } from "../teams/linked-teams";
+import { BouncePauseCard } from "./bounce-pause-card";
 import {
   CardHead,
   FlagStatusBadge,
@@ -529,6 +530,7 @@ export function ReviewView({ teamId }: { teamId: string }) {
           </div>
         </div>
       ) : null}
+      <BouncePauseCard team={team} onChanged={refetch} />
 
       <div className="ms-card" style={{ padding: 20, marginBottom: 16 }}>
         <div

@@ -746,6 +746,7 @@ export const consoleSafetyRouter = router({
         suspendedAt: team.suspendedAt,
         suspensionReason: team.suspensionReason,
         broadcastsPausedByOperatorAt: team.broadcastsPausedByOperatorAt,
+        bouncePauseRate: team.bouncePauseRate,
         region: region.region,
         domains: region.domains,
         contacts,

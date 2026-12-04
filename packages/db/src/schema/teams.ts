@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   pgEnum,
@@ -92,6 +93,10 @@ export const teams = pgTable(
     cancelAt: timestamp("cancel_at", { withTimezone: true }),
     // SES tenant name for cloud reputation isolation; null on self-host.
     sesTenantName: text("ses_tenant_name"),
+    // An operator-raised hard-bounce pause line for a team whose lists bounce
+    // above the default for a known reason; null = PAUSE_BOUNCE_RATE. Kept
+    // below SES's 10% account pause line by CHECK.
+    bouncePauseRate: doublePrecision("bounce_pause_rate"),
     // Per-team customization of the hosted unsubscribe pages. All null =
     // the built-in defaults (wordmark, generic copy, in-place done state).
     unsubscribeBrandName: text("unsubscribe_brand_name"),
@@ -147,6 +152,10 @@ export const teams = pgTable(
     check(
       "teams_unsubscribe_background_color_hex",
       sql`${t.unsubscribeBackgroundColor} ~ '^#[0-9a-fA-F]{6}$'`,
+    ),
+    check(
+      "teams_bounce_pause_rate_range",
+      sql`${t.bouncePauseRate} > 0.05 and ${t.bouncePauseRate} <= 0.08`,
     ),
     check("teams_unsubscribe_text_color_hex", sql`${t.unsubscribeTextColor} ~ '^#[0-9a-fA-F]{6}$'`),
     check(

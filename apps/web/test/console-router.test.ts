@@ -814,6 +814,51 @@ describe("console.monitor.vouch", () => {
   });
 });
 
+describe("console.monitor.setBouncePauseRate", () => {
+  it("sets and clears a team's own bounce pause line within range, audited on the instance's log, operator only", async () => {
+    const team = await createTeam(db, "bounce-line-team");
+    await db.insert(schema.teamMembers).values({ teamId: team, userId: MEMBER, role: "owner" });
+    const set = (rate: number | null, reason = "white-label LMS") =>
+      operator().console.monitor.setBouncePauseRate({
+        teamId: team,
+        rate: rate as 0.07,
+        reason,
+      });
+    await expect(
+      callerFor(MEMBER, team, "owner").console.monitor.setBouncePauseRate({
+        teamId: team,
+        rate: 0.08,
+        reason: "mine",
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    for (const rate of [0.05, 0.1, 0.075]) {
+      await expect(set(rate)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    await expect(set(0.07, "  ")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    expect(await set(0.07)).toEqual({ rate: 0.07 });
+    expect((await operator().console.safety.review({ teamId: team })).team.bouncePauseRate).toBe(
+      0.07,
+    );
+    expect((await callerFor(MEMBER, team, "owner").metrics.health()).thresholds.pauseBounce).toBe(
+      0.07,
+    );
+    expect((await auditRows("monitor.bounce_pause_rate_set"))[0]).toMatchObject({
+      teamId: null,
+      target: `team:${team}`,
+      actorId: `user:${OPERATOR}`,
+      data: { team: "bounce-line-team", from: null, to: 0.07, reason: "white-label LMS" },
+    });
+
+    await set(null, "lists cleaned");
+    const [row] = await db
+      .select({ rate: schema.teams.bouncePauseRate })
+      .from(schema.teams)
+      .where(eq(schema.teams.id, team));
+    expect(row?.rate).toBeNull();
+  });
+});
+
 describe("console.monitor.bypassLimit", () => {
   it("lifts a team's new-account limit, kicks the drain, audited on the instance's log, operator only", async () => {
     const fresh = await createTeam(db, "bypass-team");
