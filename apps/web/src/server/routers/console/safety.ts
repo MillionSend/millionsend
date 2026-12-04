@@ -746,7 +746,8 @@ export const consoleSafetyRouter = router({
         suspendedAt: team.suspendedAt,
         suspensionReason: team.suspensionReason,
         broadcastsPausedByOperatorAt: team.broadcastsPausedByOperatorAt,
-        bouncePauseRate: team.bouncePauseRate,
+        // The line enforced, not the column: a Free pool is judged at the default.
+        bouncePauseRate: health.pauseBounceRate,
         region: region.region,
         domains: region.domains,
         contacts,

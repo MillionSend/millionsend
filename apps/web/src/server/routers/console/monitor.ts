@@ -2,6 +2,7 @@ import { env } from "@millionsend/config";
 import {
   abuseRulesInfo,
   clearMonitorOverride,
+  freePoolOwner,
   getMonitorSettingsRow,
   isValidMonitorSetting,
   MONITOR_OVERRIDE_DAYS,
@@ -263,6 +264,12 @@ export const consoleMonitorRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const team = await loadTeam(ctx.db, input.teamId);
+      if (freePoolOwner(team)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "A Free team is judged with its pool: its line cannot be raised.",
+        });
+      }
       await ctx.db
         .update(schema.teams)
         .set({ bouncePauseRate: input.rate })

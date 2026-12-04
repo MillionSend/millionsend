@@ -37,7 +37,7 @@ export function BouncePauseCard({
   const [open, setOpen] = useState(false);
   const [line, setLine] = useState<Line>(null);
   const [reason, setReason] = useState("");
-  const current = team.bouncePauseRate;
+  const current = team.bouncePauseRate === PAUSE_BOUNCE_RATE ? null : team.bouncePauseRate;
   const valid = reason.trim() !== "" && line !== current;
 
   function submit() {
@@ -105,8 +105,8 @@ export function BouncePauseCard({
                 max: pct.format(Math.max(...TEAM_PAUSE_BOUNCE_RATES)),
               })}
             </p>
-            <div className="ms-field" style={{ marginBottom: 14 }}>
-              <span>{t("dialog.line")}</span>
+            <fieldset className="ms-field" style={{ border: 0, padding: 0, margin: "0 0 14px" }}>
+              <legend>{t("dialog.line")}</legend>
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {options.map((option) => (
                   <label key={String(option.value)} className="ms-radio-card">
@@ -121,7 +121,7 @@ export function BouncePauseCard({
                   </label>
                 ))}
               </div>
-            </div>
+            </fieldset>
             <div className="ms-field" style={{ marginBottom: 14 }}>
               <label htmlFor={`${id}-reason`}>{common("reason")}</label>
               <textarea
