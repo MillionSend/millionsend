@@ -407,6 +407,11 @@ SMTP_TLS_CERT_PATH=
 SMTP_TLS_KEY_PATH=
 SMTP_ALLOW_INSECURE_AUTH=false
 
+# Addresses of TCP forwarders in front of the relay (comma-separated), e.g.
+# HAProxy with send-proxy. Their connections must open with a PROXY protocol
+# v1 header, so the per-address limits count the real client.
+# SMTP_PROXY_FROM=10.0.0.5
+
 # Terms of Service / Privacy Policy links for the auth screen's consent line
 # ("By signing in, you agree to…"). Optional — unset links are omitted, and
 # the whole line is hidden when neither is set.
