@@ -484,7 +484,7 @@ describe("smtp relay", () => {
     }
   });
 
-  it("blocks an address once its failed AUTHs across connections reach the per-minute cap", async () => {
+  it("closes on a failed AUTH once an address passes the per-minute cap, but lets a valid key in", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-01-01T00:00:05Z"));
     const own = createSmtpServer(serverDeps());
@@ -492,18 +492,20 @@ describe("smtp relay", () => {
     const ownPort = (own.server.address() as AddressInfo).port;
     try {
       const bad = `AUTH PLAIN ${Buffer.from(`\0${SMTP_USERNAME}\0ms_live_wrong`).toString("base64")}`;
+      const good = `AUTH PLAIN ${Buffer.from(`\0${SMTP_USERNAME}\0${token}`).toString("base64")}`;
       const sessions = Math.ceil(AUTH_FAILURES_PER_MINUTE / MAX_AUTH_FAILURES);
       for (let i = 0; i < sessions; i++) {
         await dialogue(["EHLO client.test", bad, bad, bad], ownPort);
       }
-      const blocked = await greeting(ownPort);
-      blocked.socket.destroy();
-      expect(blocked.line).toMatch(/^421 .*failed authentication/);
-      // The block lifts with the next minute.
+      const blocked = await dialogue(["EHLO client.test", bad, "NOOP"], ownPort);
+      expect(blocked[2]).toMatch(/^421 .*failed authentication/);
+      expect(blocked).toHaveLength(3);
+      const valid = await dialogue(["EHLO client.test", good, "QUIT"], ownPort);
+      expect(valid[2]).toMatch(/^235/);
+      // The count resets with the next minute.
       vi.setSystemTime(new Date("2026-01-01T00:01:05Z"));
-      const { socket, line } = await greeting(ownPort);
-      socket.destroy();
-      expect(line).toMatch(/^220/);
+      const later = await dialogue(["EHLO client.test", bad, "QUIT"], ownPort);
+      expect(later[2]).toMatch(/^535/);
     } finally {
       vi.useRealTimers();
       await new Promise<void>((resolve) => own.close(resolve));

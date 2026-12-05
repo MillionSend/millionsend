@@ -48,11 +48,10 @@ export const MAX_CONNECTIONS_PER_IP = 10;
 export const MAX_AUTH_FAILURES = 3;
 /**
  * Failed AUTH attempts per client address a minute, across connections, as on
- * the API: each attempt costs a key lookup, and reconnecting resets the
- * per-connection count.
+ * the API: reconnecting resets the per-connection count. Past it, each further
+ * failure closes the connection; a valid key still authenticates.
  */
 export const AUTH_FAILURES_PER_MINUTE = 20;
-const MAX_BLOCKED_ADDRESSES = 10_000;
 
 export interface SmtpDeps extends AcceptEmailDeps {
   /** STARTTLS keypair; omitted → AUTH stays disabled unless explicitly allowed. */
@@ -325,8 +324,6 @@ export function createSmtpServer(deps: SmtpDeps): SMTPServer {
   const admitted = new Set<string>();
   const authFailures = new Map<string, number>();
   const countAuthFailure = fixedWindowCounter();
-  // Client address → when it may authenticate again.
-  const authBlockedUntil = new Map<string, number>();
   // Refused recipients never enter the envelope, so the envelope cap can't
   // bound how many domain checks one session drives.
   const rcptRefusals = new Map<string, number>();
@@ -341,15 +338,6 @@ export function createSmtpServer(deps: SmtpDeps): SMTPServer {
     maxClients: MAX_CLIENTS,
     ...(deps.proxyFrom?.length ? { useProxy: deps.proxyFrom } : {}),
     onConnect(session, callback) {
-      const blockedUntil = authBlockedUntil.get(session.remoteAddress) ?? 0;
-      if (blockedUntil > Date.now()) {
-        const retryAfterSec = Math.ceil((blockedUntil - Date.now()) / 1000);
-        callback(
-          smtpError(421, `Too many failed authentication attempts, try again in ${retryAfterSec}s`),
-        );
-        return;
-      }
-      authBlockedUntil.delete(session.remoteAddress);
       const open = connectionsByIp.get(session.remoteAddress) ?? 0;
       if (open >= MAX_CONNECTIONS_PER_IP) {
         callback(smtpError(421, "Too many connections from your address, try again later"));
@@ -380,19 +368,21 @@ export function createSmtpServer(deps: SmtpDeps): SMTPServer {
       })().catch((err) => {
         const failures = (authFailures.get(session.id) ?? 0) + 1;
         authFailures.set(session.id, failures);
-        const fromIp = countAuthFailure(session.remoteAddress);
-        const blocked = fromIp.count >= AUTH_FAILURES_PER_MINUTE;
-        if (blocked) {
-          if (authBlockedUntil.size > MAX_BLOCKED_ADDRESSES) {
-            const now = Date.now();
-            for (const [ip, until] of authBlockedUntil)
-              if (until <= now) authBlockedUntil.delete(ip);
-          }
-          authBlockedUntil.set(session.remoteAddress, Date.now() + fromIp.retryAfterSec * 1000);
+        // A lookup that threw is our failure, not the client's.
+        const refused = err instanceof Error && "responseCode" in err;
+        const fromIp = refused ? countAuthFailure(session.remoteAddress) : null;
+        if (fromIp && fromIp.count > AUTH_FAILURES_PER_MINUTE) {
+          callback(
+            smtpError(
+              421,
+              `Too many failed authentication attempts, try again in ${fromIp.retryAfterSec}s`,
+            ),
+          );
+          return;
         }
         // 421 makes smtp-server close the connection after the reply.
         callback(
-          blocked || failures >= MAX_AUTH_FAILURES
+          failures >= MAX_AUTH_FAILURES
             ? smtpError(421, "Too many failed authentication attempts")
             : toSmtpError(err),
         );

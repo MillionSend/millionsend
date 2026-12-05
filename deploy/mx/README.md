@@ -327,12 +327,41 @@ certificate lives on the app host. Steps:
    SMTP_TLS_KEY_PATH=/tls/privkey.pem
    ```
 
-   The certificate for `smtp.<your domain>` comes from a DNS-01 challenge
-   (the name points here, so HTTP-01 on the app host cannot work). Copy it
-   with a deploy hook, as in step 5, and restart `smtp` after each renewal:
-   the relay reads the keypair at boot. If Docker starts before the private
-   interface has its address, the bind fails; `net.ipv4.ip_nonlocal_bind=1`
-   on the app host avoids that.
+   The name points at this box, so the certificate for it comes from a
+   DNS-01 challenge on the app host. With Cloudflare DNS and an API token
+   allowed to edit the zone's DNS in `/root/.secrets/cloudflare.ini`
+   (`dns_cloudflare_api_token = ...`, mode 600):
+
+   ```bash
+   apt-get install -y certbot python3-certbot-dns-cloudflare
+   install -d -m 0750 -o root -g 1000 /opt/millionsend/smtp-tls
+   certbot certonly --dns-cloudflare \
+     --dns-cloudflare-credentials /root/.secrets/cloudflare.ini \
+     -d smtp.<your domain> --non-interactive --agree-tos -m you@example.com \
+     --deploy-hook 'install -m 0640 -o root -g 1000 "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem" /opt/millionsend/smtp-tls/ && docker compose -f /opt/millionsend/docker-compose.yml restart smtp'
+   ```
+
+   The hook copies the keypair where the relay's non-root user can read it,
+   and restarts the relay, which reads the keypair at boot. Its restart fails
+   harmlessly on the first issue, before the relay exists. Mount the copy in
+   `docker-compose.override.yml` next to the compose file:
+
+   ```yaml
+   services:
+     smtp:
+       volumes:
+         - ./smtp-tls:/tls:ro
+       group_add: ["1000"]
+       mem_limit: 1g
+   ```
+
+   If Docker starts before the private interface has its address, the bind
+   fails; `sysctl -w net.ipv4.ip_nonlocal_bind=1`, persisted in
+   `/etc/sysctl.d/`, avoids that. On Tailscale, run
+   `tailscale set --snat-subnet-routes=false` on the app host unless it is a
+   subnet router: otherwise the relay may see the Docker bridge's address
+   instead of this box's. Never put a `172.x` bridge address in
+   `SMTP_PROXY_FROM`.
 3. **Security group.** Add inbound `587/tcp` from `0.0.0.0/0`.
 4. **DNS.** `A smtp → this box's Elastic IP`, DNS only, no AAAA.
 5. **This box.** Fetch the config next to the compose file, then add two

@@ -64,14 +64,16 @@ The `From` address must be on a domain your team has verified.
 
 ## Limits
 
-- **Size:** 25 MiB per message, attachments included (`552` past it).
+- **Size:** 25 MiB per message, and attachments up to 10 MiB in total
+  (`552` past either).
 - **Recipients:** 50 per message (`452` past it).
 - **Rate:** each message counts against the key's per-minute budget, the same
-  one its API requests spend, and the team's 3,000 messages a minute across
-  all keys. Past either, the relay answers `451 4.7.1` at `MAIL FROM`, so the
+  one its API requests spend, and 3,000 SMTP messages a minute per team
+  across all of its keys. Past either, the relay answers `451 4.7.1` at `MAIL FROM`, so the
   client keeps the message and retries.
-- **Connections:** 10 at a time from one address. After 20 failed logins in a
-  minute, an address is refused until the minute ends.
+- **Connections:** 10 at a time from one address. Three failed logins close
+  a connection, and after 20 in a minute from one address, every further
+  failure closes it at once until the minute ends. A valid key still logs in.
 
 ## Headers
 
@@ -81,10 +83,13 @@ need [`POST /emails`](/api-reference).
 
 ## Replies you may see
 
-| Reply   | Meaning                                                                     |
-| ------- | --------------------------------------------------------------------------- |
-| `535`   | Wrong username, or the password is not a valid API key                      |
+| Reply   | Meaning |
+| ------- | ------- |
+| `535`   | Wrong username, or the password is not a valid API key |
+| `421`   | Too many connections or failed logins from your address; the connection closes |
+| `554`   | The `From` domain is not verified for your team |
 | `451`   | Temporary: a rate limit, or the team's sending is paused. The client retries |
-| `550`   | All recipients are suppressed, or the team is suspended                     |
-| `5.1.2` | A recipient's domain can never receive mail; the other recipients still go  |
-| `552`   | The message is over 25 MiB                                                  |
+| `452`   | Temporary: too many recipients, or a daily or monthly quota is reached |
+| `550`   | All recipients are suppressed, or the team is suspended |
+| `5.1.2` | A recipient's domain can never receive mail; the other recipients still go |
+| `552`   | The message is over 25 MiB, or its attachments over 10 MiB |

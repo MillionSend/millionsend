@@ -27,7 +27,7 @@ no painel como qualquer outro.
 
 O host e a porta em que sua instância publica o relay; o painel mostra os dois
 em **Configurações → SMTP**. Usuário `millionsend`, senha uma chave de API
-`ms_`. Veja [Self-hosting](/pt-BR/self-hosting#relay-smtp) para ligar o relay.
+`ms_`. Veja [Auto-hospedagem](/pt-BR/self-hosting#relay-smtp) para ligar o relay.
 
 </DeploymentTab>
 </DeploymentTabs>
@@ -64,14 +64,16 @@ O endereço do `From` precisa estar num domínio que sua equipe verificou.
 
 ## Limites
 
-- **Tamanho:** 25 MiB por mensagem, anexos incluídos (`552` acima disso).
+- **Tamanho:** 25 MiB por mensagem, e anexos até 10 MiB no total (`552`
+  acima de qualquer um).
 - **Destinatários:** 50 por mensagem (`452` acima disso).
 - **Taxa:** cada mensagem conta no orçamento por minuto da chave, o mesmo das
-  requisições à API, e no limite da equipe de 3.000 mensagens por minuto
-  somando todas as chaves. Passando de qualquer um, o relay responde
+  requisições à API, e no limite de 3.000 mensagens SMTP por minuto por
+  equipe, somando todas as chaves. Passando de qualquer um, o relay responde
   `451 4.7.1` no `MAIL FROM`, e o cliente guarda a mensagem e tenta de novo.
-- **Conexões:** 10 simultâneas por endereço. Depois de 20 logins com falha em
-  um minuto, o endereço é recusado até o minuto acabar.
+- **Conexões:** 10 simultâneas por endereço. Três logins com falha fecham a
+  conexão, e depois de 20 em um minuto vindos de um endereço, cada nova falha
+  a fecha na hora até o minuto acabar. Uma chave válida continua entrando.
 
 ## Cabeçalhos
 
@@ -82,10 +84,13 @@ personalizados como `X-*` ou `OTP-Token` exigem o
 
 ## Respostas que você pode ver
 
-| Resposta | Significado                                                                   |
-| -------- | ----------------------------------------------------------------------------- |
-| `535`    | Usuário errado, ou a senha não é uma chave de API válida                      |
+| Resposta | Significado |
+| -------- | ----------- |
+| `535`    | Usuário errado, ou a senha não é uma chave de API válida |
+| `421`    | Conexões ou logins com falha demais vindos do seu endereço; a conexão fecha |
+| `554`    | O domínio do `From` não está verificado para sua equipe |
 | `451`    | Temporário: limite de taxa, ou o envio da equipe está pausado. O cliente tenta de novo |
-| `550`    | Todos os destinatários estão suprimidos, ou a equipe está suspensa            |
-| `5.1.2`  | O domínio de um destinatário nunca recebe e-mail; os outros seguem            |
-| `552`    | A mensagem passa de 25 MiB                                                    |
+| `452`    | Temporário: destinatários demais, ou uma cota diária ou mensal foi atingida |
+| `550`    | Todos os destinatários estão suprimidos, ou a equipe está suspensa |
+| `5.1.2`  | O domínio de um destinatário nunca recebe e-mail; os outros seguem |
+| `552`    | A mensagem passa de 25 MiB, ou os anexos passam de 10 MiB |
