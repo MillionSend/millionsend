@@ -17,7 +17,7 @@
     "subtitle": "Point your app's SMTP client at this deployment's relay.",
     "host": "Host",
     "port": "Port",
-    "portNote": "For encrypted/TLS use 587 or 2465.",
+    "portNote": "Connect with STARTTLS, which is required before signing in. Implicit TLS (port 465) is not offered.",
     "user": "User",
     "password": "Password",
     "passwordNote": "Use any API key as the password.",
