@@ -1,0 +1,96 @@
+---
+title: SMTP
+description: Envie pelo MillionSend a partir de qualquer app com configurações de SMTP.
+---
+
+Para softwares que falam SMTP em vez de HTTP, como plugins de CMS, apps
+legados e qualquer coisa com um formulário de "configurações de SMTP". Cada
+mensagem passa pelo mesmo pipeline do `POST /emails`: domínios verificados,
+supressões, cotas, triagem e eventos de entrega se aplicam, e o e-mail aparece
+no painel como qualquer outro.
+
+## Dados de conexão
+
+<DeploymentTabs>
+<DeploymentTab deployment="cloud">
+
+| Configuração  | Valor                                   |
+| ------------- | --------------------------------------- |
+| Host          | `smtp.millionsend.com`                  |
+| Porta         | `587`                                   |
+| Criptografia  | STARTTLS (exigido antes de autenticar)  |
+| Usuário       | `millionsend`                           |
+| Senha         | uma chave de API `ms_`                  |
+
+</DeploymentTab>
+<DeploymentTab deployment="self-hosted">
+
+O host e a porta em que sua instância publica o relay; o painel mostra os dois
+em **Configurações → SMTP**. Usuário `millionsend`, senha uma chave de API
+`ms_`. Veja [Auto-hospedagem](/pt-BR/self-hosting#relay-smtp) para ligar o relay.
+
+</DeploymentTab>
+</DeploymentTabs>
+
+Use STARTTLS, não TLS implícito: a porta 465 não é oferecida. O relay recusa
+o login numa conexão que não iniciou TLS, então a chave de API nunca trafega
+sem criptografia.
+
+Uma chave com acesso de envio basta. Uma chave restrita a um domínio só envia
+desse domínio.
+
+## Exemplo
+
+```js
+import nodemailer from "nodemailer";
+
+const transport = nodemailer.createTransport({
+  host: "smtp.millionsend.com",
+  port: 587,
+  secure: false, // o STARTTLS criptografa a conexão
+  requireTLS: true,
+  auth: { user: "millionsend", pass: process.env.MILLIONSEND_API_KEY },
+});
+
+await transport.sendMail({
+  from: "Acme <hello@acme.com>",
+  to: "someone@example.com",
+  subject: "Olá",
+  html: "<p>Enviado por SMTP.</p>",
+});
+```
+
+O endereço do `From` precisa estar num domínio que sua equipe verificou.
+
+## Limites
+
+- **Tamanho:** 25 MiB por mensagem, e anexos até 10 MiB no total (`552`
+  acima de qualquer um).
+- **Destinatários:** 50 por mensagem (`452` acima disso).
+- **Taxa:** cada mensagem conta no orçamento por minuto da chave, o mesmo das
+  requisições à API, e no limite de 3.000 mensagens SMTP por minuto por
+  equipe, somando todas as chaves. Passando de qualquer um, o relay responde
+  `451 4.7.1` no `MAIL FROM`, e o cliente guarda a mensagem e tenta de novo.
+- **Conexões:** 10 simultâneas por endereço. Três logins com falha fecham a
+  conexão, e depois de 20 em um minuto vindos de um endereço, cada nova falha
+  a fecha na hora até o minuto acabar. Uma chave válida continua entrando.
+
+## Cabeçalhos
+
+Dos cabeçalhos da própria mensagem, o relay só leva `In-Reply-To` e
+`References`, para as respostas ficarem na mesma conversa. Cabeçalhos
+personalizados como `X-*` ou `OTP-Token` exigem o
+[`POST /emails`](/pt-BR/api-reference).
+
+## Respostas que você pode ver
+
+| Resposta | Significado |
+| -------- | ----------- |
+| `535`    | Usuário errado, ou a senha não é uma chave de API válida |
+| `421`    | Conexões ou logins com falha demais vindos do seu endereço; a conexão fecha |
+| `554`    | O domínio do `From` não está verificado para sua equipe |
+| `451`    | Temporário: limite de taxa, ou o envio da equipe está pausado. O cliente tenta de novo |
+| `452`    | Temporário: destinatários demais, ou uma cota diária ou mensal foi atingida |
+| `550`    | Todos os destinatários estão suprimidos, ou a equipe está suspensa |
+| `5.1.2`  | O domínio de um destinatário nunca recebe e-mail; os outros seguem |
+| `552`    | A mensagem passa de 25 MiB, ou os anexos passam de 10 MiB |

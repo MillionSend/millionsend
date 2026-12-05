@@ -184,6 +184,7 @@ deployments — see [Billing](/billing); a self-hosted instance has no plan limi
 | `SMTP_PORT` | SMTP relay listen port (default `2587`). |
 | `SMTP_PUBLIC_HOST` | Host the dashboard's **Settings → SMTP** tab tells clients to connect to (e.g. `smtp.example.com`). Unset: the host of `APP_BASE_URL`. Set it when the relay answers on another name; the relay itself never reads it. With `IS_CLOUD=true` the tab appears only once this and the STARTTLS keypair are set. |
 | `SMTP_TLS_CERT_PATH` / `SMTP_TLS_KEY_PATH` | STARTTLS keypair for the SMTP relay (PEM paths inside the container). Both set: STARTTLS is offered and required before AUTH. Without the pair the relay refuses to start (unless `SMTP_ALLOW_INSECURE_AUTH=true`). |
+| `SMTP_PROXY_FROM` | Comma-separated addresses of TCP forwarders in front of the relay (e.g. HAProxy with `send-proxy`). Connections from them must open with a PROXY protocol v1 header, and the relay's per-address limits count the client it names. Unset: every connection is a client. |
 | `SMTP_ALLOW_INSECURE_AUTH` | Explicit local/private-network escape hatch for plaintext SMTP AUTH. Keep `false`; never combine `true` with a public bind. |
 | `IS_CLOUD` | Leave `false`. `true` enables hosted-cloud behavior (KMS, Stripe billing). |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `STRIPE_PORTAL_CONFIG` | Hosted cloud only; ignored when `IS_CLOUD=false`. Stripe API key, the signing secret of the webhook endpoint at `/api/billing/webhook`, and an optional customer-portal configuration id. |

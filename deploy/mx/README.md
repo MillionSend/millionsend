@@ -297,6 +297,97 @@ mail, and abuse of it, then never touches the platform's own reputation.
    domain identity, but not which key signs it, so this check is what proves
    the signature.
 
+## SMTP submission forwarder
+
+The same box can front the app's SMTP relay (`PROCESS=smtp`), so customers
+reach it at a public name while the app host's address stays private:
+
+```
+customer's SMTP client
+  → smtp.<your domain>:587          A record → this box, DNS only (grey)
+  → haproxy, profile smtp-forward   plain TCP + PROXY protocol v1 header
+  → the relay over a private network (e.g. a tailnet), which does STARTTLS
+```
+
+The forwarder never sees a key or a password: TLS starts at the relay, so the
+certificate lives on the app host. Steps:
+
+1. **Private network.** The box must reach the relay's host on a private
+   address (Tailscale on both is enough). Note this box's private address.
+2. **App host.** Publish the relay on its private address only, and trust
+   this box's PROXY header. In the app's `.env`:
+
+   ```bash
+   COMPOSE_PROFILES=...,smtp
+   SMTP_PORT=587
+   SMTP_BIND_ADDRESS=<app host's private address>
+   SMTP_PROXY_FROM=<this box's private address>
+   SMTP_PUBLIC_HOST=smtp.<your domain>
+   SMTP_TLS_CERT_PATH=/tls/fullchain.pem
+   SMTP_TLS_KEY_PATH=/tls/privkey.pem
+   ```
+
+   The name points at this box, so the certificate for it comes from a
+   DNS-01 challenge on the app host. With Cloudflare DNS and an API token
+   allowed to edit the zone's DNS in `/root/.secrets/cloudflare.ini`
+   (`dns_cloudflare_api_token = ...`, mode 600):
+
+   ```bash
+   apt-get install -y certbot python3-certbot-dns-cloudflare
+   install -d -m 0750 -o root -g 1000 /opt/millionsend/smtp-tls
+   certbot certonly --dns-cloudflare \
+     --dns-cloudflare-credentials /root/.secrets/cloudflare.ini \
+     -d smtp.<your domain> --non-interactive --agree-tos -m you@example.com \
+     --deploy-hook 'install -m 0640 -o root -g 1000 "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem" /opt/millionsend/smtp-tls/ && docker compose -f /opt/millionsend/docker-compose.yml restart smtp'
+   ```
+
+   The hook copies the keypair where the relay's non-root user can read it,
+   and restarts the relay, which reads the keypair at boot. Its restart fails
+   harmlessly on the first issue, before the relay exists. Mount the copy in
+   `docker-compose.override.yml` next to the compose file:
+
+   ```yaml
+   services:
+     smtp:
+       volumes:
+         - ./smtp-tls:/tls:ro
+       group_add: ["1000"]
+       mem_limit: 1g
+   ```
+
+   If Docker starts before the private interface has its address, the bind
+   fails; `sysctl -w net.ipv4.ip_nonlocal_bind=1`, persisted in
+   `/etc/sysctl.d/`, avoids that. On Tailscale, run
+   `tailscale set --snat-subnet-routes=false` on the app host unless it is a
+   subnet router: otherwise the relay may see the Docker bridge's address
+   instead of this box's. Never put a `172.x` bridge address in
+   `SMTP_PROXY_FROM`.
+3. **Security group.** Add inbound `587/tcp` from `0.0.0.0/0`.
+4. **DNS.** `A smtp → this box's Elastic IP`, DNS only, no AAAA.
+5. **This box.** Fetch the config next to the compose file, then add two
+   lines to `.env` and start:
+
+   ```bash
+   cd /opt/millionsend-mx
+   curl -fsSLO https://raw.githubusercontent.com/MillionSend/millionsend/main/deploy/mx/docker-compose.yml
+   curl -fsSLO https://raw.githubusercontent.com/MillionSend/millionsend/main/deploy/mx/haproxy.cfg
+   echo 'COMPOSE_PROFILES=smtp-forward' >> .env
+   echo 'SMTP_RELAY_UPSTREAM=<app host private address>:587' >> .env
+   docker compose up -d
+   ```
+
+6. **Check** from anywhere:
+
+   ```bash
+   openssl s_client -starttls smtp -connect smtp.<your domain>:587 \
+     -servername smtp.<your domain> -verify_hostname smtp.<your domain> -brief </dev/null
+   ```
+
+   `Verification: OK` means the chain reached the relay and its certificate
+   matches. If the handshake fails instead, compare `SMTP_PROXY_FROM` with
+   the address the relay sees this box connect from: when they differ, the
+   relay takes the PROXY header for an SMTP command and refuses it.
+
 ## Operations
 
 - **Logs** are one JSON object per line: `listening`, `tls_loaded`,
