@@ -17,7 +17,7 @@
     "subtitle": "Aponte o cliente SMTP do seu app para o relay desta implantação.",
     "host": "Host",
     "port": "Porta",
-    "portNote": "Para conexão criptografada/TLS use 587 ou 2465.",
+    "portNote": "Conecte com STARTTLS, exigido antes de autenticar. TLS implícito (porta 465) não é oferecido.",
     "user": "Usuário",
     "password": "Senha",
     "passwordNote": "Use qualquer chave de API como senha.",
