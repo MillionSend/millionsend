@@ -11,8 +11,10 @@ import {
   fetchDeliverabilityHealth,
   forgetAbuseRecords,
   formatMailPercent,
+  freePoolOwner,
   guardrailMetricOf,
   isSilentlySuspended,
+  leaveFreePool,
   liftDeliverabilityPause,
   liveSupportViewForTeam,
   monitorFlagLine,
@@ -453,10 +455,16 @@ export const consoleTeamsRouter = router({
       if (!rung) throw new TRPCError({ code: "BAD_REQUEST", message: "unknown_rung" });
       const before = { plan: team.plan as string, planQuota: team.planQuota };
       if (before.plan === rung.plan && before.planQuota === rung.planQuota) return;
-      await ctx.db
-        .update(t)
-        .set({ plan: rung.plan as Plan, planQuota: rung.planQuota })
-        .where(eq(t.id, team.id));
+      const pool = freePoolOwner(team);
+      const leaving = pool && !freePoolOwner({ ...team, plan: rung.plan as Plan }) ? pool : null;
+      await ctx.db.transaction(async (tx) => {
+        const txDb = tx as unknown as typeof ctx.db;
+        if (leaving) await leaveFreePool(txDb, { teamId: team.id, ownerId: leaving });
+        await txDb
+          .update(t)
+          .set({ plan: rung.plan as Plan, planQuota: rung.planQuota })
+          .where(eq(t.id, team.id));
+      });
       const typeChange = before.plan === "system" || rung.plan === "system";
       await auditOperator(ctx, {
         teamId: team.id,

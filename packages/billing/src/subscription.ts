@@ -1,4 +1,11 @@
-import { DAY_MS, type PlanRung, type PlanRungKey, rungByKey } from "@millionsend/core";
+import {
+  DAY_MS,
+  freePoolOwner,
+  leaveFreePool,
+  type PlanRung,
+  type PlanRungKey,
+  rungByKey,
+} from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { and, eq, sql } from "drizzle-orm";
@@ -63,6 +70,8 @@ export async function applySubscription(
           id: schema.teams.id,
           plan: schema.teams.plan,
           planQuota: schema.teams.planQuota,
+          currentPeriodEnd: schema.teams.currentPeriodEnd,
+          poolOwnerId: schema.teams.poolOwnerId,
           stripeSubscriptionId: schema.teams.stripeSubscriptionId,
           stripeOverageItemId: schema.teams.stripeOverageItemId,
         })
@@ -134,6 +143,11 @@ export async function applySubscription(
   if (stripe && team.stripeOverageItemId && overageItemId === null) {
     await reportOverage({ db: tx, stripe, log }, { teamId: team.id, throughHold: true });
   }
+  const currentPeriodEnd = stamp(base?.current_period_end);
+  const pool = freePoolOwner(team);
+  if (pool && !freePoolOwner({ plan, currentPeriodEnd, poolOwnerId: team.poolOwnerId })) {
+    await leaveFreePool(tx, { teamId: team.id, ownerId: pool });
+  }
   await tx
     .update(schema.teams)
     .set({
@@ -145,7 +159,7 @@ export async function applySubscription(
       pendingRung: entitled ? pendingRungOf(sub, rung) : null,
       moveUpPendingUntil: stamp(sub.pending_update?.expires_at),
       currentPeriodStart: stamp(base?.current_period_start),
-      currentPeriodEnd: stamp(base?.current_period_end),
+      currentPeriodEnd,
       cancelAt: stamp(sub.cancel_at),
     })
     .where(eq(schema.teams.id, team.id));
