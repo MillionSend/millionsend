@@ -1,7 +1,8 @@
+import { utcDay } from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { createTeam, createTestDb } from "@millionsend/test-utils";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type Stripe from "stripe";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OverageInFlightError } from "../src/overage.js";
@@ -90,6 +91,47 @@ async function moveUpPendingUntil(teamId: string): Promise<Date | null | undefin
 
 const callOrder = (first: string, second: string) =>
   expect(state.calls.indexOf(first)).toBeLessThan(state.calls.indexOf(second));
+
+describe("applySubscription", () => {
+  it("takes a team leaving the Free pool out of the pool's day count, and keeps the pool's record", async () => {
+    const owner = "u-pool";
+    const day = utcDay();
+    const leaving = await createTeam(db, "pool-leaving", { poolOwnerId: owner });
+    await createTeam(db, "pool-staying", { poolOwnerId: owner });
+    await db
+      .update(schema.teams)
+      .set({ stripeCustomerId: "cus_1" })
+      .where(eq(schema.teams.id, leaving));
+    await db.insert(schema.usageCounters).values({ teamId: leaving, day, accepted: 100 });
+    await db
+      .insert(schema.freePoolUsage)
+      .values({ ownerId: owner, day, accepted: 104, complained: 1 });
+
+    await applySubscription(
+      db,
+      subscription("sub_1", "cus_1", "active", "millionsend_starter_monthly"),
+      () => {},
+    );
+
+    const [pool] = await db
+      .select()
+      .from(schema.freePoolUsage)
+      .where(and(eq(schema.freePoolUsage.ownerId, owner), eq(schema.freePoolUsage.day, day)));
+    expect(pool).toMatchObject({ accepted: 4, complained: 1 });
+
+    // A later sync of the same paid subscription releases nothing more.
+    await applySubscription(
+      db,
+      subscription("sub_1", "cus_1", "active", "millionsend_starter_monthly"),
+      () => {},
+    );
+    const [again] = await db
+      .select({ accepted: schema.freePoolUsage.accepted })
+      .from(schema.freePoolUsage)
+      .where(and(eq(schema.freePoolUsage.ownerId, owner), eq(schema.freePoolUsage.day, day)));
+    expect(again?.accepted).toBe(4);
+  });
+});
 
 describe("changeRung up", () => {
   it("settles usage under the old rung, then re-prices both items at once and re-reads Stripe", async () => {

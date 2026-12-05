@@ -765,6 +765,7 @@ export {
   bookFreeBurst,
   bumpFreePoolUsage,
   dailyCeiling,
+  leaveFreePool,
   type QuotaResult,
   quotaChargeAt,
   quotaRoom,

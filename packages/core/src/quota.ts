@@ -344,6 +344,33 @@ export async function releaseQuota(
 }
 
 /**
+ * Takes a team's sends of the UTC day out of its Free pool's day count, for
+ * a team leaving the pool (moving to a paid plan): its own plan covers it
+ * from now on, so what it sent on Free today must not hold back the Free
+ * teams it leaves behind. The bounce and complaint record stays with the
+ * pool. Call in the transaction that changes the plan, before any paid send
+ * bumps the team's counter. Floors at zero.
+ */
+export async function leaveFreePool(
+  db: Db,
+  params: { teamId: string; ownerId: string; day?: string },
+): Promise<void> {
+  const day = params.day ?? utcDay();
+  const t = schema.usageCounters;
+  const p = schema.freePoolUsage;
+  // ponytail: a team that joined the pool mid-day (lapsed to Free today) also
+  // releases its pre-pool sends; the pool floors at zero, so the worst case
+  // is one generous day for its Free siblings.
+  await db.execute(sql`
+    update ${p}
+    set accepted = greatest(${p.accepted} - coalesce((
+      select ${t.accepted} from ${t} where ${t.teamId} = ${params.teamId} and ${t.day} = ${day}
+    ), 0), 0)
+    where ${p.ownerId} = ${params.ownerId} and ${p.day} = ${day}
+  `);
+}
+
+/**
  * Sends counted so far on a UTC day against a daily cap: the Free pool's
  * counter when the quota carries one, the team's own otherwise. Every reader
  * that compares a day's usage with the cap, or shows it, reads it here.
