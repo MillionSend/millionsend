@@ -20,7 +20,7 @@
     "linkifyjs": "^4.3.3"
   },
   "devDependencies": {
-    "@types/node": "^22.20.5",
+    "@types/node": "^22.20.7",
     "typescript": "^7.0.2"
   }
 }
