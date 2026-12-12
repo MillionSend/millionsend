@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { regionFlag, regionName } from "./regions";
+import { isCloudflareRoute, regionFlag, regionName } from "./regions";
 
 /**
  * "🇧🇷 São Paulo (sa-east-1)" — flag + localized city + region code.
@@ -15,6 +15,8 @@ export function RegionLabel({
   variant?: "list" | "meta";
 }) {
   const t = useTranslations("domains");
+  // Cloudflare's lane is named by its provider: no code to show beside it.
+  if (isCloudflareRoute(region)) return <>{regionName(region, t)}</>;
   return (
     <>
       {regionFlag(region)} {regionName(region, t)}{" "}

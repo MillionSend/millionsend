@@ -320,6 +320,7 @@ describe("navigation", () => {
           createElement(SettingsTabsNav, {
             showBilling: false,
             showSes: true,
+            showCloudflare: false,
             showSmtp: true,
             showReceiving: false,
           }),

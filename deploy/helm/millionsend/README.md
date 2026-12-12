@@ -98,7 +98,9 @@ Secret, which every pod but docs loads.
 
 Required keys: `DATABASE_URL`, `MASTER_ENCRYPTION_KEY`, `BETTER_AUTH_SECRET`.
 Also add `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, unless the pods get AWS
-credentials some other way (see below). Add `S3_ACCESS_KEY_ID`,
+credentials some other way (see below). Add `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_API_TOKEN` when `config.EMAIL_PROVIDERS` lists `cloudflare` (the
+default is `ses`): without them the pods stop at boot. Add `S3_ACCESS_KEY_ID`,
 `S3_SECRET_ACCESS_KEY` and `S3_ENDPOINT` when you use uploads or backups.
 
 ```sh
@@ -267,10 +269,11 @@ sync fails: manage the SealedSecret in its own Application that syncs first.
 `ingress.hosts[].paths[].component` routes each path to `web`, `api` or `docs`.
 Set `ingress.className` for your controller (`traefik`, `alb`, `nginx`, ...).
 
-The default host carries two paths, in this order: `/ses/events` (`Exact`) to
+The default host carries three paths, in this order: `/ses/events` (`Exact`) to
 `api`, which confirms the SNS subscription and receives the bounce, complaint and
 delivery notifications (routed to `web` it answers 404 and the subscription stays
-pending), and `/` to `web`.
+pending), `/cloudflare/events` (`Exact`) to `api`, where the Cloudflare events
+Worker posts, and `/` to `web`.
 
 `APP_BASE_URL` must match the dashboard's public origin exactly. Set
 `config.PUBLIC_API_URL` whenever the api gets its own host or prefix: without it

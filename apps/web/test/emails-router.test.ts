@@ -309,7 +309,12 @@ describe("emails.list sources", () => {
       sendsAfter: reset,
       resetsAt: reset,
     });
-    expect(got.sendingDomain).toEqual({ id: domainId, name: "nova.example", cap: 300 });
+    expect(got.sendingDomain).toEqual({
+      id: domainId,
+      name: "nova.example",
+      region: "us-east-1",
+      cap: 300,
+    });
     expect((await caller(team).emails.get({ id: first })).pending).toMatchObject({ ahead: 0 });
     expect((await caller(team).emails.stats()).queuedQuota).toBe(1);
 
@@ -320,7 +325,12 @@ describe("emails.list sources", () => {
       .where(eq(schema.domains.id, domainId));
     const trusted = await caller(team).emails.get({ id: second });
     expect(trusted.pending).toEqual({ kind: "waiting" });
-    expect(trusted.sendingDomain).toEqual({ id: domainId, name: "nova.example", cap: null });
+    expect(trusted.sendingDomain).toEqual({
+      id: domainId,
+      name: "nova.example",
+      region: "us-east-1",
+      cap: null,
+    });
   });
 
   it("tells a broadcast copy waiting on its domain's warm-up from one under the new domain limit", async () => {

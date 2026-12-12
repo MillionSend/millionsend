@@ -1,10 +1,18 @@
 import {
+  CloudflareNotConfiguredError,
+  createCloudflareClient,
+  sendSimpleEmail as sendCloudflareSimpleEmail,
+} from "@millionsend/cloudflare";
+import {
   accountEmailFrom,
   accountMailDeliverable,
+  cloudflareCredentials,
+  defaultEmailProvider,
+  defaultSendingRegion,
   env,
   isCloudDeployment,
+  isCloudflareRegion,
   notificationsEmailFrom,
-  servedRegions,
 } from "@millionsend/config";
 import {
   type AccountMailKind,
@@ -62,6 +70,17 @@ export function awsCredentialsConfigured(): boolean {
     process.env.AWS_DEFAULT_CHAIN === "true" ||
     process.env.AWS_DEFAULT_CHAIN === "1"
   );
+}
+
+/**
+ * Whether this process can reach the provider system mail goes out through
+ * when no team holds its sender: Cloudflare's credentials when Cloudflare is
+ * the default route, else SES's (awsCredentialsConfigured).
+ */
+export function systemMailReachable(): boolean {
+  return defaultEmailProvider() === "cloudflare"
+    ? cloudflareCredentials() !== null
+    : awsCredentialsConfigured();
 }
 
 /**
@@ -348,9 +367,9 @@ export interface SystemMailDeps {
 
 /**
  * Account mail rides the team pipeline when a team holds the sender's
- * verified domain (core sendSystemMail), else SESv2 Simple content as
- * before — in that domain's region when a team holds it, else the default
- * served region. Clients are built per send: system mail is rare, so there
+ * verified domain (core sendSystemMail), else goes out raw — SESv2 Simple
+ * content, or Cloudflare's send — on that domain's route when a team holds
+ * it, else the default one. Clients are built per send: system mail is rare, so there
  * is nothing worth caching.
  */
 export const defaultSystemMailDeps: SystemMailDeps = {
@@ -361,15 +380,25 @@ export const defaultSystemMailDeps: SystemMailDeps = {
         keyring: getKeyring(),
         isCloud: isCloudDeployment(),
         enqueueEmailSend,
-        raw: (m, owner) =>
-          sendSimpleEmail(
+        // On the owning domain's route, else the default one (an SES region
+        // or Cloudflare's lane).
+        raw: async (m, owner) => {
+          const region = owner?.region ?? defaultSendingRegion();
+          if (isCloudflareRegion(region)) {
+            const credentials = cloudflareCredentials();
+            if (!credentials) throw new CloudflareNotConfiguredError();
+            await sendCloudflareSimpleEmail(createCloudflareClient(credentials), m);
+            return;
+          }
+          await sendSimpleEmail(
             createSesSendClient({
-              region: owner?.region ?? servedRegions()[0] ?? env.AWS_REGION,
+              region,
               accessKeyId: env.AWS_ACCESS_KEY_ID,
               secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
             }),
             m,
-          ),
+          );
+        },
       },
       message,
       opts,

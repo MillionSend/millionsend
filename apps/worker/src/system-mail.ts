@@ -1,4 +1,16 @@
-import { accountEmailFrom, env, notificationsEmailFrom, servedRegions } from "@millionsend/config";
+import {
+  CloudflareNotConfiguredError,
+  createCloudflareClient,
+  sendSimpleEmail as sendCloudflareSimpleEmail,
+} from "@millionsend/cloudflare";
+import {
+  accountEmailFrom,
+  cloudflareCredentials,
+  defaultSendingRegion,
+  env,
+  isCloudflareRegion,
+  notificationsEmailFrom,
+} from "@millionsend/config";
 import {
   type AccountMailKind,
   accountLocale,
@@ -24,8 +36,9 @@ export interface SystemMailer {
 /**
  * Account notifications to team owners and the instance operator. They ride
  * the team pipeline into whichever team holds the sender's verified domain
- * (core sendSystemMail) and go out raw when no team does — from that
- * domain's region when a team holds it, else the default served region.
+ * (core sendSystemMail) and go out raw when no team does — on that
+ * domain's route when a team holds it, else the default one (an SES region
+ * or Cloudflare's lane).
  * Without a configured sender the mailer is a no-op: the webhook events
  * still carry the same facts.
  */
@@ -41,17 +54,26 @@ export function createSystemMailer(deps: {
     );
     return { send: async () => {} };
   }
-  // Built per send: raw account mail is rare, so there is nothing worth caching.
-  const raw = (m: SystemMailMessage, owner: SenderDomainOwner | null) =>
-    sendSimpleEmail(
+  // Built per send: raw account mail is rare, so there is nothing worth
+  // caching. It goes out on the owning domain's route, else the default one.
+  const raw = async (m: SystemMailMessage, owner: SenderDomainOwner | null) => {
+    const region = owner?.region ?? defaultSendingRegion();
+    if (isCloudflareRegion(region)) {
+      const credentials = cloudflareCredentials();
+      if (!credentials) throw new CloudflareNotConfiguredError();
+      await sendCloudflareSimpleEmail(createCloudflareClient(credentials), m);
+      return;
+    }
+    await sendSimpleEmail(
       createSesSendClient({
-        region: owner?.region ?? servedRegions()[0] ?? env.AWS_REGION,
+        region,
         ...(env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY
           ? { accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY }
           : {}),
       }),
       m,
     );
+  };
   const sendDeps = {
     db: deps.db,
     keyring: deps.keyring,

@@ -1,4 +1,11 @@
-import { isCloudDeployment, sharedInboxDomain } from "@millionsend/config";
+import { isUtf8 } from "node:buffer";
+import { isCloudflareApiError } from "@millionsend/cloudflare";
+import {
+  defaultSendingRegion,
+  isCloudDeployment,
+  isCloudflareRegion,
+  sharedInboxDomain,
+} from "@millionsend/config";
 import {
   abuseRules,
   applyStatusCas,
@@ -95,6 +102,11 @@ export interface SesSender {
     /** Server-owned fallback join key copied into an SES message tag. */
     emailId: string;
     /**
+     * The row's From: SES takes the envelope sender from the MIME, Cloudflare
+     * needs it named (its bare address).
+     */
+    from?: string;
+    /**
      * Envelope recipients from the stored, validated fields — the sender
      * derives the SES Destination from these, never from the MIME headers.
      */
@@ -102,7 +114,10 @@ export interface SesSender {
     cc?: string[] | null;
     bcc?: string[] | null;
     configurationSetName?: string;
-    /** SES region the sending identity is verified in; sender default when absent. */
+    /**
+     * The domain's sending route: the SES region its identity is verified
+     * in, or the Cloudflare lane. The sender's default when absent.
+     */
     region?: string;
     /** The team's SES tenant; only set once the send's identity and set are associated with it. */
     tenantName?: string;
@@ -510,6 +525,18 @@ const TERMINAL_SES_ERRORS = new Set([
   "AccountSuspendedException",
   "BadRequestException",
 ]);
+
+/**
+ * The failure reason for a refusal no retry can fix, or null: SES's terminal
+ * exceptions by name, a Cloudflare refusal by its error code.
+ */
+function terminalSendFailure(err: unknown): string | null {
+  if (isCloudflareApiError(err)) {
+    return err.kind === "rejected" ? `cloudflare_${err.code ?? err.status}` : null;
+  }
+  const name = (err as { name?: string }).name ?? "";
+  return TERMINAL_SES_ERRORS.has(name) ? `ses_${name}` : null;
+}
 
 /**
  * Whether an error came from infrastructure that may recover (a KMS/network
@@ -1050,6 +1077,7 @@ async function sendQueued(
     ...(text ? { text } : {}),
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
     headers,
+    utf8Only: isCloudflareRegion(region ?? defaultSendingRegion()),
   });
 
   // SES rejects a tenant send whose identity or configuration set is not
@@ -1119,6 +1147,7 @@ async function sendQueued(
     deps.ses.sendRaw({
       raw: mime,
       emailId: email.id,
+      from: email.from,
       to: email.to,
       cc: email.cc,
       bcc: email.bcc,
@@ -1148,9 +1177,8 @@ async function sendQueued(
     // bookkeeping failure then leaves the row claimed rather than risking a
     // duplicate delivery.)
     const name = (err as { name?: string }).name ?? "";
-    if (TERMINAL_SES_ERRORS.has(name)) {
-      return fail(`ses_${name}`, true);
-    }
+    const terminal = terminalSendFailure(err);
+    if (terminal) return fail(terminal, true);
     if (name === "AbortError") {
       await purgeCredential();
       throw err;
@@ -1376,6 +1404,8 @@ interface MimeInput {
   text?: string;
   attachments?: EmailAttachment[];
   headers: Record<string, string>;
+  /** The provider takes the MIME as a JSON string (Cloudflare), so every byte of it must be UTF-8. */
+  utf8Only: boolean;
 }
 
 // nodemailer formats these as msg-ids, never encoding them, and takes no
@@ -1394,7 +1424,17 @@ async function buildRawMime(input: MimeInput): Promise<Buffer> {
     ...(input.attachments
       ? {
           attachments: input.attachments.map((a) => {
-            const contentType = sentContentType(a.contentType);
+            let contentType = sentContentType(a.contentType);
+            // A message/* part goes out as it is, never base64 (RFC 2046
+            // §5.2.1), so a forwarded .eml in another charset would be
+            // rewritten on the way. As a plain file it arrives intact.
+            if (
+              input.utf8Only &&
+              /^message\//i.test(contentType ?? "") &&
+              !isUtf8(Buffer.from(a.content, "base64"))
+            ) {
+              contentType = "application/octet-stream";
+            }
             return {
               filename: a.filename,
               content: a.content,

@@ -34,12 +34,14 @@ const iso = (at: Date | null): string | null => at?.toISOString() ?? null;
 const subjectOf = (subject: string): string | null => (subject === "" ? null : subject);
 
 /**
- * The Message-ID header of an SES send. SES's domain varies by region
- * (<id@<region>.amazonses.com>); this one is what the API has always
- * rendered, so threading matches a reply on the local part only.
+ * The Message-ID header of a send. SES reports only the local part and its
+ * domain varies by region (<id@<region>.amazonses.com>); the one here is what
+ * the API has always rendered, so threading matches a reply to SES mail on
+ * the local part only. Cloudflare reports the whole id, domain included.
  */
 export function sesMessageIdHeader(sesMessageId: string): string {
-  return sesMessageId.startsWith("<") ? sesMessageId : `<${sesMessageId}@email.amazonses.com>`;
+  if (sesMessageId.startsWith("<")) return sesMessageId;
+  return sesMessageId.includes("@") ? `<${sesMessageId}>` : `<${sesMessageId}@email.amazonses.com>`;
 }
 
 export function wireLastEvent(status: EmailRow["latestStatus"]): WireLastEvent {

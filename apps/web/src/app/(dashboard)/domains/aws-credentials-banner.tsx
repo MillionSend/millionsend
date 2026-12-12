@@ -1,4 +1,4 @@
-import { isCloudDeployment } from "@millionsend/config";
+import { isCloudDeployment, sesEnabled } from "@millionsend/config";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { codeRichTags } from "@/lib/code-rich-tags";
@@ -10,7 +10,8 @@ import { awsCredentialsConfigured } from "@/server/system-mail";
  * credentials at runtime, so this informs rather than blocks.
  */
 export async function AwsCredentialsBanner() {
-  if (isCloudDeployment() || awsCredentialsConfigured()) return null;
+  // A Cloudflare-only deployment needs no AWS credentials at all.
+  if (isCloudDeployment() || !sesEnabled() || awsCredentialsConfigured()) return null;
   const t = await getTranslations("domains");
   return (
     <div

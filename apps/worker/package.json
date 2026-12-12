@@ -14,6 +14,7 @@
     "@aws-sdk/client-sesv2": "^3.1156.0",
     "@aws-sdk/client-sqs": "^3.1156.0",
     "@millionsend/billing": "workspace:*",
+    "@millionsend/cloudflare": "workspace:*",
     "@millionsend/config": "workspace:*",
     "@millionsend/core": "workspace:*",
     "@millionsend/db": "workspace:*",

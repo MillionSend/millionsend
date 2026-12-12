@@ -9,6 +9,11 @@ export type RegionAccount =
 
 export interface RegionAccountDeps {
   accountClient(region: string): SesAccountClient;
+  /**
+   * A route that is not an SES region (Cloudflare's lane), read in
+   * GetAccount's shape; null for an SES region, which GetAccount reads.
+   */
+  otherRoute?(region: string): Promise<SesAccountOverview> | null;
   now?(): Date;
 }
 
@@ -27,7 +32,8 @@ async function probe(region: string, deps: RegionAccountDeps): Promise<RegionAcc
   const now = deps.now?.() ?? new Date();
   const started = Date.now();
   try {
-    const overview = await getAccountOverview(deps.accountClient(region));
+    const overview = await (deps.otherRoute?.(region) ??
+      getAccountOverview(deps.accountClient(region)));
     return { region, ok: true, overview, probedAt: now, latencyMs: Date.now() - started };
   } catch (error) {
     return {

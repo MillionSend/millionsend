@@ -1,10 +1,17 @@
 import { cancelTeamSubscription } from "@millionsend/billing";
 import {
+  CloudflareNotConfiguredError,
+  createCloudflareClient,
+  removeSendingDomainFor,
+} from "@millionsend/cloudflare";
+import {
   accountEmailFrom,
+  cloudflareCredentials,
   disposableEmailsBlocked,
   env,
   invitesPerTeamPerDay,
   isCloudDeployment,
+  isCloudflareRegion,
   notificationsEmailFrom,
   receivingEnabled,
 } from "@millionsend/config";
@@ -87,10 +94,10 @@ import { smtpRelayOffered } from "../smtp";
 import { deletePublicObject, keyFromPublicUrl, uploadsEnabled } from "../storage";
 import { assertTeamNotSuspended } from "../suspension-lock";
 import {
-  awsCredentialsConfigured,
   buildInvitationEmail,
   defaultSystemMailDeps,
   type SystemMailDeps,
+  systemMailReachable,
 } from "../system-mail";
 import { teamNameSchema } from "../team-name";
 import { protectedProcedure, publicProcedure, router, teamProcedure } from "../trpc";
@@ -108,11 +115,17 @@ function assertCanManageMembers(role: string): void {
  */
 export interface TeamDeletionDeps {
   cancelSubscription(db: Db, teamId: string): Promise<void>;
-  /** `tenant` set = the identity is associated with the team's SES tenant and must be detached first. */
+  /**
+   * Removes the domain's sending identity: the SES identity (`tenant` set =
+   * associated with the team's SES tenant, detached first), or on
+   * Cloudflare's lane its sending entry.
+   */
   deleteSesIdentity(domain: {
     name: string;
     region: string;
     tenant?: string | undefined;
+    cloudflareZoneId?: string | null | undefined;
+    cloudflareSubdomainId?: string | null | undefined;
   }): Promise<void>;
   /** Drops the team's SES tenant in one region; a tenant already gone is fine. */
   deleteSesTenant(params: { tenantName: string; region: string }): Promise<void>;
@@ -130,7 +143,16 @@ const sesClientFor = (region: string) =>
 
 const defaultTeamDeletionDeps: TeamDeletionDeps = {
   cancelSubscription: (db, teamId) => cancelTeamSubscription({ stripe: getStripe(), db }, teamId),
-  deleteSesIdentity: async ({ name, region, tenant }) => {
+  deleteSesIdentity: async ({ name, region, tenant, cloudflareZoneId, cloudflareSubdomainId }) => {
+    if (isCloudflareRegion(region)) {
+      const credentials = cloudflareCredentials();
+      if (!credentials) throw new CloudflareNotConfiguredError();
+      await removeSendingDomainFor(createCloudflareClient(credentials), {
+        cloudflareZoneId: cloudflareZoneId ?? null,
+        cloudflareSubdomainId: cloudflareSubdomainId ?? null,
+      });
+      return;
+    }
     const client = sesClientFor(region);
     if (tenant) await disassociateIdentity(client, { tenantName: tenant, region, identity: name });
     await deleteDomainIdentity(client, { domain: name });
@@ -205,9 +227,9 @@ function maskEmail(email: string): string {
   return at <= 0 ? "***" : `${email[0]}***${email.slice(at)}`;
 }
 
-/** Invite emails need SES reach and a system sender; without both the link is the only credential. */
+/** Invite emails need the default route's reach and a system sender; without both the link is the only credential. */
 function inviteEmailsEnabled(): boolean {
-  return awsCredentialsConfigured() && Boolean(notificationsEmailFrom());
+  return systemMailReachable() && Boolean(notificationsEmailFrom());
 }
 
 // Invite spam guard shared by create and resend, keyed by team.
@@ -451,6 +473,8 @@ export function createSettingsRouter(
               name: schema.domains.name,
               region: schema.domains.region,
               sesTenantAssociatedAt: schema.domains.sesTenantAssociatedAt,
+              cloudflareZoneId: schema.domains.cloudflareZoneId,
+              cloudflareSubdomainId: schema.domains.cloudflareSubdomainId,
             })
             .from(schema.domains)
             .where(eq(schema.domains.teamId, ctx.teamId));
@@ -467,6 +491,12 @@ export function createSettingsRouter(
               name: domain.name,
               region: domain.region,
               ...(domain.sesTenantAssociatedAt ? { tenant: ctx.teamId } : {}),
+              ...(isCloudflareRegion(domain.region)
+                ? {
+                    cloudflareZoneId: domain.cloudflareZoneId,
+                    cloudflareSubdomainId: domain.cloudflareSubdomainId,
+                  }
+                : {}),
             }),
           ),
           ...(logoUrl ? [deps.deleteLogo(logoUrl)] : []),

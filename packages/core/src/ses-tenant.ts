@@ -1,6 +1,7 @@
+import { CLOUDFLARE_REGION } from "@millionsend/config";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { type AuditActor, recordAudit } from "./audit.js";
 
 /**
@@ -91,10 +92,13 @@ export async function syncTenantSendingStatus(
     .select({ suspendedAt: schema.teams.suspendedAt })
     .from(schema.teams)
     .where(eq(schema.teams.id, params.teamId));
+  // Tenants are SES's: a domain on the Cloudflare lane has none to update.
   const domains = await db
     .selectDistinct({ region: schema.domains.region })
     .from(schema.domains)
-    .where(eq(schema.domains.teamId, params.teamId));
+    .where(
+      and(eq(schema.domains.teamId, params.teamId), ne(schema.domains.region, CLOUDFLARE_REGION)),
+    );
   const [shared] = await db
     .select({ region: schema.sharedInboxDomains.sesTenantRegion })
     .from(schema.sharedInboxDomains)

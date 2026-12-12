@@ -1,4 +1,13 @@
 import {
+  type CloudflareEmailClient,
+  cloudflareVerificationSource,
+  isSendingDomainGone,
+  removeSendingDomain,
+  requireCloudflareClient,
+  sendingDomainRef,
+} from "@millionsend/cloudflare";
+import { isCloudflareRegion } from "@millionsend/config";
+import {
   broadcastSendSpacingMs,
   buildAccountMail,
   checkWarmups,
@@ -1059,6 +1068,8 @@ const REVERIFY_BATCH = 100;
 
 export interface ReverifyDomainsDeps {
   clientForRegion: (region: string) => SesIdentityClient;
+  /** Cloudflare Email Service, for domains on its lane; absent when the deployment does not offer it. */
+  cloudflare?: CloudflareEmailClient | null | undefined;
   resolver: DnsResolver;
   /** The domain.age job, asked again when a domain verifies. */
   enqueueDomainAge?: ((domainId: string) => Promise<void>) | undefined;
@@ -1099,6 +1110,9 @@ export async function reverifyDomains(db: Db, deps: ReverifyDomainsDeps): Promis
       mailFromSubdomain: schema.domains.mailFromSubdomain,
       dkimSelector: schema.domains.dkimSelector,
       dkimPublicKey: schema.domains.dkimPublicKey,
+      providerRecords: schema.domains.providerRecords,
+      cloudflareZoneId: schema.domains.cloudflareZoneId,
+      cloudflareSubdomainId: schema.domains.cloudflareSubdomainId,
       trackingSubdomain: schema.domains.trackingSubdomain,
       status: schema.domains.status,
       verifiedAt: schema.domains.verifiedAt,
@@ -1124,7 +1138,9 @@ export async function reverifyDomains(db: Db, deps: ReverifyDomainsDeps): Promis
   for (const domain of batch) {
     try {
       const result = await computeDomainVerification(
-        deps.clientForRegion(domain.region),
+        isCloudflareRegion(domain.region)
+          ? cloudflareVerificationSource(requireCloudflareClient(deps.cloudflare), domain)
+          : deps.clientForRegion(domain.region),
         deps.resolver,
         domain,
       );
@@ -1144,15 +1160,17 @@ export async function reverifyDomains(db: Db, deps: ReverifyDomainsDeps): Promis
         });
       }
     } catch (err) {
-      if ((err as { name?: string }).name === "NotFoundException") {
-        // The SES identity is gone (deleted outside the app): the stored
-        // status is a lie the send gate would keep trusting. Terminal —
-        // re-adding the domain is the only way back.
+      if ((err as { name?: string }).name === "NotFoundException" || isSendingDomainGone(err)) {
+        // The SES identity (or the Cloudflare sending entry) is gone, deleted
+        // outside the app: the stored status is a lie the send gate would
+        // keep trusting. Terminal — re-adding the domain is the only way back.
         await db
           .update(schema.domains)
           .set({ status: "failed", lastCheckedAt: now })
           .where(eq(schema.domains.id, domain.id));
-        console.warn(`domains.reverify: ${domain.name} has no SES identity; marked failed`);
+        console.warn(
+          `domains.reverify: ${domain.name} has no ${isCloudflareRegion(domain.region) ? "Cloudflare sending entry" : "SES identity"}; marked failed`,
+        );
         continue;
       }
       failed += 1;
@@ -1175,6 +1193,7 @@ class ReapRaced extends Error {}
 
 export interface ReapUnverifiedDomainsDeps {
   clientForRegion: (region: string) => SesIdentityClient;
+  cloudflare?: CloudflareEmailClient | null | undefined;
   /** Arms the webhook drain for the failed emails' rows; absent, the reconcile sweep sends them. */
   enqueueWebhookDelivery?: WebhookEnqueue | undefined;
   now?: Date;
@@ -1218,11 +1237,30 @@ export async function reapUnverifiedDomains(
           name: d.name,
           region: d.region,
           sesTenantAssociatedAt: d.sesTenantAssociatedAt,
+          cloudflareZoneId: d.cloudflareZoneId,
+          cloudflareSubdomainId: d.cloudflareSubdomainId,
         })
         .from(d)
         .where(and(eq(d.id, id), isNull(d.verifiedAt)));
       if (!domain) continue;
-      if (!(await isIdentitySharedByOtherDomains(db, domain))) {
+      if (isCloudflareRegion(domain.region)) {
+        if (!(await isIdentitySharedByOtherDomains(db, domain))) {
+          const client = requireCloudflareClient(deps.cloudflare);
+          const ref = sendingDomainRef(domain);
+          if (ref) {
+            // As for SES below: records Cloudflare already reads as right
+            // are the DNS owner's, never a squatter's.
+            const live = await cloudflareVerificationSource(client, domain)
+              .verification()
+              .catch((err: unknown) => {
+                if (isSendingDomainGone(err)) return null;
+                throw err;
+              });
+            if (live?.dkimStatus === "SUCCESS") continue;
+            await removeSendingDomain(client, ref);
+          }
+        }
+      } else if (!(await isIdentitySharedByOtherDomains(db, domain))) {
         try {
           // The stored verifiedAt lags SES by up to a reverify cycle: a DKIM
           // check that succeeded right at SES's 72h deadline may not be

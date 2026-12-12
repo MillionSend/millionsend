@@ -12,6 +12,7 @@ import { type DmarcLookup, type DmarcPolicy, lookupDmarc } from "./dmarc.js";
 import { checkDnsRecordsDetailed, type DnsResolver } from "./dns-check.js";
 import {
   DKIM_SELECTOR,
+  type DnsRecord,
   type DnsRecordGroup,
   type DomainVerification,
   dnsRecordsForDomain,
@@ -48,6 +49,38 @@ export interface LiveDnsRow {
   inherited?: { name: string; policy: DmarcPolicy } | undefined;
 }
 
+/** The domain columns the checklist reads. */
+export interface ChecklistDomain {
+  name: string;
+  region: string;
+  mailFromSubdomain: string;
+  dkimSelector: string | null;
+  dkimPublicKey: string | null;
+  /** Records a provider names itself (Cloudflare); null or absent derives SES's. */
+  providerRecords?: readonly DnsRecord[] | null | undefined;
+}
+
+/**
+ * Where a domain's identity status comes from when it is not an SES
+ * identity: the provider's own verdict in SES's vocabulary (Cloudflare's
+ * live DNS status, for one).
+ */
+export interface VerificationSource {
+  verification(): Promise<DomainVerification>;
+  /** The records the provider requires now, which it may have changed since the domain stored them. */
+  records(): Promise<DnsRecord[]>;
+}
+
+/** An SES client asks GetEmailIdentity; any other source answers for itself. */
+export function readVerification(
+  source: SesIdentityClient | VerificationSource,
+  domain: string,
+): Promise<DomainVerification> {
+  return "verification" in source
+    ? source.verification()
+    : getDomainVerification(source, { domain });
+}
+
 const rowKey = (row: { type: string; name: string; value: string }) =>
   `${row.type}\t${row.name}\t${row.value}`;
 
@@ -61,13 +94,7 @@ const rowKey = (row: { type: string; name: string; value: string }) =>
  * never gates status), so the caller decides whether the row exists.
  */
 export function dnsChecklist(input: {
-  domain: {
-    name: string;
-    region: string;
-    mailFromSubdomain: string;
-    dkimSelector: string | null;
-    dkimPublicKey: string | null;
-  };
+  domain: ChecklistDomain;
   verification: DomainVerification | null;
   live?: LiveDnsRow[] | undefined;
   dmarc?: DmarcLookup | undefined;
@@ -82,6 +109,7 @@ export function dnsChecklist(input: {
     dkimPublicKey: domain.dkimPublicKey ?? "",
     mailFromSubdomain: domain.mailFromSubdomain,
     region: domain.region,
+    providerRecords: domain.providerRecords,
   }).map((record) => ({
     ...record,
     // DMARC is recommended-only: SES never checks it, so it carries no state.
@@ -133,6 +161,8 @@ export interface DomainVerificationResult {
   /** Per-record live verdicts in the domains.dns_records snapshot shape. */
   dnsRecords: { group: string; name: string; type: string; status: LiveDnsStatus }[];
   dmarc: DmarcLookup;
+  /** The provider's records re-read because the stored ones were out of date; absent otherwise. */
+  providerRecords?: DnsRecord[] | undefined;
 }
 
 /**
@@ -146,23 +176,42 @@ export interface DomainVerificationResult {
  * record is removed after verification, without waiting for a page open.
  *
  * Covers exactly `dnsRecordsForDomain` (DKIM, MAIL FROM MX + SPF, DMARC) — the
- * complete set that determines status. The app-layer tracking CNAME is not
+ * complete set that determines status. `source` is the domain's provider: an
+ * SES client for an SES identity, a VerificationSource for any other (whose
+ * records ride the domain's providerRecords). The app-layer tracking CNAME is not
  * emitted here: its target is app-instance-specific and it never gates status,
  * so a display-only caller appends it separately.
+ *
+ * A provider that reads the domain as ready while its stored records do not
+ * check out has renamed or re-keyed them: they are read again and the check
+ * runs once more against those. And the provider's own verdict holds: a domain
+ * it does not read as ready is never `verified`, whatever rows it listed.
  */
 export async function computeDomainVerification(
-  sesClient: SesIdentityClient,
+  source: SesIdentityClient | VerificationSource,
   resolver: DnsResolver,
-  domain: {
-    name: string;
-    region: string;
-    mailFromSubdomain: string;
-    dkimSelector: string | null;
-    dkimPublicKey: string | null;
-    trackingSubdomain: string | null;
-  },
+  domain: ChecklistDomain & { trackingSubdomain: string | null },
 ): Promise<DomainVerificationResult> {
-  const verification = await getDomainVerification(sesClient, { domain: domain.name });
+  const verification = await readVerification(source, domain.name);
+  const result = await checkDomain(verification, resolver, domain);
+  if (!("verification" in source)) return result;
+  if (!verification.verifiedForSending) {
+    return result.status === "verified" ? { ...result, status: "pending" } : result;
+  }
+  if (result.status === "verified") return result;
+  const providerRecords = await source.records();
+  return {
+    ...(await checkDomain(verification, resolver, { ...domain, providerRecords })),
+    providerRecords,
+  };
+}
+
+/** One pass of the checklist against live DNS, folded with the provider's verdict. */
+async function checkDomain(
+  verification: DomainVerification,
+  resolver: DnsResolver,
+  domain: ChecklistDomain,
+): Promise<DomainVerificationResult> {
   // DMARC skips the exact-name check and rides RFC 7489 §6.6.3 discovery
   // (send domain, then the organizational domain): a subdomain sender covered
   // by the apex record reads found, since that is the policy receivers apply
@@ -214,14 +263,16 @@ export async function computeDomainVerification(
  * only conclusive picture consumers have; partial results still write.
  */
 export function verificationDbPatch(
-  result: Pick<DomainVerificationResult, "dnsRecords" | "dmarc">,
+  result: Pick<DomainVerificationResult, "dnsRecords" | "dmarc" | "providerRecords">,
   now: Date,
 ): {
   dnsRecords?: DomainVerificationResult["dnsRecords"];
   dmarcPolicy?: DmarcPolicy | null;
   dmarcCheckedAt?: Date;
+  providerRecords?: DnsRecord[];
 } {
   return {
+    ...(result.providerRecords ? { providerRecords: result.providerRecords } : {}),
     ...(result.dnsRecords.every((r) => r.status === "unknown")
       ? {}
       : { dnsRecords: result.dnsRecords }),

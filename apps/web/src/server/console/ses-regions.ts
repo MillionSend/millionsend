@@ -1,4 +1,12 @@
-import { env, servedRegions } from "@millionsend/config";
+import { createCloudflareClient, getCloudflareAccountOverview } from "@millionsend/cloudflare";
+import {
+  cloudflareCredentials,
+  cloudflareEnabled,
+  cloudflareMaxSendRate,
+  env,
+  isCloudflareRegion,
+  sendingRegions,
+} from "@millionsend/config";
 import {
   createRegionAccountCache,
   createSesAccountClient,
@@ -17,6 +25,14 @@ export const defaultRegionAccountDeps: RegionAccountDeps = {
       accessKeyId: env.AWS_ACCESS_KEY_ID,
       secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
     }),
+  // Cloudflare's lane reads its sending limits in GetAccount's shape.
+  otherRoute: (region) => {
+    if (!isCloudflareRegion(region)) return null;
+    const credentials = cloudflareEnabled() ? cloudflareCredentials() : null;
+    return credentials
+      ? getCloudflareAccountOverview(createCloudflareClient(credentials), cloudflareMaxSendRate())
+      : Promise.reject(new Error("Cloudflare Email Service is not configured"));
+  },
 };
 
 /** How long the send planner waits for a cold GetAccount before answering without an estimate. */
@@ -38,12 +54,12 @@ export function regionAccount(
   return cache.get(region, opts);
 }
 
-/** Every served region's account, in served order. */
+/** Every served route's account (SES regions, Cloudflare's lane), in served order. */
 export function servedRegionAccounts(
   opts: { fresh?: boolean; deps?: RegionAccountDeps } = {},
 ): Promise<RegionAccount[]> {
-  if (opts.deps) return createRegionAccountCache(opts.deps).all(servedRegions(), opts);
-  return cache.all(servedRegions(), opts);
+  if (opts.deps) return createRegionAccountCache(opts.deps).all(sendingRegions(), opts);
+  return cache.all(sendingRegions(), opts);
 }
 
 /** The region's account within the planner's patience, or null when SES has not answered yet. */

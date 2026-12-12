@@ -1,0 +1,29 @@
+// The events Worker: consumes Cloudflare Email Service's event subscription
+// queue and posts each batch, signed, to MillionSend's API. See README.md.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "millionsend-email-events",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "queues": {
+    "consumers": [
+      {
+        "queue": "millionsend-email-events",
+        // One POST per batch; the API takes up to 500 events in one.
+        "max_batch_size": 100,
+        "max_batch_timeout": 5,
+        // A batch the API keeps refusing ends on the dead letter queue,
+        // where it waits to be replayed instead of being lost.
+        "max_retries": 10,
+        "dead_letter_queue": "millionsend-email-events-dlq"
+      }
+    ]
+  },
+  "vars": {
+    // Where the API answers POST /cloudflare/events, e.g.
+    // https://api.example.com/cloudflare/events. Set it here or with
+    // `wrangler deploy --var MILLIONSEND_EVENTS_URL:<url>`.
+    "MILLIONSEND_EVENTS_URL": ""
+  },
+  "observability": { "enabled": true }
+}

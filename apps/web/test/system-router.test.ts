@@ -1,7 +1,7 @@
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import type { SesAccountClient } from "@millionsend/ses";
-import { createTestDb } from "@millionsend/test-utils";
+import { createTeam, createTestDb } from "@millionsend/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCaller } from "@/server/routers";
 import { createSystemRouter } from "@/server/routers/system";
@@ -26,6 +26,9 @@ function stubAws(vars: Record<string, string>): void {
     "AWS_DEFAULT_CHAIN",
     "AWS_REGION",
     "AWS_REGIONS",
+    "EMAIL_PROVIDERS",
+    "CLOUDFLARE_ACCOUNT_ID",
+    "CLOUDFLARE_API_TOKEN",
   ]) {
     vi.stubEnv(key, vars[key] ?? "");
   }
@@ -44,8 +47,26 @@ describe("system.awsReadiness", () => {
     });
     expect(await caller().system.awsReadiness()).toEqual({
       credentialsConfigured: true,
+      defaultProvider: "ses",
+      providers: ["ses"],
+      sendingReady: true,
       region: "sa-east-1",
       regions: ["sa-east-1"],
+    });
+  });
+
+  it("with Cloudflare as the default route, is ready on Cloudflare's credentials alone", async () => {
+    stubAws({
+      EMAIL_PROVIDERS: "cloudflare",
+      CLOUDFLARE_ACCOUNT_ID: "acc",
+      CLOUDFLARE_API_TOKEN: "token",
+    });
+    expect(await caller().system.awsReadiness()).toMatchObject({
+      credentialsConfigured: false,
+      defaultProvider: "cloudflare",
+      providers: ["cloudflare"],
+      sendingReady: true,
+      regions: [],
     });
   });
 
@@ -370,6 +391,39 @@ describe("system.instanceSettings", () => {
     // The operator's own account keeps reading them.
     expect(await dbCaller("owner").system.awsReadiness()).toHaveProperty("credentialsConfigured");
   });
+
+  it("offers Cloudflare's route to every team on self-host, on cloud to the operator's alone", async () => {
+    stubAws({
+      AWS_REGION: "us-east-1",
+      EMAIL_PROVIDERS: "ses,cloudflare",
+      CLOUDFLARE_ACCOUNT_ID: "acc",
+      CLOUDFLARE_API_TOKEN: "token",
+    });
+    // The route's production probe asks Cloudflare: never over the network here.
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 500 }));
+    const [operator, tenant] = [await createTeam(db, "operator"), await createTeam(db, "tenant")];
+    await db.insert(schema.teamMembers).values([
+      { teamId: operator, userId: "u1", role: "owner" },
+      { teamId: tenant, userId: "u2", role: "owner" },
+    ]);
+    const routes = async (teamId: string, userId: string) => {
+      const { system } = createCaller({
+        db,
+        session: { user: { id: userId, email: `${userId}@example.com`, name: userId } },
+        teamId,
+        role: "owner",
+      });
+      return (await system.features()).regions.map((r) => r.code);
+    };
+    try {
+      expect(await routes(tenant, "u2")).toEqual(["us-east-1", "cloudflare"]);
+      vi.stubEnv("IS_CLOUD", "true");
+      expect(await routes(tenant, "u2")).toEqual(["us-east-1"]);
+      expect(await routes(operator, "u1")).toEqual(["us-east-1", "cloudflare"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("system.sesEnv / system.eventsHealth", () => {
@@ -410,6 +464,24 @@ describe("system.sesEnv / system.eventsHealth", () => {
       snsTopicsConfigured: false,
       configurationSetConfigured: false,
       eventsHealth: { status: "idle" },
+    });
+  });
+
+  it("judges Cloudflare's events by the Worker secret and names the default route", async () => {
+    vi.stubEnv("EMAIL_PROVIDERS", "cloudflare,ses");
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+    vi.stubEnv("CLOUDFLARE_EVENTS_SECRET", "");
+    expect(await caller().system.sesEnv()).toMatchObject({
+      cloudflareEventsConfigured: false,
+      defaultRoute: "cloudflare",
+    });
+    vi.stubEnv("CLOUDFLARE_EVENTS_SECRET", "a".repeat(64));
+    expect(await caller().system.sesEnv()).toMatchObject({ cloudflareEventsConfigured: true });
+    vi.stubEnv("EMAIL_PROVIDERS", "ses");
+    expect(await caller().system.sesEnv()).toMatchObject({
+      cloudflareEventsConfigured: false,
+      defaultRoute: expect.not.stringMatching(/^cloudflare$/),
     });
   });
 

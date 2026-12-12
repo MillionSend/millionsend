@@ -1000,6 +1000,16 @@ describe("thread resolution (S11)", () => {
       ["threads@in.acme.test"],
     );
     expect(await threadOf(id)).toMatchObject({ threadId: thread, threadProof: "ses_id" });
+
+    // Cloudflare's id is stored whole, and a reply quotes it whole.
+    await db
+      .update(schema.emails)
+      .set({ sesMessageId: "aB3x@acme.test" })
+      .where(eq(schema.emails.id, email?.id ?? ""));
+    const reply = await ingestOne(message({ headers: ["In-Reply-To: <aB3x@acme.test>"] }), [
+      "threads@in.acme.test",
+    ]);
+    expect(await threadOf(reply)).toMatchObject({ threadId: thread, threadProof: "ses_id" });
   });
 
   it("gives another team's SES id or token no proof, and a quoted message-id threads without one", async () => {

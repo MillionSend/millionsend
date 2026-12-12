@@ -142,7 +142,13 @@ function Row({
           <Tooltip
             inline
             text={[
-              t(r.sesComplaintRead ? "sesNone" : "sesUnreadable"),
+              t(
+                r.provider === "cloudflare"
+                  ? "cloudflareNoRate"
+                  : r.sesComplaintRead
+                    ? "sesNone"
+                    : "sesUnreadable",
+              ),
               t("oursWatched", {
                 ours: r.week ? f.pct3(r.week.complaintRate) : "—",
                 limit: f.pctLimit(lines.breaker),
@@ -175,17 +181,22 @@ function Row({
         )}
       </td>
       <td className="right num">
-        <Tooltip
-          inline
-          text={
-            t("costTip", {
-              sent: f.n(r.cost.sentThisMonth),
-              rate: formatUsd(r.cost.centsPer1k, f.locale, 3),
-            }) + (r.cost.tenants ? tr("costTenants") : "")
-          }
-        >
-          {formatUsd(r.cost.cents, f.locale)}
-        </Tooltip>
+        {/* Cloudflare bills its lane on its own plan: no SES list price to apply. */}
+        {r.cost.cents === null || r.cost.centsPer1k === null ? (
+          <span style={{ color: "var(--ms-faint)" }}>—</span>
+        ) : (
+          <Tooltip
+            inline
+            text={
+              t("costTip", {
+                sent: f.n(r.cost.sentThisMonth),
+                rate: formatUsd(r.cost.centsPer1k, f.locale, 3),
+              }) + (r.cost.tenants ? tr("costTenants") : "")
+            }
+          >
+            {formatUsd(r.cost.cents, f.locale)}
+          </Tooltip>
+        )}
       </td>
       <td className="right ms-cell-menu" style={{ width: 40 }}>
         <RegionMenu region={r} onChanged={onChanged} />

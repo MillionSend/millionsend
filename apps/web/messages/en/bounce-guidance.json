@@ -59,7 +59,7 @@
     },
     "greylisted": {
       "title": "Greylisted or rate-limited",
-      "body": "The recipient server temporarily deferred the message. SES retried for as long as it could, then reported this bounce.",
+      "body": "The recipient server temporarily deferred the message. The sending provider retried for as long as it could, then reported this bounce.",
       "action": "Nothing retries after this. Send it again; a later attempt usually goes through."
     }
   },
@@ -75,18 +75,18 @@
       "action": "Confirm the exact address with the recipient before sending again."
     },
     "suppressed": {
-      "title": "On the SES suppression list",
+      "title": "On the provider's suppression list",
       "body": "This address recently bounced or complained and was suppressed globally.",
       "action": "Only resend if you have confirmed the mailbox is valid again."
     },
     "onAccountSuppressionList": {
-      "title": "On SES's suppression list",
-      "body": "Amazon SES refused this send without trying it: the address is on SES's own suppression list from an earlier bounce. It was added to your suppressions here too.",
-      "action": "Once the mailbox is confirmed valid, remove it from your suppressions: that also clears it from SES's list shortly after, so wait a few minutes before resending."
+      "title": "On the provider's suppression list",
+      "body": "The sending provider refused this send without trying it: the address is on its own suppression list from an earlier bounce. It was added to your suppressions here too.",
+      "action": "Once the mailbox is confirmed valid, remove it from your suppressions: that also clears it from the provider's list shortly after, so wait a few minutes before resending."
     },
     "transientGeneral": {
       "title": "Temporary bounce",
-      "body": "The recipient server kept deferring the message; SES retried for a while and then gave up.",
+      "body": "The recipient server kept deferring the message; the sending provider retried for a while and then gave up.",
       "action": "Nothing retries after this. Send again later if the message still matters — the address is not suppressed and this does not count against your bounce rate."
     },
     "mailboxFull": {
@@ -123,7 +123,7 @@
     },
     "transient": {
       "title": "Temporary bounce",
-      "body": "The recipient server kept deferring the message; SES retried for a while and then gave up.",
+      "body": "The recipient server kept deferring the message; the sending provider retried for a while and then gave up.",
       "action": "Nothing retries after this. Send again later if the message still matters — the address is not suppressed and this does not count against your bounce rate."
     },
     "undetermined": {

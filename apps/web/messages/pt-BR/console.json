@@ -140,10 +140,10 @@
         "status": "Status",
         "quota": "Cota 24h",
         "broadcasts": "Transmissões",
-        "sesAccount": "Conta SES",
+        "sesAccount": "Conta do provedor",
         "queue": "Fila",
         "bounce7d": "Bounce 7d",
-        "sesComplaints": "Reclamações SES",
+        "sesComplaints": "Reclamações do provedor",
         "cost": "Custo no mês"
       },
       "maxRate": "Taxa máxima {rate}/s",
@@ -170,6 +170,7 @@
       "ourLines": "Nossa pausa regional: {limit} · nossa estimativa nos e-mails enviados em 7 dias: {ours}",
       "sesUnreadable": "Não foi possível ler a taxa do SES",
       "sesNone": "O SES ainda não publicou uma taxa para esta região",
+      "cloudflareNoRate": "O Cloudflare Email Service não publica taxa de reclamações: vale só a nossa contagem",
       "oursWatched": "A pausa regional segue nossa estimativa dessa taxa: {ours} nos e-mails enviados em 7 dias, limite de {limit}",
       "costTip": "{sent} enviados × {rate}/mil"
     },
@@ -178,7 +179,7 @@
       "titleHourly": "Enviados por hora",
       "subtitle": "Todas as equipes, todas as regiões",
       "legendSent": "Enviados",
-      "legendSentTip": "E-mails aceitos e repassados ao SES, somando todas as equipes e regiões.",
+      "legendSentTip": "E-mails aceitos e repassados ao provedor de envio, somando todas as equipes e regiões.",
       "legendCommitted": "Contratado pelos planos",
       "legendCommittedTip": "O volume diário que os planos vendidos podem alcançar: limites diários como estão, planos mensais divididos por 30 dias. Comparado à cota do SES, mostra até onde os planos podem ir em um dia cheio.",
       "legendQuota": "Cota do SES · {region}",
@@ -682,7 +683,7 @@
       "codeResend": "Enviar outro código",
       "verified": "O código que você confirmou nesta sessão ainda vale para iniciar um modo de suporte (restam {left}).",
       "fallback": {
-        "no_mail": "Esta instância não envia e-mail (precisa de AUTH_EMAIL_FROM e de credenciais do SES), então nenhum código sai: um login feito nos últimos {minutes} minutos vale no lugar dele.",
+        "no_mail": "Esta instância não envia e-mail (precisa de AUTH_EMAIL_FROM e das credenciais de um provedor de envio), então nenhum código sai: um login feito nos últimos {minutes} minutos vale no lugar dele.",
         "send_failed": "O e-mail com o código não pôde ser enviado, então um login feito nos últimos {minutes} minutos vale no lugar dele.",
         "fresh": "O seu é recente o bastante: inicie a sessão.",
         "stale": "O seu é mais antigo: saia e entre de novo, depois inicie outra vez."

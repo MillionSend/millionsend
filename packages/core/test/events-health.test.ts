@@ -62,3 +62,46 @@ it("is healthy once an SES-originated event lands in the window", async () => {
   expect(health.status).toBe("healthy");
   expect(health.lastSesEventAt?.toISOString()).toBe(minutesAgo(20).toISOString());
 });
+
+it("judges SES alone: Cloudflare's sends and events count for nothing", async () => {
+  const { db, close } = await createTestDb();
+  try {
+    const teamId = await createTeam(db, "events-health-cloudflare");
+    const [domain] = await db
+      .insert(schema.domains)
+      .values({ teamId, name: "cf.dev", region: "cloudflare" })
+      .returning({ id: schema.domains.id });
+    const send = async (domainId: string | null) => {
+      const [row] = await db
+        .insert(schema.emails)
+        .values({
+          teamId,
+          domainId,
+          from: "f@cf.dev",
+          to: ["t@b.com"],
+          subject: "s",
+          sentAt: minutesAgo(30),
+        })
+        .returning({ id: schema.emails.id });
+      if (!row) throw new Error("seed failed");
+      return row.id;
+    };
+    const onCloudflare = await send(domain?.id ?? null);
+    expect((await sesEventsHealth(db, NOW)).status).toBe("idle");
+    await db.insert(schema.emailEvents).values({
+      emailId: onCloudflare,
+      type: "delivered",
+      occurredAt: minutesAgo(20),
+      createdAt: minutesAgo(20),
+      snsMessageId: "cf:m1@cf.dev:t@b.com:delivered",
+    });
+    await send(null);
+    expect(await sesEventsHealth(db, NOW)).toEqual({
+      status: "unhealthy",
+      sentInWindow: 1,
+      lastSesEventAt: null,
+    });
+  } finally {
+    await close();
+  }
+});

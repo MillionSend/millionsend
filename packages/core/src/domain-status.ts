@@ -79,7 +79,8 @@ export function recordCheck(sesStatus: string): "verified" | "pending" | "failed
  * passes BOTH gates: our live DNS lookup found it AND SES verified it. Optional
  * records (DMARC, tracking CNAME; null SES status) never gate. A live-MISSING
  * SPF thus keeps the domain `pending` even when SES's mail-from reads success.
- * DKIM hard/temporary SES failures surface before the all-records check.
+ * DKIM hard/temporary SES failures surface before the all-records check. No
+ * required record at all proves nothing, so it reads `pending`.
  *
  * `dkimStatus` is SES's raw DKIM status string (SUCCESS/PENDING/FAILED/
  * TEMPORARY_FAILURE/NOT_STARTED); only the two failure values short-circuit.
@@ -91,10 +92,12 @@ export function strictDomainStatus(
   if (dkimStatus === "FAILED") return "failed";
   if (dkimStatus === "TEMPORARY_FAILURE") return "temporary_failure";
   const required = records.filter((r) => r.status !== null);
-  const allVerified = required.every(
-    (r) =>
-      combineRecordStatus({ live: r.live, sesGate: sesGateFromRecordStatus(r.status) }) ===
-      "verified",
-  );
+  const allVerified =
+    required.length > 0 &&
+    required.every(
+      (r) =>
+        combineRecordStatus({ live: r.live, sesGate: sesGateFromRecordStatus(r.status) }) ===
+        "verified",
+    );
   return allVerified ? "verified" : "pending";
 }

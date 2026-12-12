@@ -59,7 +59,7 @@
     },
     "greylisted": {
       "title": "Greylisting ou limite de taxa",
-      "body": "O servidor do destinatário adiou a mensagem temporariamente. O SES tentou de novo enquanto pôde e depois reportou este bounce.",
+      "body": "O servidor do destinatário adiou a mensagem temporariamente. O provedor de envio tentou de novo enquanto pôde e depois reportou este bounce.",
       "action": "Não há novas tentativas depois disso. Envie de novo; uma tentativa mais tarde costuma passar."
     }
   },
@@ -75,18 +75,18 @@
       "action": "Confirme o endereço exato com o destinatário antes de enviar de novo."
     },
     "suppressed": {
-      "title": "Na lista de supressão do SES",
+      "title": "Na lista de supressão do provedor",
       "body": "Este endereço deu bounce ou gerou uma reclamação recentemente e foi suprimido globalmente.",
       "action": "Só reenvie se tiver confirmado que a caixa postal voltou a ser válida."
     },
     "onAccountSuppressionList": {
-      "title": "Na lista de supressão do SES",
-      "body": "O Amazon SES recusou este envio sem tentar entregar: o endereço está na lista de supressão do próprio SES por um bounce anterior. Ele também foi adicionado às suas supressões aqui.",
-      "action": "Depois de confirmar que a caixa postal é válida, remova o endereço das suas supressões: isso também o tira da lista do SES logo depois, então espere alguns minutos antes de reenviar."
+      "title": "Na lista de supressão do provedor",
+      "body": "O provedor de envio recusou este envio sem tentar entregar: o endereço está na lista de supressão do próprio provedor por um bounce anterior. Ele também foi adicionado às suas supressões aqui.",
+      "action": "Depois de confirmar que a caixa postal é válida, remova o endereço das suas supressões: isso também o tira da lista do provedor logo depois, então espere alguns minutos antes de reenviar."
     },
     "transientGeneral": {
       "title": "Bounce temporário",
-      "body": "O servidor do destinatário continuou adiando a mensagem; o SES tentou de novo por um tempo e depois desistiu.",
+      "body": "O servidor do destinatário continuou adiando a mensagem; o provedor de envio tentou de novo por um tempo e depois desistiu.",
       "action": "Não há novas tentativas depois disso. Envie de novo mais tarde se a mensagem ainda importar — o endereço não é suprimido e isto não conta na sua taxa de bounce."
     },
     "mailboxFull": {
@@ -123,7 +123,7 @@
     },
     "transient": {
       "title": "Bounce temporário",
-      "body": "O servidor do destinatário continuou adiando a mensagem; o SES tentou de novo por um tempo e depois desistiu.",
+      "body": "O servidor do destinatário continuou adiando a mensagem; o provedor de envio tentou de novo por um tempo e depois desistiu.",
       "action": "Não há novas tentativas depois disso. Envie de novo mais tarde se a mensagem ainda importar — o endereço não é suprimido e isto não conta na sua taxa de bounce."
     },
     "undetermined": {

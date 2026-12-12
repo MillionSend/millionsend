@@ -827,6 +827,35 @@ it("a forwarded message without a content id ships as an attachment, not inline"
   expect(mime).not.toMatch(/Content-Disposition: inline/);
 });
 
+it("keeps a forwarded message in another charset intact on Cloudflare, which takes the MIME as text", async () => {
+  const eml = Buffer.from("Subject: caf\xe9\r\n\r\nol\xe1", "latin1");
+  const attachments = await sealAttachments(
+    [{ filename: "old.eml", content: eml.toString("base64"), contentType: "message/rfc822" }],
+    keyring,
+  );
+  const mimeOn = async (region: string) => {
+    const [domain] = await db
+      .insert(schema.domains)
+      .values({ teamId, name: `${region}-eml.dev`, region, status: "verified" })
+      .returning({ id: schema.domains.id });
+    const { ses, sends } = fakeSes(`mid-eml-${region}`);
+    const emailId = await insertEmail({
+      domainId: domain?.id ?? null,
+      from: `a@${region}-eml.dev`,
+      attachments,
+    });
+    expect(await sendEmail(db, { keyring, ses }, { emailId })).toBe("sent");
+    return sends[0]?.raw ?? Buffer.alloc(0);
+  };
+  const onCloudflare = await mimeOn("cloudflare");
+  expect(Buffer.from(onCloudflare.toString("utf8")).equals(onCloudflare)).toBe(true);
+  expect(onCloudflare.toString("utf8")).toContain(eml.toString("base64"));
+  // SES takes the bytes themselves.
+  const onSes = await mimeOn("us-east-1");
+  expect(onSes.includes(eml)).toBe(true);
+  expect(onSes.toString("latin1")).toContain("Content-Type: message/rfc822");
+});
+
 it("clickTracking on routes <a href> through /t/c and the token verifies to the original url", async () => {
   const { ses, sends } = fakeSes("mid-click-track");
   const url = "https://dest.test/landing?x=1";

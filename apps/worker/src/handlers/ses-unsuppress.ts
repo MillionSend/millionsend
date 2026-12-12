@@ -1,4 +1,10 @@
 import {
+  type CloudflareEmailClient,
+  deleteAccountSuppression as deleteCloudflareSuppression,
+  isCloudflareCredentialError,
+} from "@millionsend/cloudflare";
+import { CLOUDFLARE_REGION, isCloudflareRegion } from "@millionsend/config";
+import {
   extractAddrSpec,
   hashRecipient,
   normalizeAddress,
@@ -18,8 +24,11 @@ import { and, eq } from "drizzle-orm";
 export const SES_UNSUPPRESS_PAUSE_MS = 2_000;
 
 export interface SesUnsuppressDeps {
+  /** The SES regions served. */
   regions: readonly string[];
   clientForRegion: (region: string) => SesSuppressionClient;
+  /** Cloudflare Email Service, whose account suppression list is cleared as well when offered. */
+  cloudflare?: CloudflareEmailClient | null | undefined;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -49,10 +58,12 @@ const errorName = (error: unknown): string | undefined => (error as { name?: str
 
 /**
  * Clears one address from SES's account-level suppression list in every
- * served region. A region whose IAM policy lacks the action is logged and
- * skipped rather than retried; any other failure stops the job and throws
- * into pg-boss's backoff, and the calls that already went through read as
- * done next time.
+ * served region, and from Cloudflare's account suppression lists when the
+ * deployment offers Cloudflare (entries Cloudflare marks read-only stay). A
+ * route whose IAM policy or API token lacks the action is logged and skipped
+ * rather than retried; any other failure stops the job and throws into
+ * pg-boss's backoff, and the calls that already went through read as done
+ * next time.
  */
 export async function runSesUnsuppress(
   db: Db,
@@ -63,16 +74,25 @@ export async function runSesUnsuppress(
   const denied = new Set<string>();
   let removed = 0;
   let failure: unknown;
+  const cloudflare = deps.cloudflare;
+  const targets = [...deps.regions, ...(cloudflare ? [CLOUDFLARE_REGION] : [])];
   for (const address of await sesSpellings(db, job)) {
-    const live = deps.regions.filter((region) => !denied.has(region));
+    const live = targets.filter((region) => !denied.has(region));
     if (live.length === 0) break;
     const results = await Promise.allSettled(
-      live.map((region) => deleteAccountSuppression(deps.clientForRegion(region), address)),
+      live.map((region) =>
+        cloudflare && isCloudflareRegion(region)
+          ? deleteCloudflareSuppression(cloudflare, address)
+          : deleteAccountSuppression(deps.clientForRegion(region), address),
+      ),
     );
     results.forEach((result, i) => {
       if (result.status === "fulfilled") {
         if (result.value === "removed") removed += 1;
-      } else if (errorName(result.reason) === "AccessDeniedException") {
+      } else if (
+        errorName(result.reason) === "AccessDeniedException" ||
+        isCloudflareCredentialError(result.reason)
+      ) {
         denied.add(live[i] ?? "");
       } else {
         failure ??= result.reason;
@@ -85,7 +105,7 @@ export async function runSesUnsuppress(
   const recipient = hashRecipient(job.email);
   if (denied.size > 0) {
     console.warn(
-      `ses.unsuppress: AccessDenied in ${[...denied].join(",")} for recipient=${recipient}; the SES IAM policy needs ses:DeleteSuppressedDestination (re-run the setup or update the policy)`,
+      `ses.unsuppress: AccessDenied in ${[...denied].join(",")} for recipient=${recipient}; the SES IAM policy needs ses:DeleteSuppressedDestination (re-run the setup or update the policy), the Cloudflare API token Email Sending edit`,
     );
   }
   if (removed > 0) {

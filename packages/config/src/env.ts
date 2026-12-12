@@ -35,6 +35,18 @@ export const SES_TRANSACTIONAL_RESERVE_DEFAULT = 30;
 export const SES_TRANSACTIONAL_RESERVE_MIN = 5;
 export const SES_TRANSACTIONAL_RESERVE_MAX = 90;
 export const AWS_REGION_DEFAULT = "us-east-1";
+export const CLOUDFLARE_MAX_SEND_RATE_DEFAULT = 10;
+/** Sending providers a deployment may offer; see EMAIL_PROVIDERS. */
+export const EMAIL_PROVIDER_IDS = ["ses", "cloudflare"] as const;
+export type EmailProviderId = (typeof EMAIL_PROVIDER_IDS)[number];
+/**
+ * The sending route of every Cloudflare domain, stored in domains.region
+ * beside the SES region codes: the quota gate, the send bucket, the drain and
+ * the region breakers all key on that column, so one Cloudflare account is
+ * one more lane among the SES regions rather than a second set of controls.
+ */
+export const CLOUDFLARE_REGION = "cloudflare";
+export const CLOUDFLARE_EVENTS_SECRET_MIN_LENGTH = 32;
 export const EMAIL_RETENTION_DAYS_DEFAULT = 30;
 export const EMAIL_METADATA_RETENTION_DAYS_DEFAULT = 30;
 export const RECEIVED_RETENTION_DAYS_DEFAULT = 180;
@@ -257,6 +269,36 @@ export const env = createEnv({
     // Parallel SQS long-poll loops. One loop is bounded by the round trip to
     // the queue's region; four keep up with a 55/s burst from another region.
     SQS_POLL_CONCURRENCY: z.coerce.number().int().min(1).default(4),
+
+    // The sending providers this deployment offers, comma-separated, the
+    // default first: "ses" (AWS SES, the regions above) and "cloudflare"
+    // (Cloudflare Email Service). The default carries platform mail and any
+    // send with no domain row; every domain picks one when it is added.
+    // Unset is SES alone, what every deployment older than this variable
+    // sends through. Read through sendingRegions()/emailProviders().
+    EMAIL_PROVIDERS: z
+      .string()
+      .default("ses")
+      .refine((value) => parseCommaList(value) !== undefined, {
+        error: "EMAIL_PROVIDERS lists no provider (e.g. ses,cloudflare)",
+      })
+      .transform(parseCommaList),
+    // Cloudflare Email Service: the account that owns the sending domains
+    // and an API token with Email Sending Edit (account), Zone Read and
+    // Email Sending Edit (the zones of the domains). Both or neither.
+    CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
+    CLOUDFLARE_API_TOKEN: z.string().optional(),
+    // Shared secret the MillionSend events Worker signs its deliveries to
+    // POST /cloudflare/events with (apps/cloudflare-events). Unset disables
+    // the endpoint: Cloudflare sends then report only what the send itself
+    // answers (delivered, bounced at once, suppressed).
+    CLOUDFLARE_EVENTS_SECRET: z.string().optional(),
+    // Messages/second the Cloudflare lane is paced at, before the instance
+    // ceiling above; Cloudflare publishes a daily quota but no rate.
+    CLOUDFLARE_MAX_SEND_RATE: z.coerce
+      .number()
+      .positive()
+      .default(CLOUDFLARE_MAX_SEND_RATE_DEFAULT),
     // Days webhook delivery rows (payload, response, attempts) stay readable
     // in the dashboard before the retention purge deletes them.
     WEBHOOK_DELIVERY_RETENTION_DAYS: z.coerce.number().int().min(1).default(30),
@@ -590,6 +632,115 @@ export function servedRegions(e: Env = env): string[] {
   return listed ?? [e.AWS_REGION || AWS_REGION_DEFAULT];
 }
 
+const isEmailProviderId = (value: string): value is EmailProviderId =>
+  (EMAIL_PROVIDER_IDS as readonly string[]).includes(value);
+
+/** EMAIL_PROVIDERS as written, lowercased; raw-string safe like servedRegions. */
+function listedProviders(e: Env): string[] | undefined {
+  const raw = e.EMAIL_PROVIDERS as unknown;
+  const listed = Array.isArray(raw)
+    ? (raw as string[])
+    : parseCommaList(typeof raw === "string" ? raw : undefined);
+  return listed?.map((name) => name.toLowerCase());
+}
+
+/**
+ * The sending providers this deployment offers, the default first:
+ * EMAIL_PROVIDERS, or SES alone where it is unset. Names outside
+ * EMAIL_PROVIDER_IDS are refused at boot (assertEnvConsistency), so here
+ * they are only skipped.
+ */
+export function emailProviders(e: Env = env): EmailProviderId[] {
+  const ids = [...new Set((listedProviders(e) ?? []).filter(isEmailProviderId))];
+  return ids.length > 0 ? ids : ["ses"];
+}
+
+/** The provider platform mail and domain-less sends go through. */
+export function defaultEmailProvider(e: Env = env): EmailProviderId {
+  return emailProviders(e)[0] ?? "ses";
+}
+
+export function sesEnabled(e: Env = env): boolean {
+  return emailProviders(e).includes("ses");
+}
+
+export function cloudflareEnabled(e: Env = env): boolean {
+  return emailProviders(e).includes("cloudflare");
+}
+
+/** Whether a sending route (domains.region) belongs to Cloudflare rather than an SES region. */
+export function isCloudflareRegion(region: string | null | undefined): boolean {
+  return region === CLOUDFLARE_REGION;
+}
+
+/** The provider a sending route belongs to. */
+export function providerForRegion(region: string | null | undefined): EmailProviderId {
+  return isCloudflareRegion(region) ? "cloudflare" : "ses";
+}
+
+/**
+ * The SES regions this deployment sends from: servedRegions() while SES is
+ * one of the providers, none otherwise. Everything that calls SES per region
+ * (account probes, reputation, tenants, the account suppression list) walks
+ * this list, so a Cloudflare-only deployment never reaches AWS.
+ */
+export function sesRegions(e: Env = env): string[] {
+  return sesEnabled(e) ? servedRegions(e) : [];
+}
+
+/**
+ * Every sending route this deployment serves, the default first: the SES
+ * regions and, when Cloudflare is offered, CLOUDFLARE_REGION — first when it
+ * is the default provider, last otherwise. This is what a domain may be
+ * created in and what the send controls, the drain and the console walk.
+ */
+export function sendingRegions(e: Env = env): string[] {
+  const ses = sesRegions(e);
+  if (!cloudflareEnabled(e)) return ses;
+  return defaultEmailProvider(e) === "cloudflare"
+    ? [CLOUDFLARE_REGION, ...ses]
+    : [...ses, CLOUDFLARE_REGION];
+}
+
+/**
+ * The routes a team may add a domain on. Cloudflare asks for no proof of
+ * ownership, only that the domain's zone is on the operator's account, so on
+ * the cloud, where teams are strangers, that lane is the operator's alone: any
+ * other team could send as a domain the operator holds there. Self-hosted,
+ * the account and the teams are the same people's, as with SES.
+ */
+export function teamSendingRegions(
+  team: { isCloud: boolean; isOperator: boolean },
+  regions: readonly string[] = sendingRegions(),
+): string[] {
+  return team.isCloud && !team.isOperator
+    ? regions.filter((region) => !isCloudflareRegion(region))
+    : [...regions];
+}
+
+/** The route of platform mail and of a send with no domain row. */
+export function defaultSendingRegion(e: Env = env): string {
+  return sendingRegions(e)[0] ?? servedRegions(e)[0] ?? AWS_REGION_DEFAULT;
+}
+
+export interface CloudflareCredentials {
+  accountId: string;
+  apiToken: string;
+}
+
+/** The Cloudflare account and token, or null while either is missing. */
+export function cloudflareCredentials(e: Env = env): CloudflareCredentials | null {
+  const accountId = (e.CLOUDFLARE_ACCOUNT_ID as string | undefined)?.trim();
+  const apiToken = (e.CLOUDFLARE_API_TOKEN as string | undefined)?.trim();
+  return accountId && apiToken ? { accountId, apiToken } : null;
+}
+
+/** The Cloudflare lane's pacing, messages per second; raw-string safe. */
+export function cloudflareMaxSendRate(e: Env = env): number {
+  const value = Number(e.CLOUDFLARE_MAX_SEND_RATE);
+  return Number.isFinite(value) && value > 0 ? value : CLOUDFLARE_MAX_SEND_RATE_DEFAULT;
+}
+
 /** Whether teams get their own SES tenant: explicit SES_TENANTS wins, else the cloud default. */
 export function sesTenantsEnabled(e: Env = env): boolean {
   const flag = e.SES_TENANTS as unknown;
@@ -639,6 +790,10 @@ export function accountEmailFrom(e: Env = env): string | undefined {
  * exactly these terms, and so does requiring verified recipients anywhere.
  */
 export function accountMailDeliverable(e: Env = env): boolean {
+  // Account mail rides the default provider: on Cloudflare, its token.
+  if (defaultEmailProvider(e) === "cloudflare") {
+    return cloudflareCredentials(e) !== null && Boolean(e.AUTH_EMAIL_FROM);
+  }
   const chain = process.env.AWS_DEFAULT_CHAIN;
   const reachable =
     Boolean(e.AWS_ACCESS_KEY_ID && e.AWS_SECRET_ACCESS_KEY) || chain === "true" || chain === "1";
@@ -871,6 +1026,35 @@ export function assertEnvConsistency(e: Env): void {
   if (Boolean(e.AWS_ACCESS_KEY_ID) !== Boolean(e.AWS_SECRET_ACCESS_KEY)) {
     throw new Error("AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be set together");
   }
+  // A provider name nothing implements would silently fall back to SES.
+  const unknownProviders = (listedProviders(e) ?? []).filter((name) => !isEmailProviderId(name));
+  if (unknownProviders.length > 0) {
+    throw new Error(
+      `EMAIL_PROVIDERS lists ${unknownProviders.join(", ")}; known providers: ${EMAIL_PROVIDER_IDS.join(", ")}`,
+    );
+  }
+  if (Boolean(e.CLOUDFLARE_ACCOUNT_ID) !== Boolean(e.CLOUDFLARE_API_TOKEN)) {
+    throw new Error("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN must be set together");
+  }
+  // Offered without credentials, every Cloudflare domain create and send
+  // would fail; refuse the boot instead.
+  if (cloudflareEnabled(e) && !cloudflareCredentials(e)) {
+    throw new Error(
+      "EMAIL_PROVIDERS includes cloudflare, which requires CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN",
+    );
+  }
+  if (e.CLOUDFLARE_EVENTS_SECRET) {
+    if (!cloudflareEnabled(e)) {
+      throw new Error(
+        "CLOUDFLARE_EVENTS_SECRET is set but EMAIL_PROVIDERS does not include cloudflare",
+      );
+    }
+    if (e.CLOUDFLARE_EVENTS_SECRET.length < CLOUDFLARE_EVENTS_SECRET_MIN_LENGTH) {
+      throw new Error(
+        `CLOUDFLARE_EVENTS_SECRET must be at least ${CLOUDFLARE_EVENTS_SECRET_MIN_LENGTH} characters (openssl rand -hex 32)`,
+      );
+    }
+  }
   // Partial S3 config is a misconfiguration, not "disabled": silently
   // disabling a feature would make the missing variable invisible.
   const credentialsSet = S3_CREDENTIAL_KEYS.filter((key) => e[key]);
@@ -915,6 +1099,14 @@ export function assertEnvConsistency(e: Env): void {
     }
     if (!e.RECEIVING_MX_HOST) {
       throw new Error("SHARED_INBOX_DOMAIN requires RECEIVING_MX_HOST");
+    }
+    // Shared addresses send from a subdomain per team on the default route.
+    // Cloudflare sends only from names onboarded one by one, so every one of
+    // those sends would be refused for good.
+    if (isCloudflareRegion(defaultSendingRegion(e))) {
+      throw new Error(
+        "SHARED_INBOX_DOMAIN sends through the first of EMAIL_PROVIDERS, which must be ses: Cloudflare cannot send from its per-team subdomains",
+      );
     }
     if (
       isCloudDeployment(e) &&

@@ -1,4 +1,5 @@
 import { createPublicKey } from "node:crypto";
+import { createCloudflareClient } from "@millionsend/cloudflare";
 import {
   DAY_MS,
   DOMAIN_CREATES_PER_HOUR,
@@ -1700,5 +1701,124 @@ describe("domain warm-up", () => {
     expect(warmup.resumeVolume).toBe(750);
     await db.update(w).set({ pauseSignals: null }).where(eq(w.domainId, id));
     expect((await caller.domains.warmup({ id })).health).toBeNull();
+  });
+});
+
+describe("Cloudflare's route", () => {
+  /** Cloudflare's API, answering by "METHOD /path" (zone lookups by the name asked). */
+  function fakeCloudflare(routes: Record<string, unknown>) {
+    const calls: string[] = [];
+    const client = createCloudflareClient({
+      accountId: "acc",
+      apiToken: "t",
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = new URL(String(url));
+        const path = u.pathname.replace("/client/v4", "");
+        const key = `${init?.method ?? "GET"} ${path}${path === "/zones" ? `?name=${u.searchParams.get("name")}` : ""}`;
+        calls.push(key);
+        const result = routes[key];
+        return result === undefined
+          ? new Response(
+              JSON.stringify({ success: false, errors: [{ code: 7003, message: "no route" }] }),
+              { status: 404 },
+            )
+          : new Response(JSON.stringify({ success: true, errors: [], result }), { status: 200 });
+      }) as typeof fetch,
+    });
+    return { client, calls };
+  }
+
+  const ROUTES = {
+    "GET /zones?name=cf.dev": [{ id: "zone1", name: "cf.dev" }],
+    "GET /zones/zone1/email/sending/subdomains": [],
+    "POST /zones/zone1/email/sending/subdomains": { id: "sub1", name: "cf.dev" },
+    "GET /zones/zone1/email/sending/subdomains/sub1/dns": [
+      { type: "TXT", name: "cf-bounce._domainkey.cf.dev", content: "v=DKIM1; p=OLD" },
+    ],
+    "POST /zones/zone1/email/sending/subdomains/sub1/dns": { status: "ready", errors: [] },
+    "GET /zones/zone1": { id: "zone1", name: "cf.dev" },
+    "DELETE /zones/zone1/email/sending/subdomains/sub1": null,
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("EMAIL_PROVIDERS", "ses,cloudflare");
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "t");
+  });
+
+  it("onboards on Cloudflare, configures its DNS and removes it, never asking SES", async () => {
+    const teamId = await createTeam(db, "cf-team");
+    const ses = fakeSes();
+    const { client, calls } = fakeCloudflare(ROUTES);
+    const caller = callerFor(teamId, { ...ses.deps, cloudflare: () => client });
+
+    const { id } = await caller.domains.create({ name: "cf.dev", region: "cloudflare" });
+    const [row] = await db.select().from(schema.domains).where(eq(schema.domains.id, id));
+    expect(row).toMatchObject({
+      region: "cloudflare",
+      cloudflareZoneId: "zone1",
+      cloudflareSubdomainId: "sub1",
+      mailFromSubdomain: "cf-bounce",
+      dkimPublicKey: null,
+    });
+
+    const configured = await caller.domains.configureCloudflareDns({ id });
+    expect(configured).toEqual({ ready: true, issues: [] });
+    expect(calls).toContain("POST /zones/zone1/email/sending/subdomains/sub1/dns");
+
+    await caller.domains.delete({ id });
+    expect(calls).toContain("DELETE /zones/zone1/email/sending/subdomains/sub1");
+    expect(ses.calls).toEqual([]);
+  });
+
+  it("refuses a domain that is no zone on the account, as NOT_FOUND", async () => {
+    const teamId = await createTeam(db, "cf-team-2");
+    const { client } = fakeCloudflare({ "GET /zones?name=nozone.dev": [] });
+    const caller = callerFor(teamId, { ...fakeSes().deps, cloudflare: () => client });
+    await expect(
+      caller.domains.create({ name: "nozone.dev", region: "cloudflare" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("answers BAD_GATEWAY when Cloudflare refuses the token, and keeps no row", async () => {
+    const teamId = await createTeam(db, "cf-team-4");
+    const client = createCloudflareClient({
+      accountId: "acc",
+      apiToken: "bad",
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({
+            success: false,
+            errors: [{ code: 10000, message: "Authentication error" }],
+          }),
+          { status: 403 },
+        )) as typeof fetch,
+    });
+    const caller = callerFor(teamId, { ...fakeSes().deps, cloudflare: () => client });
+    await expect(
+      caller.domains.create({ name: "cf.dev", region: "cloudflare" }),
+    ).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+    const rows = await db.select().from(schema.domains).where(eq(schema.domains.teamId, teamId));
+    expect(rows).toEqual([]);
+  });
+
+  it("in cloud, keeps Cloudflare's route to the operator's team: its zones need no proof of ownership", async () => {
+    vi.stubEnv("IS_CLOUD", "true");
+    const tenant = await createTeam(db, "cf-tenant");
+    const { client, calls } = fakeCloudflare(ROUTES);
+    const deps = { ...fakeSes().deps, cloudflare: () => client };
+    await expect(
+      callerFor(tenant, deps).domains.create({ name: "cf.dev", region: "cloudflare" }),
+    ).rejects.toMatchObject({ code: "UNPROCESSABLE_CONTENT" });
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses Cloudflare's route where the deployment does not offer it", async () => {
+    vi.stubEnv("EMAIL_PROVIDERS", "ses");
+    const teamId = await createTeam(db, "cf-team-3");
+    const caller = callerFor(teamId, fakeSes().deps);
+    await expect(
+      caller.domains.create({ name: "cf.dev", region: "cloudflare" }),
+    ).rejects.toMatchObject({ code: "UNPROCESSABLE_CONTENT" });
   });
 });

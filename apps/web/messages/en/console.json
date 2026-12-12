@@ -140,10 +140,10 @@
         "status": "Status",
         "quota": "24h quota",
         "broadcasts": "Broadcasts",
-        "sesAccount": "SES account",
+        "sesAccount": "Provider account",
         "queue": "Queue",
         "bounce7d": "Bounce 7d",
-        "sesComplaints": "SES complaints",
+        "sesComplaints": "Provider complaints",
         "cost": "Cost this month"
       },
       "maxRate": "Max rate {rate}/s",
@@ -170,6 +170,7 @@
       "ourLines": "Our regional pause: {limit} · our estimate on mail sent over 7 days: {ours}",
       "sesUnreadable": "SES's rate couldn't be read",
       "sesNone": "SES hasn't published a rate for this region",
+      "cloudflareNoRate": "Cloudflare Email Service publishes no complaint rate: only our own count applies",
       "oursWatched": "The regional pause watches our estimate of it: {ours} on mail sent over 7 days, {limit} limit",
       "costTip": "{sent} sent × {rate}/1k"
     },
@@ -178,7 +179,7 @@
       "titleHourly": "Sent per hour",
       "subtitle": "Every team, every region",
       "legendSent": "Sent",
-      "legendSentTip": "Emails accepted and handed to SES, summed across teams and regions.",
+      "legendSentTip": "Emails accepted and handed to the sending provider, summed across teams and regions.",
       "legendCommitted": "Committed by plans",
       "legendCommittedTip": "The daily volume the sold plans could reach: daily caps as they are, monthly plans spread over 30 days. Compared against the SES quota it says how far the plans could go on a busy day.",
       "legendQuota": "SES quota · {region}",
@@ -682,7 +683,7 @@
       "codeResend": "Send a new code",
       "verified": "The code you confirmed in this session still covers starting a view ({left} left).",
       "fallback": {
-        "no_mail": "This instance cannot send email (it needs AUTH_EMAIL_FROM and SES credentials), so no code goes out: a sign-in from the last {minutes} minutes stands in for it.",
+        "no_mail": "This instance cannot send email (it needs AUTH_EMAIL_FROM and a sending provider's credentials), so no code goes out: a sign-in from the last {minutes} minutes stands in for it.",
         "send_failed": "The code email could not be sent, so a sign-in from the last {minutes} minutes stands in for it.",
         "fresh": "Yours is recent enough: start the session.",
         "stale": "Yours is older: sign out and back in, then start it again."

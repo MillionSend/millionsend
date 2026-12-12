@@ -182,7 +182,7 @@ describe("an email the new domain limit holds", () => {
       apiKeyName: "Production",
       broadcast: null,
       pending,
-      sendingDomain: { id: "d1", name: "nova.example", cap: 300 },
+      sendingDomain: { id: "d1", name: "nova.example", region: "us-east-1", cap: 300 },
       latestStatus: "queued_quota",
       createdAt: new Date(NOW.getTime() - 17 * 60_000),
       sentAt: null,

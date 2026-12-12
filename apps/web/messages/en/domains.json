@@ -6,7 +6,8 @@
     "us-east-1": "N. Virginia",
     "eu-west-1": "Ireland",
     "sa-east-1": "São Paulo",
-    "ap-northeast-1": "Tokyo"
+    "ap-northeast-1": "Tokyo",
+    "cloudflare": "Cloudflare Email Service"
   },
   "list": {
     "title": "Domains",
@@ -56,10 +57,11 @@
     "namePlaceholder": "updates.yourdomain.com",
     "nameHint": "Use a subdomain — it preserves your root domain's reputation.",
     "nameError": "Enter a full domain like <code>updates.yourdomain.com</code> — lowercase, and with a dot.",
-    "region": "Region",
+    "region": "Provider and region",
     "recommended": "Recommended",
-    "regionHint": "Domains are provisioned in one of the SES regions this deployment serves. A domain has one region: to move it, delete it and add it again.",
+    "regionHint": "Domains are provisioned on one of the sending routes this deployment serves: an Amazon SES region, or Cloudflare Email Service where offered. A domain keeps its route: to move it, delete it and add it again.",
     "regionSandbox": "sandbox — no production access",
+    "regionVerifiedOnly": "verified recipients only",
     "sentBefore": {
       "question": "Has this domain sent email before?",
       "yes": "Yes, through another provider",
@@ -94,7 +96,10 @@
     "error": "Couldn't add the domain.",
     "credentialsError": "AWS rejected the request credentials — check <code>AWS_ACCESS_KEY_ID</code> and <code>AWS_SECRET_ACCESS_KEY</code> in <code>.env</code>. See <code>SELF_HOSTING.md</code>.",
     "trackingTitle": "Set up tracking (optional)",
-    "trackingSubtitle": "Serve click and open tracking from your own subdomain. You can skip this and set it up later in the domain settings."
+    "trackingSubtitle": "Serve click and open tracking from your own subdomain. You can skip this and set it up later in the domain settings.",
+    "cloudflareZoneMissing": "The Cloudflare token this deployment uses sees no zone for this domain. If the zone already exists, give CLOUDFLARE_API_TOKEN the Zone → Zone → Read permission on it and check that it is in the account of CLOUDFLARE_ACCOUNT_ID. If not, add the domain to Cloudflare DNS first.",
+    "cloudflareCredentialsError": "Cloudflare refused the API token — check CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in .env, and the token's Email Sending and DNS permissions.",
+    "returnPathCloudflare": "Cloudflare names the return path itself: bounces go to <code>cf-bounce</code> under your domain."
   },
   "detail": {
     "eyebrow": "Domain details",
@@ -164,7 +169,7 @@
     },
     "ttlAuto": "Auto",
     "checkDns": "Check DNS",
-    "checkDnsTooltip": "Re-reads live DNS for every record and refreshes the SES verification status. Live results catch a record you just removed; SES can lag before it de-verifies a domain whose records are gone.",
+    "checkDnsTooltip": "Re-reads live DNS for every record and refreshes the sending provider's verification status. Live results catch a record you just removed; the provider can lag before it de-verifies a domain whose records are gone.",
     "recordStatus": {
       "missing": "Missing",
       "mismatch": "Mismatch",
@@ -205,6 +210,7 @@
       "subtitle": "Click and open events are served from a subdomain of your own domain, so ad blockers and spam filters do not recognise a shared tracking host. Add its CNAME and verify it.",
       "options": "Tracking options",
       "save": "Save & show DNS record",
+      "useDefault": "Use the default host, no CNAME",
       "cancel": "Cancel",
       "change": "Change subdomain",
       "add": "Add a custom subdomain"
@@ -305,8 +311,8 @@
       }
     }
   },
-  "awsCredentialsWarning": "AWS credentials are not configured — domain creation will fail unless the default AWS credential chain is available. Set <code>AWS_ACCESS_KEY_ID</code> and <code>AWS_SECRET_ACCESS_KEY</code> in <code>.env</code> — see <code>SELF_HOSTING.md</code>.",
-  "awsCredentialsCta": "Open SES setup",
+  "awsCredentialsWarning": "AWS credentials are not configured — creating domains on Amazon SES will fail unless the default AWS credential chain is available. Set <code>AWS_ACCESS_KEY_ID</code> and <code>AWS_SECRET_ACCESS_KEY</code> in <code>.env</code> — see <code>SELF_HOSTING.md</code>.",
+  "awsCredentialsCta": "Open Amazon SES setup",
   "apiSheet": {
     "title": "Domains API",
     "list": "List domains",
@@ -326,5 +332,14 @@
     "dnsSubtitle": "Add this CNAME at your DNS provider and verify it. Until it resolves, tracked links are not served yet.",
     "dnsPending": "Add a subdomain above to get its DNS record.",
     "done": "Done"
+  },
+  "cloudflareDns": {
+    "body": "This domain is on Cloudflare DNS, so Cloudflare can add these records for you.",
+    "action": "Configure DNS on Cloudflare",
+    "pending": "Asking Cloudflare to add the records…",
+    "started": "Cloudflare is adding the records. They usually verify within a few minutes.",
+    "ready": "Cloudflare has the records in place.",
+    "conflict": "Records already in the zone are in the way ({issues}). Fix them in Cloudflare DNS, then try again.",
+    "error": "Cloudflare did not configure the records: {message}"
   }
 }

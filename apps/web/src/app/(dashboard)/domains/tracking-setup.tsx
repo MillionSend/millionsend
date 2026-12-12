@@ -23,9 +23,10 @@ const optionHint: React.CSSProperties = {
  * The branded-tracking onboarding form, shared by the Configuration tab's
  * "change subdomain" flow, the add-domain wizard's optional tracking step and
  * the standalone tracking onboarding: pick a subdomain and the click/open
- * options, then save. Saving arms the CNAME that has to be added and verified;
- * a subdomain is required, so enabling tracking always routes through here
- * rather than a bare toggle flipping on.
+ * options, then save. Saving arms the CNAME that has to be added and verified.
+ * The form only saves with a subdomain; where the deployment also serves
+ * tracking from its own host, `onDefaultHost` offers that instead, which drops
+ * any subdomain already set.
  */
 export function TrackingSetup({
   id,
@@ -36,6 +37,7 @@ export function TrackingSetup({
   initialOpen,
   heading = true,
   onSaved,
+  onDefaultHost,
   onCancel,
 }: {
   id: string;
@@ -48,6 +50,8 @@ export function TrackingSetup({
   /** Off where the surrounding surface already titles the step (the add wizard). */
   heading?: boolean;
   onSaved?: () => void;
+  /** When set, a button saves the options with no subdomain, then calls this. */
+  onDefaultHost?: (() => void) | undefined;
   /** When set, a Cancel button returns to the previous view (change mode). */
   onCancel?: (() => void) | undefined;
 }) {
@@ -68,13 +72,14 @@ export function TrackingSetup({
   const clashesReturnPath = trimmed !== "" && trimmed === mailFromSubdomain;
   const canSave = trimmed !== "" && !invalid && !clashesReturnPath;
 
-  async function save() {
-    if (!canSave || saving) return;
+  async function save(host: "subdomain" | "default" = "subdomain") {
+    if (saving || (host === "subdomain" && !canSave)) return;
     setSaving(true);
     try {
       await update.mutateAsync({
         id,
-        trackingSubdomain: trimmed,
+        // Empty clears it: the deployment's own host serves the pixel and links.
+        trackingSubdomain: host === "default" ? "" : trimmed,
         clickTracking: click,
         openTracking: open,
       });
@@ -82,7 +87,8 @@ export function TrackingSetup({
       // the moment the spinner stops.
       await queryClient.refetchQueries({ queryKey: trpc.domains.records.queryKey({ id }) });
       void queryClient.invalidateQueries({ queryKey: trpc.domains.get.queryKey({ id }) });
-      onSaved?.();
+      if (host === "default") onDefaultHost?.();
+      else onSaved?.();
     } catch {
       // Surfaced below via update.isError.
     } finally {
@@ -195,11 +201,21 @@ export function TrackingSetup({
           type="button"
           className="ms-btn ms-btn-primary"
           disabled={!canSave || saving}
-          onClick={save}
+          onClick={() => save()}
         >
           <BtnSpinner on={saving} />
           {t("detail.setup.save")}
         </button>
+        {onDefaultHost ? (
+          <button
+            type="button"
+            className="ms-btn ms-btn-secondary"
+            disabled={saving}
+            onClick={() => save("default")}
+          >
+            {t("detail.setup.useDefault")}
+          </button>
+        ) : null}
         {onCancel ? (
           <button
             type="button"

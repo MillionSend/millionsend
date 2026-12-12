@@ -3,7 +3,8 @@
     "settings": "Configurações",
     "usage": "Uso",
     "billing": "Cobrança",
-    "ses": "SES",
+    "ses": "Amazon SES",
+    "cloudflare": "Cloudflare Email Service",
     "smtp": "SMTP",
     "mcp": "MCP",
     "unsubscribe": "Descadastro",
@@ -27,6 +28,56 @@
     "tlsWarnBody": "Esta implantação não tem certificado TLS para o relay, então o serviço smtp se recusa a iniciar e fica reiniciando. Defina <code>SMTP_TLS_CERT_PATH</code> e <code>SMTP_TLS_KEY_PATH</code>, ou ative <code>SMTP_ALLOW_INSECURE_AUTH</code> apenas em uma rede privada e confiável.",
     "insecureNote": "TLS não está configurado e <code>SMTP_ALLOW_INSECURE_AUTH</code> está ativo: os clientes autenticam sem criptografia. Defina <code>SMTP_TLS_CERT_PATH</code> e <code>SMTP_TLS_KEY_PATH</code> para exigir STARTTLS.",
     "docs": "Documentação do SMTP"
+  },
+  "cloudflare": {
+    "title": "Cloudflare Email Service",
+    "intro": "Envie pelo Cloudflare Email Service.",
+    "subtitle": "Domínios na rota do Cloudflare Email Service enviam pela sua conta da Cloudflare; os bounces, entregas e reclamações voltam pelo Worker de eventos.",
+    "disabledTitle": "O Cloudflare Email Service não é um provedor nesta instalação",
+    "disabledBody": "Adicione <code>cloudflare</code> a <code>EMAIL_PROVIDERS</code> e defina <code>CLOUDFLARE_ACCOUNT_ID</code> e <code>CLOUDFLARE_API_TOKEN</code>; depois reinicie o app, a API e o worker.",
+    "noEventsTitle": "Os eventos do Cloudflare Email Service não estão chegando",
+    "noEventsBody": "Sem <code>CLOUDFLARE_EVENTS_SECRET</code> a API não aceita as entregas do Worker de eventos, então só o que o envio responde na hora (aceito, bounce, suprimido) fica registrado. Entregas, bounces posteriores e reclamações se perdem.",
+    "provider": "Provedor",
+    "enabled": "Ativo",
+    "enabledDefault": "Ativo, rota padrão",
+    "off": "Desativado",
+    "accountId": "ID da conta",
+    "token": "Token de API",
+    "events": "Eventos",
+    "eventsOn": "Segredo de assinatura definido",
+    "eventsOff": "Sem segredo de assinatura",
+    "set": "Definido",
+    "unset": "Não definido",
+    "maxSendRate": "Taxa de envio",
+    "perSecond": "{rate} por segundo",
+    "test": "Testar conexão",
+    "testOk": "O Cloudflare Email Service respondeu.",
+    "testCredentials": "A Cloudflare recusou o token. Confira as permissões e se ele pertence a esta conta.",
+    "testUnconfigured": "O Cloudflare Email Service não está configurado nesta instalação.",
+    "testUnreachable": "O Cloudflare Email Service não respondeu: {message}",
+    "recipients": "Destinatários",
+    "recipientsAny": "Qualquer endereço",
+    "recipientsVerified": "Só endereços verificados (sandbox)",
+    "quota": "Cota",
+    "quotaValue": "{value} por {unit}",
+    "quotaNone": "Nenhuma cota informada",
+    "used": "Enviados no período",
+    "steps": {
+      "token": {
+        "title": "Crie um token de API",
+        "body": "Em <link>API tokens</link>, crie um token desta conta com acesso de edição ao Email Sending, além de leitura de zona e edição de DNS nas zonas de onde você envia. Depois defina estas variáveis no app, na API e no worker:"
+      },
+      "worker": {
+        "title": "Publique o Worker de eventos",
+        "body": "A Cloudflare publica os eventos de envio numa Queue. O Worker em <code>apps/cloudflare-events</code> consome essa fila e envia cada lote, assinado com <code>CLOUDFLARE_EVENTS_SECRET</code>, para esta instalação. Informe o mesmo segredo quando o <code>wrangler secret put</code> pedir.",
+        "subscribe": "Em seguida, para cada domínio de envio, crie no painel uma assinatura de eventos (Email Service, o domínio, Event subscriptions) que mande todos os eventos de envio para a fila <code>millionsend-email-events</code>."
+      },
+      "domains": {
+        "title": "Adicione um domínio na rota do Cloudflare Email Service",
+        "body": "O domínio precisa já ser uma zona nesta conta da Cloudflare. Escolha <code>Cloudflare Email Service</code> como rota; a Cloudflare define os registros e pode adicioná-los à zona por você.",
+        "action": "Adicionar domínio"
+      }
+    }
   },
   "unsubscribe": {
     "title": "Página de descadastro",
@@ -248,7 +299,7 @@
   "instance": {
     "title": "Instância",
     "subtitle": "Vale para toda esta instalação, todas as equipes.",
-    "rateLabel": "Taxa de envio SES (mensagens/segundo)",
+    "rateLabel": "Taxa de envio do Amazon SES (mensagens/segundo)",
     "retentionLabel": "Retenção de corpos de e-mails enviados (dias)",
     "retentionNote": "E-mails enviados de uma caixa de entrada seguem a janela dos e-mails recebidos (RECEIVED_RETENTION_DAYS), para que uma conversa guarde as respostas pelo mesmo tempo que as mensagens recebidas.",
     "reserveLabel": "Reserva transacional (% da cota de envio)",
@@ -524,7 +575,7 @@
       },
       "domain_lost": {
         "label": "Domínio perdeu a verificação",
-        "note": "Um registro sumiu, ou o SES desistiu do domínio."
+        "note": "Um registro sumiu, ou o provedor de envio desistiu do domínio."
       },
       "domain_waiting": {
         "label": "E-mails esperando em domínio novo",

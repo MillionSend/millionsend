@@ -106,6 +106,7 @@
     "events": "Eventos do e-mail",
     "noEvents": "0 eventos.",
     "eventsStalled": "Nenhum outro evento vai aparecer — o SES só consegue enviar eventos de entrega para uma URL https pública, e esta instalação não tem uma. Rode o setup novamente para criar a fila de eventos (SQS) que o worker consulta; novos e-mails passam a ter eventos em segundos. E-mails enviados antes disso permanecem como estão.",
+    "eventsStalledCloudflare": "Nenhum outro evento vai aparecer — o Cloudflare Email Service entrega os eventos ao Worker de eventos, e esta instalação não tem o CLOUDFLARE_EVENTS_SECRET para recebê-los. Defina-o e publique o Worker (Configurações → Cloudflare Email Service); novos e-mails passam a ter eventos em segundos. E-mails enviados antes disso permanecem como estão.",
     "event": {
       "rendering_failure": "Falha de renderização",
       "prefetched": "Pré-carregado",
@@ -124,7 +125,7 @@
     },
     "suppressedLine": "envios futuros bloqueados",
     "delayType": {
-      "InternalFailure": "falha interna do SES",
+      "InternalFailure": "falha interna do provedor",
       "General": "falha no SMTP",
       "MailboxFull": "caixa postal cheia",
       "SpamDetected": "spam detectado",
@@ -133,7 +134,7 @@
       "TransientCommunicationFailure": "falha de conexão",
       "BYOIPHostNameLookupUnavailable": "falha na consulta de hostname (BYOIP)",
       "Undetermined": "motivo indeterminado",
-      "SendingDeferral": "adiado pelo SES"
+      "SendingDeferral": "adiado pelo provedor"
     },
     "retriesUntil": "tenta de novo até {time}",
     "bounceBanner": {
@@ -368,7 +369,7 @@
     "blocked": "Um bounce, uma reclamação ou uma entrada manual tiram o endereço de todos os envios; um descadastro, só dos envios com tópico e das transmissões. Se não sobrar nenhum destinatário em <code>to</code>, a API recusa o envio com <code>422 all_recipients_suppressed</code>.",
     "suggestedActions": "Ações sugeridas",
     "step1": "Confirme que a caixa postal existe agora — remover cedo demais costuma gerar novo bounce.",
-    "step2": "Depois remova a supressão; ela também sai da lista do SES logo depois, então espere alguns minutos antes de reenviar.",
+    "step2": "Depois remova a supressão; ela também sai da lista do provedor de envio logo depois, então espere alguns minutos antes de reenviar.",
     "remove": "Remover endereço de e-mail"
   },
   "suppressions": {

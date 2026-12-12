@@ -169,6 +169,10 @@ import { secureHeaders } from "hono/secure-headers";
 import { INTERNAL_AUTH, registerMcp } from "./mcp.js";
 import { loggedBody, maskEmailPathSegments } from "./request-log.js";
 import { registerApiKeyRoutes } from "./routes/api-keys.js";
+import {
+  type CloudflareEventsDeps,
+  registerCloudflareEventsRoute,
+} from "./routes/cloudflare-events.js";
 import { registerContactPropertyRoutes } from "./routes/contact-properties.js";
 import { type DomainsSesDeps, registerDomainRoutes } from "./routes/domains.js";
 import { registerInboxSendRoutes } from "./routes/inbox-send.js";
@@ -339,6 +343,12 @@ export interface ApiDeps {
     | undefined;
   /** SES event ingestion; omitted → the endpoint does not exist (404). */
   sns?: SnsIngestDeps | undefined;
+  /**
+   * Cloudflare Email Service events from the events Worker
+   * (CLOUDFLARE_EVENTS_SECRET set); omitted → POST /cloudflare/events does
+   * not exist (404).
+   */
+  cloudflareEvents?: CloudflareEventsDeps | undefined;
   /** SES identity management; omitted → the /domains routes do not exist (404). */
   ses?: DomainsSesDeps | undefined;
   /**
@@ -396,6 +406,10 @@ class IdempotencyTakeoverError extends Error {
     super("idempotency claim taken over");
   }
 }
+
+/** The providers' event deliveries: not a customer's API call. */
+const isProviderEventPath = (path: string): boolean =>
+  path.startsWith("/ses/") || path.startsWith("/cloudflare/");
 
 export function errorBody(status: number, name: string, message: string) {
   return { statusCode: status, name, message };
@@ -3630,9 +3644,10 @@ export function createApi(deps: ApiDeps): OpenAPIHono<Env> {
       return c.json(errorBody(err.status, "invalid_parameter", err.message), err.status);
     }
     // A value the database cannot store, from the body, path or query, is
-    // the caller's mistake too. Not on /ses/events: that data is AWS's, and
-    // a 500 is reported here and retried by SNS.
-    const unstorable = c.req.path.startsWith("/ses/") ? null : unstorableValueMessage(err);
+    // the caller's mistake too. Not on /ses/events or /cloudflare/events:
+    // that data is the provider's, and a 500 is reported here and retried
+    // by SNS or the events Worker.
+    const unstorable = isProviderEventPath(c.req.path) ? null : unstorableValueMessage(err);
     if (unstorable) return c.json(errorBody(422, "validation_error", unstorable), 422);
     console.error("unhandled api error", err);
     void captureError(err, { teamId: c.get("auth")?.teamId, tags: { route: routePath(c, -1) } });
@@ -3693,7 +3708,7 @@ export function createApi(deps: ApiDeps): OpenAPIHono<Env> {
     const startedAt = Date.now();
     await next();
     const auth = c.get("auth");
-    if (!auth || c.req.path.startsWith("/ses/")) return;
+    if (!auth || isProviderEventPath(c.req.path)) return;
     const durationMs = Date.now() - startedAt;
     const { method } = c.req;
     const path = maskEmailPathSegments(c.req.path);
@@ -5000,6 +5015,8 @@ export function createApi(deps: ApiDeps): OpenAPIHono<Env> {
   // MCP needs APP_BASE_URL twice over: it is the OAuth issuer and the base
   // the canonical resource URL derives from. Without it there is no /mcp.
   if (deps.appBaseUrl) registerMcp(app, deps, deps.appBaseUrl);
+
+  if (deps.cloudflareEvents) registerCloudflareEventsRoute(app, deps.cloudflareEvents);
 
   const sns = deps.sns;
   if (sns) {

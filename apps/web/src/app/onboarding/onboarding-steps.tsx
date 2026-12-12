@@ -135,6 +135,7 @@ export function OnboardingSteps({
   turnstileSiteKey: string | null;
 }) {
   const t = useTranslations("onboarding");
+  const tc = useTranslations("common");
   const locale = useLocale();
   const mailLocale = locale === "pt-BR" ? "pt-BR" : "en";
   const trpc = useTRPC();
@@ -147,16 +148,32 @@ export function OnboardingSteps({
   const [token, setToken] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
 
-  // Self-host: sending needs SES connected, so the stepper leads with that
-  // when credentials are absent. Polls until connected (the SES settings
+  // Self-host: sending needs the default route's provider (SES or
+  // Cloudflare) connected, so the stepper leads with that when its
+  // credentials are absent. Polls until connected (the provider's settings
   // page is a different tab away); cloud always passes.
   const awsQuery = useQuery({
     ...trpc.system.awsReadiness.queryOptions(),
     enabled: showInstanceHint,
     refetchOnWindowFocus: true,
-    refetchInterval: (query) => (query.state.data?.credentialsConfigured ? false : 8000),
+    refetchInterval: (query) => (query.state.data?.sendingReady ? false : 8000),
   });
-  const sesReady = !showInstanceHint || awsQuery.data?.credentialsConfigured === true;
+  const sesReady = !showInstanceHint || awsQuery.data?.sendingReady === true;
+  // The step names the default provider and links its setup; any other
+  // provider the instance offers is mentioned, since each domain picks one.
+  const provider = awsQuery.data?.defaultProvider === "cloudflare" ? "cloudflare" : "ses";
+  const otherProviders = (awsQuery.data?.providers ?? [])
+    .filter((p) => p !== provider)
+    .map((p) => tc(`providers.${p}`));
+  const setupStep = {
+    title: t("stepProvider.title"),
+    body:
+      otherProviders.length > 0
+        ? `${t(`stepProvider.${provider}.body`)} ${t("stepProvider.others", { providers: otherProviders.join(", ") })}`
+        : t(`stepProvider.${provider}.body`),
+    cta: t(`stepProvider.${provider}.cta`),
+    href: provider === "cloudflare" ? "/settings/cloudflare" : "/settings/ses",
+  };
   // Extra leading step shifts the numbering below it.
   const marker = (step: number) => String(step + (sesReady ? 0 : 1)).padStart(2, "0");
 
@@ -549,16 +566,16 @@ export function OnboardingSteps({
       ) : (
         <div style={{ marginTop: 32, display: "flex", flexDirection: "column" }}>
           {!sesReady ? (
-            /* Leading step — connect AWS SES before anything can send */
+            /* Leading step — connect the sending provider before anything can send */
             <div className="ms-step" style={{ display: "flex", gap: 18 }}>
               <MarkerRail marker="01" color="var(--ms-bone)" />
-              <StepCard title={t("stepSes.title")} body={t("stepSes.body")}>
+              <StepCard title={setupStep.title} body={setupStep.body}>
                 <Link
-                  href="/settings/ses"
+                  href={setupStep.href}
                   className="ms-btn ms-btn-primary"
                   style={{ marginTop: 16 }}
                 >
-                  {t("stepSes.cta")}
+                  {setupStep.cta}
                 </Link>
               </StepCard>
             </div>
