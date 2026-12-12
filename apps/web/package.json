@@ -17,6 +17,7 @@
     "@maily-to/core": "^0.3.7",
     "@maily-to/render": "^0.2.3",
     "@millionsend/billing": "workspace:*",
+    "@millionsend/cloudflare": "workspace:*",
     "@millionsend/config": "workspace:*",
     "@millionsend/core": "workspace:*",
     "@millionsend/db": "workspace:*",

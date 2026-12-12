@@ -26,7 +26,11 @@ export function TrackingOnboarding({ id }: { id: string }) {
   const enable = useSearchParams().get("enable");
   const domain = useQuery(trpc.domains.get.queryOptions({ id }));
   const records = useQuery(trpc.domains.records.queryOptions({ id }));
+  const features = useQuery(trpc.system.features.queryOptions());
   const [saved, setSaved] = useState(false);
+  // Cloud serves tracking from branded hosts alone; anywhere else the
+  // deployment's own host does, and the subdomain is optional.
+  const defaultHost = features.data?.trackingRequiresSubdomain === false;
 
   const trackingRow =
     (records.data?.records as DnsRecord[] | undefined)?.find((r) => r.group === "tracking") ?? null;
@@ -83,6 +87,9 @@ export function TrackingOnboarding({ id }: { id: string }) {
                 initialClick={domain.data.clickTracking || enable === "click"}
                 initialOpen={domain.data.openTracking || enable === "open"}
                 onSaved={() => setSaved(true)}
+                onDefaultHost={
+                  defaultHost ? () => router.push(`/domains/${id}?tab=configuration`) : undefined
+                }
               />
             ) : (
               <Skeleton width={520} height={260} />

@@ -42,8 +42,10 @@ import { useRefreshInboxUnread } from "@/lib/use-inbox-unread";
 import { useMinSpin } from "@/lib/use-min-spin";
 import { useTeamRole } from "@/lib/use-team-role";
 import { receivingSubdomain } from "@/lib/zone";
+import { CloudflareDnsNotice } from "../cloudflare-dns";
 import { type DomainStatus, DomainStatusBadge, displayDomainStatus } from "../domain-status";
 import { RegionLabel } from "../region-label";
+import { isCloudflareRoute } from "../regions";
 import { useTrackingToggle } from "../use-tracking-toggle";
 import { LimitSection, LimitWaitingBanner } from "./limit-section";
 import { ConfigSection } from "./parts";
@@ -147,6 +149,7 @@ function ConfigurationPanel({
   onRecheck,
   recheckPending,
   onShowTrackingRecords,
+  tlsConfigurable,
 }: {
   id: string;
   domainName: string;
@@ -164,6 +167,8 @@ function ConfigurationPanel({
   trackingRequiresSubdomain: boolean;
   /** Re-reads live DNS (shared with the header's Check DNS). */
   onRecheck: () => void;
+  /** TLS is an SES configuration-set setting: Cloudflare's lane has none to change. */
+  tlsConfigurable: boolean;
   recheckPending: boolean;
   onShowTrackingRecords: () => void;
 }) {
@@ -299,24 +304,26 @@ function ConfigurationPanel({
         />
       </ConfigSection>
 
-      <ConfigSection
-        title={t("detail.configuration.tls")}
-        description={t("detail.configuration.tlsHint")}
-      >
-        <Select
-          value={tlsMode}
-          ariaLabel={t("detail.configuration.tls")}
-          disabled={update.isPending}
-          width={240}
-          onChange={(value) =>
-            update.mutate({ id, tlsMode: value as "opportunistic" | "enforced" })
-          }
-          options={[
-            { value: "opportunistic", label: t("detail.configuration.tlsOpportunistic") },
-            { value: "enforced", label: t("detail.configuration.tlsEnforced") },
-          ]}
-        />
-      </ConfigSection>
+      {tlsConfigurable ? (
+        <ConfigSection
+          title={t("detail.configuration.tls")}
+          description={t("detail.configuration.tlsHint")}
+        >
+          <Select
+            value={tlsMode}
+            ariaLabel={t("detail.configuration.tls")}
+            disabled={update.isPending}
+            width={240}
+            onChange={(value) =>
+              update.mutate({ id, tlsMode: value as "opportunistic" | "enforced" })
+            }
+            options={[
+              { value: "opportunistic", label: t("detail.configuration.tlsOpportunistic") },
+              { value: "enforced", label: t("detail.configuration.tlsEnforced") },
+            ]}
+          />
+        </ConfigSection>
+      ) : null}
     </div>
   );
 }
@@ -907,6 +914,7 @@ export function DomainDetail({ id }: { id: string }) {
             onRecheck={runCheck}
             recheckPending={verify.isPending || minSpin}
             onShowTrackingRecords={() => showGroup("tracking")}
+            tlsConfigurable={!isCloudflareRoute(data.region)}
           />
         </div>
       ) : (
@@ -917,6 +925,11 @@ export function DomainDetail({ id }: { id: string }) {
                 ? t("detail.recordsHeading", { provider: provider.name })
                 : t("detail.recordsHeadingGeneric")}
             </h2>
+          ) : null}
+          {status !== "verified" && isCloudflareRoute(data.region) ? (
+            <div style={{ marginTop: 16 }}>
+              <CloudflareDnsNotice id={id} canManage={admin} onConfigured={runCheck} />
+            </div>
           ) : null}
 
           {records.isError ? (

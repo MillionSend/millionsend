@@ -482,12 +482,13 @@ export const emailsRouter = router({
         .limit(1);
       broadcast = row ?? null;
     }
-    let sendingDomain: { id: string; name: string; cap: number | null } | null = null;
+    let sendingDomain: { id: string; name: string; region: string; cap: number | null } | null =
+      null;
     let limit: NewDomainLimit | undefined;
     if (email.domainId) {
       const d = schema.domains;
       const [domain] = await ctx.db
-        .select({ id: d.id, name: d.name })
+        .select({ id: d.id, name: d.name, region: d.region })
         .from(d)
         .where(and(eq(d.id, email.domainId), eq(d.teamId, ctx.teamId)))
         .limit(1);

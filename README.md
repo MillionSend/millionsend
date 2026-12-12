@@ -31,6 +31,7 @@ means changing two environment variables, not rewriting your integration.
 | Receiving | Beta | Mail to any address on a verified domain, through an MX the instance runs (`PROCESS=mx`); Resend's `emails.receiving` API, `forward()` included, and the `email.received` webhook. |
 | Dashboard (en/pt-BR) | ✅ | Full dashboard in English and Brazilian Portuguese. |
 | Self-host (Docker) | ✅ | Compose file plus a setup wizard; sends through your own AWS SES. |
+| Cloudflare Email Service | Beta | Send through Cloudflare as well as, or instead of, SES: each domain picks its route, and bounces, complaints and deliveries come back through a Cloudflare Worker (`apps/cloudflare-events`). |
 | Migrate from Resend | ✅ | `npx @millionsend/cli migrate --from resend` moves contacts, segments, topics, templates, webhooks, domains and suppressions; read-only against Resend, safe to re-run before cutover. |
 | Content monitoring | ✅ | Optional outbound judge via [TypeSafe Jev](https://typesafe.ai). Off by default on self-host. |
 

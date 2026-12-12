@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { type CloudflareEmailClient, createCloudflareClient } from "@millionsend/cloudflare";
 import {
   DOMAIN_CREATES_PER_HOUR,
   EnvKeyring,
@@ -93,6 +94,7 @@ function makeApp(opts: {
   receiving?: ApiDeps["receiving"];
   sharedInboxDomain?: string;
   enqueueWebhookDeliveries?: ApiDeps["enqueueWebhookDeliveries"];
+  cloudflare?: CloudflareEmailClient;
 }) {
   const deps: ApiDeps = {
     db,
@@ -110,6 +112,7 @@ function makeApp(opts: {
       regions: opts.regions ?? ["sa-east-1"],
       authEmailFrom: opts.authEmailFrom,
       tenants: opts.tenants,
+      cloudflare: opts.cloudflare,
     },
   };
   return createApi(deps);
@@ -1878,5 +1881,114 @@ describe("the team's subdomain of the shared domain", () => {
         expect.arrayContaining(["shared", "sending_mode", "sending_mode_reason"]),
       );
     }
+  });
+});
+
+describe("Cloudflare's lane", () => {
+  /** Cloudflare's API, answering by "METHOD /path"; every call is recorded. */
+  function fakeCloudflare(routes: Record<string, { status?: number; body: unknown }>) {
+    const calls: string[] = [];
+    const client = createCloudflareClient({
+      accountId: "acc",
+      apiToken: "t",
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = new URL(String(url));
+        const path = u.pathname.replace("/client/v4", "");
+        // Zone lookups are told apart by the name asked; every other query is paging.
+        const key = `${init?.method ?? "GET"} ${path}${path === "/zones" ? `?name=${u.searchParams.get("name")}` : ""}`;
+        calls.push(key);
+        const answer = routes[key];
+        return new Response(
+          JSON.stringify(
+            answer?.body ?? { success: false, errors: [{ code: 7003, message: "no route" }] },
+          ),
+          { status: answer ? (answer.status ?? 200) : 404 },
+        );
+      }) as typeof fetch,
+    });
+    return { client, calls };
+  }
+  const ok = (result: unknown) => ({ body: { success: true, errors: [], result } });
+  const zoneLookup = (name: string, zones: unknown[]) => ({
+    [`GET /zones?name=${name}`]: ok(zones),
+  });
+
+  it("onboards the domain on Cloudflare, stores its records and skips SES", async () => {
+    const { client: sesClient, calls: sesCalls } = fakeSes();
+    const { client, calls } = fakeCloudflare({
+      ...zoneLookup("news.cf-one.dev", []),
+      ...zoneLookup("cf-one.dev", [{ id: "zone1", name: "cf-one.dev" }]),
+      "GET /zones/zone1/email/sending/subdomains": ok([]),
+      "POST /zones/zone1/email/sending/subdomains": ok({ id: "sub1", name: "news.cf-one.dev" }),
+      "GET /zones/zone1/email/sending/subdomains/sub1/dns": ok([
+        { type: "TXT", name: "cf-bounce._domainkey.news", content: "v=DKIM1; p=KEY" },
+        { type: "MX", name: "cf-bounce.news", content: "route1.mx.cloudflare.net", priority: 10 },
+      ]),
+    });
+    const app = makeApp({
+      client: sesClient,
+      cloudflare: client,
+      regions: ["sa-east-1", "cloudflare"],
+    });
+    const body = await createDomain(app, "news.cf-one.dev", { region: "cloudflare" });
+
+    expect(sesCalls).toEqual([]);
+    expect(calls).toContain("POST /zones/zone1/email/sending/subdomains");
+    const [row] = await db.select().from(schema.domains).where(eq(schema.domains.id, body.id));
+    expect(row).toMatchObject({
+      region: "cloudflare",
+      cloudflareZoneId: "zone1",
+      cloudflareSubdomainId: "sub1",
+      dkimSelector: "cf-bounce",
+      dkimPublicKey: null,
+      mailFromSubdomain: "cf-bounce",
+    });
+    expect(body.region).toBe("cloudflare");
+    const records = body.records as { record: string; name: string; value: string }[];
+    expect(records.map((r) => [r.record, r.name, r.value])).toEqual(
+      expect.arrayContaining([
+        ["DKIM", "cf-bounce._domainkey.news.cf-one.dev", '"v=DKIM1; p=KEY"'],
+        ["SPF", "cf-bounce.news.cf-one.dev", "route1.mx.cloudflare.net"],
+      ]),
+    );
+
+    // Delete removes Cloudflare's sending entry, never an SES identity.
+    const del = await call(app, fullKey, "DELETE", `/domains/${body.id}`);
+    expect(del.status).toBe(200);
+    expect(calls).toContain("DELETE /zones/zone1/email/sending/subdomains/sub1");
+    expect(sesCalls).toEqual([]);
+  });
+
+  it("in cloud, keeps the route to the operator's team and sends a tenant's default to SES", async () => {
+    const { client, calls } = fakeCloudflare(zoneLookup("cf-tenant.dev", []));
+    const app = makeApp({
+      client: fakeSes().client,
+      cloudflare: client,
+      isCloud: true,
+      regions: ["cloudflare", "sa-east-1"],
+    });
+    const key = await insertKey(await createTeam(db, "cf-tenant"));
+    const refused = await call(app, key, "POST", "/domains", {
+      name: "cf-tenant.dev",
+      region: "cloudflare",
+    });
+    expect(refused.status).toBe(422);
+    const created = await call(app, key, "POST", "/domains", { name: "cf-tenant.dev" });
+    expect(await created.json()).toMatchObject({ region: "sa-east-1" });
+    expect(calls).toEqual([]);
+  });
+
+  it("422s a domain whose zone is not on the Cloudflare account, leaving no row", async () => {
+    const { client } = fakeCloudflare({
+      ...zoneLookup("nozone.dev", []),
+    });
+    const app = makeApp({ client: fakeSes().client, cloudflare: client, regions: ["cloudflare"] });
+    const res = await call(app, fullKey, "POST", "/domains", { name: "nozone.dev" });
+    expect(res.status).toBe(422);
+    const rows = await db
+      .select()
+      .from(schema.domains)
+      .where(eq(schema.domains.name, "nozone.dev"));
+    expect(rows).toEqual([]);
   });
 });

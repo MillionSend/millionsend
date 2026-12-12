@@ -1524,13 +1524,16 @@ export const createDomainRequestSchema = (regions: readonly [string, ...string[]
         .enum(regions)
         .optional()
         .describe(
-          "SES region of the identity, one of the regions this deployment serves (the values listed here; the first is the default). Any other region is rejected with 422. A domain has one region, fixed when it is added.",
+          "Sending route of the domain, one of the routes this deployment serves (the values listed here; the first is the default): an SES region, or `cloudflare` for Cloudflare Email Service, whose domain must already be a zone on the deployment's Cloudflare account (422 otherwise). Any other value is rejected with 422. A domain has one route, fixed when it is added.",
         ),
       custom_return_path: z
         .string()
         .trim()
         .refine((v) => SUBDOMAIN_RE.test(v), "must be a lowercase DNS label")
-        .default("send"),
+        .default("send")
+        .describe(
+          "Label of the return-path (MAIL FROM) subdomain on SES. Cloudflare uses its own (`cf-bounce`) and ignores this.",
+        ),
       // Optional and additive: Resend's create has no tracking fields, so a
       // Resend-shaped call that omits them behaves exactly as before.
       open_tracking: z.boolean().optional().describe(OPEN_TRACKING_DESC),

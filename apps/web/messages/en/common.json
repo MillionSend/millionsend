@@ -2,7 +2,7 @@
   "appName": "MillionSend",
   "meta": {
     "title": "MillionSend · The open-source email platform",
-    "description": "Open-source, Resend-compatible email API on AWS SES. Self-host for free or use the cloud: 100 emails a day free, no card. Migrate from Resend with two env vars."
+    "description": "Open-source, Resend-compatible email API on Amazon SES or Cloudflare Email Service. Self-host for free or use the cloud: 100 emails a day free, no card. Migrate from Resend with two env vars."
   },
   "copy": "Copy",
   "copied": "Copied",
@@ -126,5 +126,9 @@
     "invite": "This team is suspended, so no one new can join it. Contact support.",
     "unavailable": "This isn't available for this team right now. Contact support if you need help."
   },
-  "beta": "Beta"
+  "beta": "Beta",
+  "providers": {
+    "ses": "Amazon SES",
+    "cloudflare": "Cloudflare Email Service"
+  }
 }

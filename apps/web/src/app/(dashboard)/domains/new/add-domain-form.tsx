@@ -22,7 +22,8 @@ import { codeRichTags } from "@/lib/code-rich-tags";
 import { statusGlow } from "@/lib/status-glow";
 import { useTRPC } from "@/lib/trpc";
 import { trpcErrorCode } from "@/lib/trpc-error";
-import { regionFlag, regionName } from "../regions";
+import { CloudflareDnsNotice } from "../cloudflare-dns";
+import { isCloudflareRoute, regionFlag, routeLabel } from "../regions";
 import { TrackingSetup } from "../tracking-setup";
 
 // Client-side pre-check only; the router's zod schema is authoritative.
@@ -38,6 +39,10 @@ const hintStyle: React.CSSProperties = {
 // to the server message.
 const CREATE_ERROR_KEYS = {
   CONFLICT: "new.conflict",
+  // Only Cloudflare's lane answers NOT_FOUND: the domain is no zone on its account.
+  NOT_FOUND: "new.cloudflareZoneMissing",
+  // Nor BAD_GATEWAY: Cloudflare refused this deployment's API token.
+  BAD_GATEWAY: "new.cloudflareCredentialsError",
   BAD_REQUEST: "new.reserved",
   PRECONDITION_FAILED: "new.planLimit",
   TOO_MANY_REQUESTS: "new.rateLimited",
@@ -186,6 +191,13 @@ function DnsRecordsStep({ id, trackingStep }: { id: string; trackingStep: boolea
               : t("new.recordsTitle")}
           </h2>
 
+          {domain.isSuccess && isCloudflareRoute(domain.data.region) ? (
+            <div style={{ marginTop: 16 }}>
+              {/* Only an admin reaches the wizard: the create is admin-only. */}
+              <CloudflareDnsNotice id={id} canManage />
+            </div>
+          ) : null}
+
           {records.isError ? (
             <div style={{ display: "flex", gap: 14, alignItems: "center", marginTop: 20 }}>
               <p style={{ margin: 0, fontSize: "var(--ms-fs-ui)" }}>{t("detail.recordsError")}</p>
@@ -238,6 +250,7 @@ export function AddDomainForm({
   awsBanner: React.ReactNode;
 }) {
   const t = useTranslations("domains");
+  const tc = useTranslations("common");
   const router = useRouter();
   const trpc = useTRPC();
   const team = useQuery(trpc.settings.team.get.queryOptions());
@@ -249,6 +262,11 @@ export function AddDomainForm({
   // A sandbox region is held back only next to a production one: a fresh
   // self-host whose single region is still in sandbox must get its domain in.
   const anyProduction = served?.some((r) => r.production) ?? false;
+  // With Cloudflare beside SES regions, each SES option names its provider.
+  const mixedProviders =
+    (served?.some((r) => isCloudflareRoute(r.code)) ?? false) &&
+    (served?.some((r) => !isCloudflareRoute(r.code)) ?? false);
+  const sesProvider = mixedProviders ? tc("providers.ses") : undefined;
   const [region, setRegion] = useState("");
   useEffect(() => {
     if (served && region === "") {
@@ -349,9 +367,15 @@ export function AddDomainForm({
               // regional, so any other region would send blind.
               options={(served ?? []).map(({ code, production }) => ({
                 value: code,
-                label: `${regionFlag(code)} ${regionName(code, t)} (${code})`,
+                label: routeLabel(code, t, sesProvider),
                 ...(anyProduction && !production
-                  ? { hint: t("new.regionSandbox"), disabled: true }
+                  ? {
+                      // Cloudflare's sandbox is its verified-recipients-only mode.
+                      hint: t(
+                        isCloudflareRoute(code) ? "new.regionVerifiedOnly" : "new.regionSandbox",
+                      ),
+                      disabled: true,
+                    }
                   : {}),
               }))}
             />
@@ -402,17 +426,24 @@ export function AddDomainForm({
                 <ChevronGlyph direction={advancedOpen ? "up" : "down"} />
               </span>
             </summary>
-            <div className="ms-field" style={{ marginTop: 14 }}>
-              <label htmlFor="domain-return-path">{t("new.returnPath")}</label>
-              <SubdomainInput
-                id="domain-return-path"
-                domain={previewDomain}
-                value={returnPath}
-                disabled={create.isPending}
-                onChange={(e) => setReturnPath(e.target.value.trim().toLowerCase())}
-              />
-              <p style={hintStyle}>{t.rich("new.returnPathHint", codeRichTags)}</p>
-            </div>
+            {isCloudflareRoute(region) ? (
+              // Cloudflare names the return path itself (cf-bounce).
+              <p style={{ ...hintStyle, marginTop: 14 }}>
+                {t.rich("new.returnPathCloudflare", codeRichTags)}
+              </p>
+            ) : (
+              <div className="ms-field" style={{ marginTop: 14 }}>
+                <label htmlFor="domain-return-path">{t("new.returnPath")}</label>
+                <SubdomainInput
+                  id="domain-return-path"
+                  domain={previewDomain}
+                  value={returnPath}
+                  disabled={create.isPending}
+                  onChange={(e) => setReturnPath(e.target.value.trim().toLowerCase())}
+                />
+                <p style={hintStyle}>{t.rich("new.returnPathHint", codeRichTags)}</p>
+              </div>
+            )}
           </details>
 
           {create.isError ? (

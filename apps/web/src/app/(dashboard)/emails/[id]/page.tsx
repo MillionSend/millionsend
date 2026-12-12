@@ -41,6 +41,7 @@ import {
 import { limitHoldCopy } from "@/lib/new-domain-limit";
 import { useTRPC } from "@/lib/trpc";
 import type { AppRouter } from "@/server/routers";
+import { isCloudflareRoute } from "../../domains/regions";
 import { approvalReasonWords } from "../../inboxes/parts";
 
 type EventType =
@@ -612,13 +613,20 @@ export default function EmailDetailPage() {
   }
   // First occurrence per group — the masthead/stall derivations read these.
   const events = groups.map((group) => group.first);
-  // Ingestion off (no SNS topics) means nothing after the locally-recorded
+  // Ingestion off for the email's provider (no SNS topics for SES, no events
+  // Worker secret for Cloudflare) means nothing after the locally-recorded
   // "sent" can ever arrive — the timeline says so instead of silently stalling.
-  // A prefetch is a machine's fetch, not something SES pushed, so it does
-  // not count as an event that arrived after "sent".
-  // An opt-out is recorded by this app too, so it says nothing about SES.
+  // Mail from no domain of the team's goes by the default route.
+  // A prefetch is a machine's fetch, not something the provider pushed, so it
+  // does not count as an event that arrived after "sent".
+  // An opt-out is recorded by this app too, so it says nothing about the provider.
+  const route = email.sendingDomain?.region ?? sesEnv.data?.defaultRoute;
+  const onCloudflare = route !== undefined && isCloudflareRoute(route);
+  const eventsConfigured = onCloudflare
+    ? sesEnv.data?.cloudflareEventsConfigured
+    : sesEnv.data?.snsTopicsConfigured;
   const eventsStalled =
-    sesEnv.data?.snsTopicsConfigured === false &&
+    eventsConfigured === false &&
     events.filter((event) => event.type !== "prefetched" && event.type !== "unsubscribed").at(-1)
       ?.type === "sent";
   const eventLabel = (type: EventType) =>
@@ -994,7 +1002,11 @@ export default function EmailDetailPage() {
               <>
                 <EventGap ms={null} dashed />
                 <div className="ms-events-node">
-                  <Tooltip text={t("detail.eventsStalled")}>
+                  <Tooltip
+                    text={t(
+                      onCloudflare ? "detail.eventsStalledCloudflare" : "detail.eventsStalled",
+                    )}
+                  >
                     <span
                       aria-hidden="true"
                       style={{

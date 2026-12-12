@@ -54,6 +54,24 @@ const production: Quota = { max24h: 50_000, sentLast24h: 10, maxSendRate: 14 };
 const sandboxFull: Quota = { max24h: 200, sentLast24h: 199, maxSendRate: 1 };
 
 describe("per-region send controls", () => {
+  it("paces a route with its own rate by that rate, above or below SES's ceiling", async () => {
+    const controls = createRegionSendControls({
+      regions: ["us-east-1", "cloudflare"],
+      read: async (region) => {
+        if (region === "cloudflare") throw new Error("limits unreadable");
+        return production;
+      },
+      ceiling: async () => 14,
+      initialRate: 14,
+      ownRates: new Map([["cloudflare", 50]]),
+      replicas: 2,
+      onError: () => {},
+    });
+    expect([controls.rate("us-east-1"), controls.rate("cloudflare")]).toEqual([7, 25]);
+    await controls.refreshAll();
+    expect([controls.rate("us-east-1"), controls.rate("cloudflare")]).toEqual([7, 25]);
+  });
+
   it("gates each region on its own 24-hour quota, one probe per region", async () => {
     const h = harness({ "sa-east-1": production, "us-east-1": sandboxFull });
     await h.controls.refreshAll();

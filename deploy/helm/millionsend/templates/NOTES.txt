@@ -19,7 +19,7 @@ Dashboard: {{ .Values.config.APP_BASE_URL }}
 {{- $apiRouted := false }}
 {{- range .Values.ingress.hosts }}
 {{- range .paths }}
-{{- if and (eq .component "api") (ne .path "/ses/events") }}
+{{- if and (eq .component "api") (ne .path "/ses/events") (ne .path "/cloudflare/events") }}
 {{- $apiRouted = true }}
 {{- end }}
 {{- end }}

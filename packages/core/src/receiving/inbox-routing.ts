@@ -114,17 +114,19 @@ export async function resolveThread(
       if (thread) return thread;
     }
   }
-  const sesIds = p.refs.flatMap((ref) => {
-    const m = /^<([^@<>]{1,200})@[^<>]*\.amazonses\.com>$/i.exec(ref);
-    return m?.[1] ? [m[1]] : [];
+  // SES sends are stored by the id's local part, Cloudflare's by the whole id.
+  const sentIds = p.refs.flatMap((ref) => {
+    const m = /^<([^@<>]{1,200})@([^@<>]{1,255})>$/.exec(ref);
+    if (!m?.[1] || !m[2]) return [];
+    return [/\.amazonses\.com$/i.test(m[2]) ? m[1] : `${m[1]}@${m[2]}`];
   });
-  if (sesIds.length > 0) {
+  if (sentIds.length > 0) {
     const e = schema.emails;
     const sent = await db
       .select({ threadId: e.threadId })
       .from(e)
       .where(
-        and(inArray(e.sesMessageId, sesIds), eq(e.teamId, p.teamId), eq(e.inboxId, p.inboxId)),
+        and(inArray(e.sesMessageId, sentIds), eq(e.teamId, p.teamId), eq(e.inboxId, p.inboxId)),
       );
     for (const row of sent) {
       const thread = row.threadId ? await threadOf(row.threadId, "ses_id") : null;

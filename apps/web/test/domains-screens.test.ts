@@ -59,6 +59,9 @@ const { DomainsView } = await import("@/app/(dashboard)/domains/domains-table");
 const { formatStepTime } = await import("@/lib/format");
 const { WarmupStatus, WarmupTab } = await import("@/app/(dashboard)/domains/[id]/warmup-tab");
 const { DomainDetail } = await import("@/app/(dashboard)/domains/[id]/domain-detail");
+const { TrackingOnboarding } = await import(
+  "@/app/(dashboard)/domains/[id]/tracking/tracking-onboarding"
+);
 const { ServerTeamRole } = await import("@/lib/use-team-role");
 
 const own = (name: string, status: string) => ({
@@ -502,5 +505,30 @@ describe("the domain page's receiving group", () => {
       expect(member).toContain("disabled");
       expect(member).toContain("ms-tooltip-trigger");
     }
+  });
+});
+
+describe("the tracking setup page", () => {
+  const setup = (trackingRequiresSubdomain: boolean) => {
+    h.byPath = {
+      "domains.get": {
+        name: "mail.acme.example",
+        mailFromSubdomain: "send",
+        trackingSubdomain: "img",
+        clickTracking: false,
+        openTracking: true,
+      },
+      "domains.records": { records: [] },
+      "system.features": { trackingRequiresSubdomain },
+    };
+    return renderToStaticMarkup(createElement(TrackingOnboarding, { id: "d1" }));
+  };
+
+  it("offers the default host in place of a subdomain where the deployment serves one", () => {
+    expect(setup(false)).toContain("Use the default host, no CNAME");
+  });
+
+  it("keeps the subdomain mandatory on Cloud", () => {
+    expect(setup(true)).not.toContain("Use the default host");
   });
 });

@@ -1,3 +1,4 @@
+import { isCloudflareApiError } from "@millionsend/cloudflare";
 import { SES_QUOTA_MARGIN } from "@millionsend/core";
 
 export { SES_QUOTA_MARGIN };
@@ -54,12 +55,18 @@ export function createSesQuotaGate(
 
 const THROTTLE_NAMES = new Set(["TooManyRequestsException", "Throttling", "ThrottlingException"]);
 
-/** SES refused for load: the rate, or the 24-hour quota (same exception, different message). */
+/**
+ * The provider refused for load: the rate, or the 24-hour quota (same SES
+ * exception, different message). Cloudflare names its throttle and its daily
+ * quota apart, and both read as load here.
+ */
 export function isSesThrottle(err: unknown): boolean {
+  if (isCloudflareApiError(err)) return err.kind === "throttled" || err.kind === "quota";
   return THROTTLE_NAMES.has((err as { name?: string }).name ?? "");
 }
 
 /** The refusal names the daily quota outright. The gate's numbers are the arbiter when it does not. */
 export function isSesQuotaRefusal(err: unknown): boolean {
+  if (isCloudflareApiError(err)) return err.kind === "quota";
   return isSesThrottle(err) && /daily (message|sending) quota/i.test((err as Error).message ?? "");
 }

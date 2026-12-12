@@ -9,7 +9,7 @@ import {
   unscannedAttachmentPolicy,
 } from "../src/env.js";
 
-function fakeEnv(overrides: Record<string, string | boolean>): Env {
+function fakeEnv(overrides: Record<string, string | boolean | string[]>): Env {
   return { IS_CLOUD: false, MASTER_ENCRYPTION_KEY: "key", ...overrides } as unknown as Env;
 }
 
@@ -81,6 +81,21 @@ describe("the shared inbox domain", () => {
     expect(() => assertEnvConsistency(ok)).not.toThrow();
     expect(() =>
       assertEnvConsistency(fakeEnv({ ...receiving, ...cloud, SHARED_INBOX_DOMAIN: "x.dev" })),
+    ).not.toThrow();
+  });
+
+  it("refuses to boot with Cloudflare first, which cannot send from per-team subdomains", () => {
+    const shared = {
+      ...receiving,
+      SHARED_INBOX_DOMAIN: "agents.example.com",
+      CLOUDFLARE_ACCOUNT_ID: "acc",
+      CLOUDFLARE_API_TOKEN: "token",
+    };
+    expect(() =>
+      assertEnvConsistency(fakeEnv({ ...shared, EMAIL_PROVIDERS: ["cloudflare", "ses"] })),
+    ).toThrow("which must be ses");
+    expect(() =>
+      assertEnvConsistency(fakeEnv({ ...shared, EMAIL_PROVIDERS: ["ses", "cloudflare"] })),
     ).not.toThrow();
   });
 

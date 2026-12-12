@@ -243,3 +243,87 @@ describe("computeDomainVerification", () => {
     expect(result.status).toBe("failed");
   });
 });
+
+describe("provider-named records", () => {
+  const CLOUDFLARE_DOMAIN = {
+    name: "d.com",
+    region: "cloudflare",
+    mailFromSubdomain: "cf-bounce",
+    dkimSelector: "cf-bounce",
+    dkimPublicKey: null,
+    trackingSubdomain: null,
+    providerRecords: [
+      {
+        group: "verification" as const,
+        type: "TXT" as const,
+        name: "cf-bounce._domainkey.d.com",
+        value: '"v=DKIM1; p=CF"',
+      },
+      {
+        group: "sending" as const,
+        type: "MX" as const,
+        name: "cf-bounce.d.com",
+        value: "route1.mx.cloudflare.net",
+        priority: 13,
+      },
+      {
+        group: "sending" as const,
+        type: "TXT" as const,
+        name: "cf-bounce.d.com",
+        value: '"v=spf1 include:_spf.mx.cloudflare.net ~all"',
+      },
+    ],
+  };
+  const cloudflareDns: DnsResolver = {
+    resolveTxt: async (name) => {
+      if (name === "cf-bounce._domainkey.d.com") return [["v=DKIM1; p=CF"]];
+      if (name === "cf-bounce.d.com") return [["v=spf1 include:_spf.mx.cloudflare.net ~all"]];
+      return [];
+    },
+    resolveMx: async (name) =>
+      name === "cf-bounce.d.com" ? [{ priority: 13, exchange: "route1.mx.cloudflare.net" }] : [],
+    resolveCname: async () => [],
+  };
+
+  it("checks the provider's records and asks the provider, not SES, for the identity status", async () => {
+    const asked: string[] = [];
+    const result = await computeDomainVerification(
+      {
+        async verification() {
+          asked.push("cloudflare");
+          return { dkimStatus: "SUCCESS", mailFromStatus: "SUCCESS", verifiedForSending: true };
+        },
+        records: async () => {
+          throw new Error("the stored records check out: nothing to read again");
+        },
+      },
+      cloudflareDns,
+      CLOUDFLARE_DOMAIN,
+    );
+    expect(asked).toEqual(["cloudflare"]);
+    expect(result.status).toBe("verified");
+    expect(result.records.map((r) => [r.group, r.type, r.name, r.live])).toEqual([
+      ["verification", "TXT", "cf-bounce._domainkey.d.com", "found"],
+      ["sending", "MX", "cf-bounce.d.com", "found"],
+      ["sending", "TXT", "cf-bounce.d.com", "found"],
+      // The provider named no DMARC record: the recommended one joins.
+      ["dmarc", "TXT", "_dmarc.d.com", "missing"],
+    ]);
+  });
+
+  it("stays pending while the provider has not verified the records", async () => {
+    const result = await computeDomainVerification(
+      {
+        verification: async () => ({
+          dkimStatus: "PENDING",
+          mailFromStatus: "PENDING",
+          verifiedForSending: false,
+        }),
+        records: async () => [],
+      },
+      cloudflareDns,
+      CLOUDFLARE_DOMAIN,
+    );
+    expect(result.status).toBe("pending");
+  });
+});

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { type OpenAPIHono, z } from "@hono/zod-openapi";
-import { API_RATE_LIMIT_PER_MINUTE_DEFAULT } from "@millionsend/config";
+import { API_RATE_LIMIT_PER_MINUTE_DEFAULT, CLOUDFLARE_REGION } from "@millionsend/config";
 import {
   ADMIN_MCP_SCOPES,
   ALL_TEAMS_GRANT,
@@ -1919,7 +1919,7 @@ function buildServer(
       "domains:write",
       {
         title: "Add domain",
-        description: `Add a sending domain. region is optional: this deployment serves ${regions.join(", ")} (default ${regions[0]}) and refuses any other. A domain has one region, fixed when it is added. Returns the DNS records to create; the domain sends once they verify. Open and click tracking start off; open_tracking/click_tracking together with a tracking_subdomain set the domain up tracked in one call — its Tracking CNAME then comes back with the other records (same rules as update_domain).`,
+        description: `Add a sending domain. region is optional: this deployment serves ${regions.join(", ")} (default ${regions[0]}) and refuses any other. A domain has one region, fixed when it is added.${regions.includes(CLOUDFLARE_REGION) ? " The cloudflare route sends through Cloudflare Email Service: its domain must already be a zone on this deployment's Cloudflare account, and Cloudflare names its DNS records." : ""} Returns the DNS records to create; the domain sends once they verify. Open and click tracking start off; open_tracking/click_tracking together with a tracking_subdomain set the domain up tracked in one call — its Tracking CNAME then comes back with the other records (same rules as update_domain).`,
         inputSchema: createDomainInput,
         openWorld: true,
       },

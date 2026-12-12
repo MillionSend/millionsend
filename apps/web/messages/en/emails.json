@@ -106,6 +106,7 @@
     "events": "Email events",
     "noEvents": "0 events.",
     "eventsStalled": "No other events will show — SES can only push delivery events to a public https URL, and this deployment doesn't have one. Re-run setup to create the SQS events queue the worker polls instead; new emails then get events within seconds. Emails sent before that stay as they are.",
+    "eventsStalledCloudflare": "No other events will show — Cloudflare Email Service hands its events to the events Worker, and this deployment has no CLOUDFLARE_EVENTS_SECRET to accept them. Set it and deploy the Worker (Settings → Cloudflare Email Service); new emails then get events within seconds. Emails sent before that stay as they are.",
     "event": {
       "rendering_failure": "Rendering failure",
       "prefetched": "Prefetched",
@@ -124,7 +125,7 @@
     },
     "suppressedLine": "future sends blocked",
     "delayType": {
-      "InternalFailure": "internal SES failure",
+      "InternalFailure": "internal provider failure",
       "General": "SMTP failure",
       "MailboxFull": "mailbox full",
       "SpamDetected": "spam detected",
@@ -133,7 +134,7 @@
       "TransientCommunicationFailure": "connection failure",
       "BYOIPHostNameLookupUnavailable": "hostname lookup failed (BYOIP)",
       "Undetermined": "reason undetermined",
-      "SendingDeferral": "deferred by SES"
+      "SendingDeferral": "deferred by the provider"
     },
     "retriesUntil": "retries until {time}",
     "bounceBanner": {
@@ -368,7 +369,7 @@
     "blocked": "A bounce, complaint or manual entry drops the address from every send; an unsubscribe only from topic sends and broadcasts. If no <code>to</code> recipient is left, the API refuses the send with <code>422 all_recipients_suppressed</code>.",
     "suggestedActions": "Suggested actions",
     "step1": "Confirm the mailbox exists now — removing early usually re-bounces.",
-    "step2": "Then remove the suppression; it also leaves SES's list shortly after, so wait a few minutes before resending.",
+    "step2": "Then remove the suppression; it also leaves the sending provider's list shortly after, so wait a few minutes before resending.",
     "remove": "Remove email address"
   },
   "suppressions": {

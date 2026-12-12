@@ -109,6 +109,7 @@ const config: NextConfig = {
   // Turbopack has no equivalent yet (vercel/next.js#82945, checked
   // 2026-08), so dev/build scripts pass --webpack.
   transpilePackages: [
+    "@millionsend/cloudflare",
     "@millionsend/config",
     "@millionsend/core",
     "@millionsend/db",

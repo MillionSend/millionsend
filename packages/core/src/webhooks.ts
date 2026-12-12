@@ -242,6 +242,14 @@ const PUBLIC_FAILURE_REASONS: ReadonlyMap<string, string> = new Map([
   // SES's Reject event: it took the message, then refused to deliver it.
   ["ses_Reject", "message_rejected"],
   ["ses_MailFromDomainNotVerifiedException", "domain_not_verified"],
+  // Cloudflare's refusals of the message: schema, size, length, content, and
+  // every recipient on its suppression list. Then a sender it never onboarded.
+  ["cloudflare_10001", "message_rejected"],
+  ["cloudflare_10200", "message_rejected"],
+  ["cloudflare_10201", "message_rejected"],
+  ["cloudflare_10202", "message_rejected"],
+  ["cloudflare_10205", "message_rejected"],
+  ["cloudflare_10204", "domain_not_verified"],
 ]);
 
 /**

@@ -5,10 +5,11 @@ import {
   type ProbeSample,
   recordProbes,
   sesEventsHealth,
+  sesOriginated,
 } from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
-import { and, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 
 export interface ProbeDeps {
   isCloud: boolean;
@@ -124,9 +125,7 @@ export async function runInstanceProbes(db: Db, deps: ProbeDeps): Promise<ProbeS
         >`avg(extract(epoch from (${ev.createdAt} - ${ev.occurredAt})))::float8`,
       })
       .from(ev)
-      .where(
-        and(isNotNull(ev.snsMessageId), gte(ev.createdAt, new Date(now.getTime() - 15 * 60_000))),
-      );
+      .where(and(sesOriginated(), gte(ev.createdAt, new Date(now.getTime() - 15 * 60_000))));
     return {
       value: row?.lag === null || row?.lag === undefined ? null : Math.max(0, Number(row.lag)),
       ok: health.status !== "unhealthy",

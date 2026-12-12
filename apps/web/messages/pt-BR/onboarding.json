@@ -82,9 +82,16 @@
     },
     "instance": "Taxa de envio e retenção de e-mails são configurações da instância — defina em <link>Configurações</link>."
   },
-  "stepSes": {
-    "title": "Conecte seu AWS SES",
-    "body": "O MillionSend envia pela sua própria conta AWS SES. Conecte uma vez nas configurações — o assistente cria tudo e testa a conexão.",
-    "cta": "Abrir configuração do SES"
+  "stepProvider": {
+    "title": "Conecte seu provedor de envio",
+    "ses": {
+      "body": "Esta instalação envia pela sua própria conta do Amazon SES por padrão. Conecte uma vez nas configurações — o assistente cria tudo e testa a conexão.",
+      "cta": "Abrir configuração do Amazon SES"
+    },
+    "cloudflare": {
+      "body": "Esta instalação envia pela sua conta do Cloudflare Email Service por padrão. Defina o ID da conta e o token de API e teste a conexão nas configurações.",
+      "cta": "Abrir configuração do Cloudflare Email Service"
+    },
+    "others": "Cada domínio também pode enviar por {providers}."
   }
 }

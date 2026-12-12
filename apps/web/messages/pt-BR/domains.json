@@ -6,7 +6,8 @@
     "us-east-1": "N. da Virgínia",
     "eu-west-1": "Irlanda",
     "sa-east-1": "São Paulo",
-    "ap-northeast-1": "Tóquio"
+    "ap-northeast-1": "Tóquio",
+    "cloudflare": "Cloudflare Email Service"
   },
   "list": {
     "title": "Domínios",
@@ -56,10 +57,11 @@
     "namePlaceholder": "updates.seudominio.com",
     "nameHint": "Use um subdomínio — ele preserva a reputação do seu domínio raiz.",
     "nameError": "Insira um domínio completo como <code>updates.seudominio.com</code> — em minúsculas e com ponto.",
-    "region": "Região",
+    "region": "Provedor e região",
     "recommended": "Recomendado",
-    "regionHint": "Os domínios são provisionados em uma das regiões do SES que esta instalação atende. Cada domínio tem uma região: para mudá-la, exclua o domínio e adicione de novo.",
+    "regionHint": "Os domínios são provisionados em uma das rotas de envio que esta instalação atende: uma região do Amazon SES ou, quando oferecido, o Cloudflare Email Service. Cada domínio fica na sua rota: para mudá-la, exclua o domínio e adicione de novo.",
     "regionSandbox": "sandbox — sem acesso de produção",
+    "regionVerifiedOnly": "só destinatários verificados",
     "sentBefore": {
       "question": "Este domínio já enviou e-mails?",
       "yes": "Sim, por outro provedor",
@@ -94,7 +96,10 @@
     "error": "Não foi possível adicionar o domínio.",
     "credentialsError": "A AWS rejeitou as credenciais da requisição — verifique <code>AWS_ACCESS_KEY_ID</code> e <code>AWS_SECRET_ACCESS_KEY</code> no <code>.env</code>. Veja <code>SELF_HOSTING.md</code>.",
     "trackingTitle": "Configurar rastreamento (opcional)",
-    "trackingSubtitle": "Use o seu próprio subdomínio para o rastreamento de cliques e aberturas. Você pode pular esta etapa e fazer isso depois nas configurações do domínio."
+    "trackingSubtitle": "Use o seu próprio subdomínio para o rastreamento de cliques e aberturas. Você pode pular esta etapa e fazer isso depois nas configurações do domínio.",
+    "cloudflareZoneMissing": "O token da Cloudflare que esta instalação usa não enxerga nenhuma zona para este domínio. Se a zona já existe, dê ao CLOUDFLARE_API_TOKEN a permissão Zone → Zone → Read nela e confira se ela está na conta do CLOUDFLARE_ACCOUNT_ID. Se não existe, adicione o domínio ao DNS da Cloudflare primeiro.",
+    "cloudflareCredentialsError": "A Cloudflare recusou o token de API — confira CLOUDFLARE_ACCOUNT_ID e CLOUDFLARE_API_TOKEN no .env e as permissões de Email Sending e DNS do token.",
+    "returnPathCloudflare": "A Cloudflare define o caminho de retorno: os bounces vão para <code>cf-bounce</code> sob o seu domínio."
   },
   "detail": {
     "eyebrow": "Detalhes do domínio",
@@ -164,7 +169,7 @@
     },
     "ttlAuto": "Auto",
     "checkDns": "Checar DNS",
-    "checkDnsTooltip": "Consulta o DNS de cada registro em tempo real e atualiza o status de verificação do SES. A consulta em tempo real detecta um registro que você acabou de remover; o SES pode demorar para retirar a verificação de um domínio cujos registros já não existem.",
+    "checkDnsTooltip": "Consulta o DNS de cada registro em tempo real e atualiza o status de verificação do provedor de envio. A consulta em tempo real detecta um registro que você acabou de remover; o provedor pode demorar para retirar a verificação de um domínio cujos registros já não existem.",
     "recordStatus": {
       "missing": "Ausente",
       "mismatch": "Divergente",
@@ -205,6 +210,7 @@
       "subtitle": "O rastreamento de cliques e aberturas passa por um subdomínio do seu próprio domínio, para que bloqueadores de anúncios e filtros de spam não reconheçam um host de rastreamento compartilhado. Adicione o CNAME e verifique-o.",
       "options": "Opções de rastreamento",
       "save": "Salvar e mostrar registro DNS",
+      "useDefault": "Usar o endereço padrão, sem CNAME",
       "cancel": "Cancelar",
       "change": "Alterar subdomínio",
       "add": "Adicionar um subdomínio personalizado"
@@ -305,8 +311,8 @@
       }
     }
   },
-  "awsCredentialsWarning": "As credenciais da AWS não estão configuradas — a criação de domínios vai falhar a menos que a cadeia padrão de credenciais da AWS esteja disponível. Defina <code>AWS_ACCESS_KEY_ID</code> e <code>AWS_SECRET_ACCESS_KEY</code> no <code>.env</code> — veja <code>SELF_HOSTING.md</code>.",
-  "awsCredentialsCta": "Abrir configuração do SES",
+  "awsCredentialsWarning": "As credenciais da AWS não estão configuradas — a criação de domínios no Amazon SES vai falhar a menos que a cadeia padrão de credenciais da AWS esteja disponível. Defina <code>AWS_ACCESS_KEY_ID</code> e <code>AWS_SECRET_ACCESS_KEY</code> no <code>.env</code> — veja <code>SELF_HOSTING.md</code>.",
+  "awsCredentialsCta": "Abrir configuração do Amazon SES",
   "apiSheet": {
     "title": "API de Domínios",
     "list": "Listar domínios",
@@ -326,5 +332,14 @@
     "dnsSubtitle": "Adicione este CNAME no seu provedor de DNS e verifique-o. Até resolver, os links rastreados ainda não são servidos.",
     "dnsPending": "Adicione um subdomínio acima para obter o registro DNS.",
     "done": "Concluído"
+  },
+  "cloudflareDns": {
+    "body": "Este domínio está no DNS da Cloudflare, então a Cloudflare pode adicionar estes registros por você.",
+    "action": "Configurar DNS na Cloudflare",
+    "pending": "Pedindo à Cloudflare para adicionar os registros…",
+    "started": "A Cloudflare está adicionando os registros. Eles costumam verificar em poucos minutos.",
+    "ready": "A Cloudflare já tem os registros configurados.",
+    "conflict": "Há registros na zona que conflitam ({issues}). Corrija no DNS da Cloudflare e tente de novo.",
+    "error": "A Cloudflare não configurou os registros: {message}"
   }
 }

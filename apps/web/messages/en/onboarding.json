@@ -82,9 +82,16 @@
     },
     "instance": "Send rate and email retention are instance settings — set them in <link>Settings</link>."
   },
-  "stepSes": {
-    "title": "Connect your AWS SES",
-    "body": "MillionSend sends through your own AWS SES account. Connect it once in settings — the wizard creates everything and tests the connection.",
-    "cta": "Open SES setup"
+  "stepProvider": {
+    "title": "Connect your sending provider",
+    "ses": {
+      "body": "This deployment sends through your own Amazon SES account by default. Connect it once in settings — the wizard creates everything and tests the connection.",
+      "cta": "Open Amazon SES setup"
+    },
+    "cloudflare": {
+      "body": "This deployment sends through your Cloudflare Email Service account by default. Set its account ID and API token, then test the connection in settings.",
+      "cta": "Open Cloudflare Email Service setup"
+    },
+    "others": "Each domain can also send through {providers}."
   }
 }

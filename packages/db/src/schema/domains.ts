@@ -12,6 +12,19 @@ import {
 } from "drizzle-orm/pg-core";
 import { teams } from "./teams.js";
 
+/**
+ * A record the sending provider names itself (Cloudflare signs with its own
+ * DKIM key and receives bounces at its return path), so the checklist cannot
+ * derive it from columns the way it derives SES's BYODKIM records.
+ */
+export interface ProviderDnsRecord {
+  group: "verification" | "sending" | "dmarc";
+  type: "MX" | "TXT";
+  name: string;
+  value: string;
+  priority?: number;
+}
+
 /** One expected DNS record's live verdict, snapshotted at verification time. */
 export interface DomainDnsRecord {
   group: string;
@@ -40,6 +53,10 @@ export const domains = pgTable(
       .notNull()
       .references(() => teams.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    // The sending route: an SES region code, or "cloudflare" (config
+    // CLOUDFLARE_REGION) for a domain that sends through Cloudflare Email
+    // Service. Fixed at create; the send path, the quota gate, the send
+    // bucket and the region breakers all key on it.
     region: text("region").notNull(),
     status: domainStatusEnum("status").notNull().default("pending"),
     // BYODKIM: only the selector and public half are stored — the private key
@@ -68,6 +85,14 @@ export const domains = pgTable(
     // A send names TenantName only while this matches the set it will use;
     // tenants.sync re-associates rows whose value drifted from the env.
     sesTenantConfigSet: text("ses_tenant_config_set"),
+    // Cloudflare domains only: the zone that holds the name and its Email
+    // Sending entry, the handles every verify, DNS repair and delete uses.
+    cloudflareZoneId: text("cloudflare_zone_id"),
+    cloudflareSubdomainId: text("cloudflare_subdomain_id"),
+    // The records the provider requires, as it reported them at create (and
+    // on each refresh); null for SES, whose records derive from the columns
+    // above.
+    providerRecords: jsonb("provider_records").$type<ProviderDnsRecord[]>(),
     // Per-record snapshot persisted by every verification pass so send-time
     // insights never do live DNS.
     dnsRecords: jsonb("dns_records").$type<DomainDnsRecord[]>(),

@@ -155,6 +155,7 @@ auto-hospedada não tem limites de plano.
 
 | Variável | Propósito |
 | --- | --- |
+| `EMAIL_PROVIDERS` | Provedores pelos quais esta instalação envia, separados por vírgula (`ses`, `cloudflare`); o primeiro é a rota padrão. Padrão `ses`; incluir `cloudflare` exige as credenciais da Cloudflare abaixo. Veja [Cloudflare Email Service](#cloudflare-email-service). |
 | `DATABASE_URL` | String de conexão do Postgres. O padrão corresponde ao serviço `postgres` do compose. Se o seu Postgres gerenciado exige TLS (como o RDS para PostgreSQL 15 ou mais novo), coloque `?sslmode=require` no final. |
 | `POSTGRES_PASSWORD` | Senha do serviço `postgres` do compose (padrão `millionsend`); o assistente de setup gera uma e a coloca também em `DATABASE_URL`. Mantenha as duas em sincronia. |
 | `MASTER_ENCRYPTION_KEY` | Chave de criptografia dos corpos de e-mail em repouso. Gere com `openssl rand -base64 32`. Perdê-la torna os corpos armazenados irrecuperáveis; trocá-la deixa os corpos antigos ilegíveis. Faça backup junto com o banco. |
@@ -173,6 +174,14 @@ auto-hospedada não tem limites de plano.
 | `SQS_QUEUE_URL` | Fila SQS que o worker consome por long polling para eventos do SES. O setup sempre a cria; mantenha definida mesmo quando o SNS também faz push em `https://<seu-host>/ses/events` (o app deduplica os dois). |
 | `SES_CONFIGURATION_SET` | Configuration set do SES aplicado a envios sem configuration set por domínio. Sem definir, envia sem (e sem eventos de entrega). |
 | `SES_TENANTS` | Um tenant do SES por equipe, para o SES medir a reputação de bounces/reclamações por cliente e pausar um remetente sem pausar os demais; suspender uma equipe desativa o tenant dela. Padrão = `IS_CLOUD`; exige as ações IAM `ses:*Tenant*` e `ses:UpdateReputationEntityCustomerManagedStatus`. |
+
+### Cloudflare Email Service
+
+| Variável | Propósito |
+| --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | A conta da Cloudflare e um token de API com edição do Email Sending, além de leitura de zona e edição de DNS nas zonas de onde você envia. Obrigatórios quando `EMAIL_PROVIDERS` inclui `cloudflare`; defina os dois ou nenhum. |
+| `CLOUDFLARE_EVENTS_SECRET` | Segredo compartilhado (no mínimo 32 caracteres) com que o Worker de eventos assina suas entregas em `POST /cloudflare/events`. Sem definir, esse endpoint não existe. |
+| `CLOUDFLARE_MAX_SEND_RATE` | Mensagens por segundo na rota da Cloudflare (padrão 10); a Cloudflare não publica taxa. |
 
 ### Opcionais
 
@@ -466,6 +475,83 @@ configurações do SES mostra como nova versão padrão:
 aws iam create-policy-version --policy-arn arn:aws:iam::<account-id>:policy/millionsend-ses \
   --policy-document file://millionsend-ses.json --set-as-default
 ```
+
+## Cloudflare Email Service
+
+O MillionSend pode enviar pelo
+[Cloudflare Email Service](https://developers.cloudflare.com/email-service/)
+junto com o SES ou no lugar dele. A Cloudflare é uma *rota* ao lado das
+regiões do SES: cada domínio escolhe a sua rota ao ser adicionado, e todo
+mecanismo por região (a trava de cota e o ritmo das campanhas, a liberação
+dos envios estacionados, o disjuntor da região, a página Regiões do console)
+funciona igual na rota da Cloudflare. Bounces, reclamações, supressões,
+webhooks, contadores e status passam pelo mesmo fluxo dos eventos do SES.
+
+1. **Provedores.** Adicione `cloudflare` ao `EMAIL_PROVIDERS`, a primeira
+   linha do `.env` (`ses` no template e quando a variável falta). A primeira
+   entrada é a rota padrão, que leva o e-mail da plataforma e os envios sem
+   domínio: `ses,cloudflare` mantém o SES como padrão, `cloudflare,ses` torna
+   a Cloudflare a padrão, e `cloudflare` sozinho dispensa a AWS.
+2. **Token de API.** No painel da Cloudflare, em API tokens, crie um token da
+   conta com acesso de edição ao Email Sending, além de leitura de zona e
+   edição de DNS nas zonas de onde você envia. Defina `CLOUDFLARE_ACCOUNT_ID`
+   e `CLOUDFLARE_API_TOKEN` e reinicie o app, a API e o worker. Configurações
+   → Cloudflare mostra o que está configurado e testa o token contra os
+   limites de envio da conta.
+3. **Eventos.** A Cloudflare informa entregas, bounces e reclamações só por
+   assinaturas de eventos, que publicam numa Queue da Cloudflare. Defina
+   `CLOUDFLARE_EVENTS_SECRET` (`openssl rand -hex 32`) na API e publique o
+   Worker de `apps/cloudflare-events` (o README dele tem os comandos). Ele
+   consome a fila e envia cada lote, assinado com esse segredo, para
+   `POST /cloudflare/events` na API. Assine os eventos de cada domínio de
+   envio na fila. Atrás do hostname do painel, encaminhe esse caminho para a
+   API como em `/ses/events` (a [seção do nginx](#produção-nginx--tls) faz
+   isso). Sem o Worker, só fica registrado o que o envio responde na hora:
+   aceito, bounces permanentes imediatos e destinatários suprimidos.
+4. **Domínios.** O domínio precisa já ser uma zona na conta da Cloudflare.
+   Adicione-o com a rota "Cloudflare Email Service". A Cloudflare define os
+   registros (DKIM em `cf-bounce._domainkey`, o caminho de retorno em
+   `cf-bounce`), e "Configurar DNS na Cloudflare" na página do domínio os
+   grava na zona. A verificação, a reverificação diária e as checagens de
+   DMARC e de rastreamento funcionam como no SES. Adicionar um domínio liga
+   nele o "Drop suppressed recipients" da Cloudflare: desligado, um único
+   destinatário suprimido faz a Cloudflare recusar a mensagem inteira.
+
+O que muda em relação ao SES:
+
+- **Mapeamento dos eventos.** `delivered` é uma entrega e `deferred` um
+  atraso. `bounced` é um bounce permanente quando a Cloudflare o classifica
+  como hard, e transitório nos demais casos. `failed` é um bounce
+  indeterminado. `rejected` de um destinatário suprimido é registrado como a
+  supressão de conta do SES (não conta como tentativa); por qualquer outro
+  motivo, é um bounce indeterminado. `complained` é uma reclamação. Cada
+  evento é registrado uma vez, por mais que a fila o reenvie.
+- **Cota e taxa.** A cota da Cloudflare zera num horário fixo em vez de rolar
+  em 24 horas; a trava lê o uso do dia como a janela. A Cloudflare não
+  publica taxa de envio, então a rota roda a `CLOUDFLARE_MAX_SEND_RATE`
+  (padrão 10 por segundo). Aumente a cota com a Cloudflare; o pedido pelo
+  Service Quotas no console é só da AWS.
+- **Sem tenants, BYODKIM nem ajuste de TLS.** A Cloudflare guarda a chave
+  DKIM, não tem tenant por equipe nem política de TLS por domínio, então
+  esses ajustes não se aplicam na rota dela. As reclamações de uma equipe
+  pesam na conta inteira da Cloudflare; o disjuntor da região ainda pausa a
+  rota.
+- **Supressões.** Tirar um destinatário da lista de supressão de uma equipe
+  também o remove da lista de supressão da conta na Cloudflare. Entradas que
+  a Cloudflare marca como somente leitura continuam.
+- **Quem pode usar.** A Cloudflare não pede prova de que a equipe é dona do
+  domínio, só que a zona esteja na sua conta. Com `IS_CLOUD`, em que as
+  equipes são de estranhos, só a equipe do operador adiciona domínios nessa
+  rota.
+- **Domínio compartilhado de caixas de entrada.** `SHARED_INBOX_DOMAIN` exige
+  `ses` em primeiro no `EMAIL_PROVIDERS`, ou o app se recusa a subir: cada
+  equipe envia de um subdomínio dele, o que uma identidade verificada no SES
+  cobre e a Cloudflare não.
+- **Beta.** A documentação da Cloudflare diz que, enquanto o Email Service
+  está em beta, os eventos só são publicados para mensagens a endereços de
+  destino verificados, e uma conta começa num sandbox que só envia a
+  endereços verificados. O formulário de domínio segura essa rota enquanto
+  outra rota tiver acesso de produção.
 
 ## Relay SMTP
 
@@ -958,6 +1044,13 @@ server {
     # Eventos do SES: o SNS é inscrito em {APP_BASE_URL}/ses/events, e quem
     # serve esse caminho é o processo da API, não o painel.
     location = /ses/events {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Eventos da Cloudflare: o Worker de eventos envia para cá; quem serve é a API.
+    location = /cloudflare/events {
         proxy_pass http://127.0.0.1:3001;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;

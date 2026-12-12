@@ -2,9 +2,10 @@ import {
   EMAIL_RETENTION_DAYS_DEFAULT,
   env,
   isCloudDeployment,
+  isCloudflareRegion,
   SES_MAX_SEND_RATE_DEFAULT,
   SES_TRANSACTIONAL_RESERVE_DEFAULT,
-  servedRegions,
+  sendingRegions,
   sesTenantsEnabled,
 } from "@millionsend/config";
 import {
@@ -68,8 +69,9 @@ const defaultDeps: ConsoleRegionDeps = {
 
 const regionInput = z.object({ region: z.string().min(1).max(32) });
 
+/** A served route: an SES region or Cloudflare's lane, whose breaker and reserve work alike. */
 function assertServed(region: string): void {
-  if (!servedRegions().includes(region)) throw new TRPCError({ code: "NOT_FOUND" });
+  if (!sendingRegions().includes(region)) throw new TRPCError({ code: "NOT_FOUND" });
 }
 
 /** Headroom the hint leaves over the week's transactional peak before it suggests a reserve. */
@@ -95,7 +97,7 @@ export function createConsoleRegionsRouter(deps: ConsoleRegionDeps = defaultDeps
     /** Every served region with its live SES state, plus the SES regions the product knows but does not serve. */
     list: operatorProcedure.query(async ({ ctx }) => {
       const now = new Date();
-      const served = servedRegions();
+      const served = sendingRegions();
       const monthDays = now.getUTCDate();
       const d = schema.domains;
       const defaultRegion = served[0];
@@ -200,7 +202,11 @@ export function createConsoleRegionsRouter(deps: ConsoleRegionDeps = defaultDeps
           const counts7 = week.get(region);
           const sentMonth = month.get(region)?.sent ?? 0;
           const plan = account.ok ? account.overview.pricingPlan : null;
-          const rate = RATE_CENTS_PER_1K[plan ?? "NONE"] ?? ALA_CARTE_CENTS_PER_1K;
+          // SES's list prices; Cloudflare bills its lane on its own plan.
+          const onCloudflare = isCloudflareRegion(region);
+          const rate = onCloudflare
+            ? 0
+            : (RATE_CENTS_PER_1K[plan ?? "NONE"] ?? ALA_CARTE_CENTS_PER_1K);
           const breaker = breakers.get(region);
           const quota = quotaOf(account);
           const share = quota === null ? null : bulkShare(quota, reserve.value);
@@ -270,12 +276,15 @@ export function createConsoleRegionsRouter(deps: ConsoleRegionDeps = defaultDeps
                 }
               : null,
             daily: daily.get(region) ?? emptyDaily(now, 7),
+            provider: onCloudflare ? ("cloudflare" as const) : ("ses" as const),
             cost: {
               sentThisMonth: sentMonth,
               plan,
-              centsPer1k: rate + (tenants ? TENANT_CENTS_PER_1K : 0),
-              cents: Math.round((sentMonth / 1000) * (rate + (tenants ? TENANT_CENTS_PER_1K : 0))),
-              tenants,
+              centsPer1k: onCloudflare ? null : rate + (tenants ? TENANT_CENTS_PER_1K : 0),
+              cents: onCloudflare
+                ? null
+                : Math.round((sentMonth / 1000) * (rate + (tenants ? TENANT_CENTS_PER_1K : 0))),
+              tenants: tenants && !onCloudflare,
             },
           };
         }),
@@ -415,6 +424,14 @@ export function createConsoleRegionsRouter(deps: ConsoleRegionDeps = defaultDeps
       )
       .mutation(async ({ ctx, input }) => {
         assertServed(input.region);
+        // Service Quotas is AWS's: Cloudflare's quota is raised with Cloudflare.
+        if (isCloudflareRegion(input.region)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "Cloudflare's sending quota is raised with Cloudflare, not through Service Quotas",
+          });
+        }
         const result = await requestSesDailyQuota(deps.quotaClient(input.region), input.desired);
         if (result.ok) {
           await auditOperator(ctx, {

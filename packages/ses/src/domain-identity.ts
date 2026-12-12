@@ -189,9 +189,21 @@ export interface DnsRecord {
   priority?: number;
 }
 
+const recommendedDmarc = (domain: string): DnsRecord => ({
+  group: "dmarc",
+  type: "TXT",
+  name: `_dmarc.${domain}`,
+  value: '"v=DMARC1; p=none;"',
+});
+
 /**
  * The DNS checklist for a domain identity: one BYODKIM TXT (verification),
  * MAIL FROM MX + SPF TXT (sending), and a recommended p=none DMARC TXT.
+ *
+ * A provider that names its own records (Cloudflare signs with its own DKIM
+ * key and owns the return path's MX) passes them as `providerRecords`: they
+ * replace the derived rows, and the recommended DMARC row joins them when
+ * the provider requires none.
  */
 export function dnsRecordsForDomain(params: {
   domain: string;
@@ -199,8 +211,15 @@ export function dnsRecordsForDomain(params: {
   dkimPublicKey: string;
   mailFromSubdomain: string;
   region: string;
+  providerRecords?: readonly DnsRecord[] | null | undefined;
 }): DnsRecord[] {
   const { domain, dkimSelector, dkimPublicKey, mailFromSubdomain, region } = params;
+  if (params.providerRecords) {
+    const records = params.providerRecords.map((record) => ({ ...record }));
+    return records.some((record) => record.group === "dmarc")
+      ? records
+      : [...records, recommendedDmarc(domain)];
+  }
   const mailFromDomain = `${mailFromSubdomain}.${domain}`;
   return [
     {
@@ -222,11 +241,6 @@ export function dnsRecordsForDomain(params: {
       name: mailFromDomain,
       value: '"v=spf1 include:amazonses.com ~all"',
     },
-    {
-      group: "dmarc",
-      type: "TXT",
-      name: `_dmarc.${domain}`,
-      value: '"v=DMARC1; p=none;"',
-    },
+    recommendedDmarc(domain),
   ];
 }

@@ -67,6 +67,7 @@ const LINES = { sesReview: 0.001, sesPause: 0.005, breaker: 0.004 };
 function served(over: Partial<ServedRegion> & { region: string }): ServedRegion {
   return {
     served: true,
+    provider: "ses",
     share: 70_000,
     usableReserve: 28_000,
     bulkSent24h: 70_000,
@@ -125,10 +126,10 @@ describe("the Overview's regions table", () => {
       "Status",
       "24h quota",
       "Broadcasts",
-      "SES account",
+      "Provider account",
       "Queue",
       "Bounce 7d",
-      "SES complaints",
+      "Provider complaints",
       "Cost this month",
       "",
     ]);

@@ -1,3 +1,4 @@
+import { createCloudflareClient } from "@millionsend/cloudflare";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import type { SesSuppressionClient } from "@millionsend/ses";
@@ -118,6 +119,29 @@ it("logs a region the IAM policy denies once and does not retry it", async () =>
   expect(warn).toHaveBeenCalledTimes(1);
   expect(String(warn.mock.calls[0]?.[0])).toContain("ses:DeleteSuppressedDestination");
   expect(String(warn.mock.calls[0]?.[0])).not.toContain("example.com");
+});
+
+it("skips Cloudflare the same way when its token may not edit suppressions", async () => {
+  const teamId = await createTeam(db, "acme");
+  const sourceEmailId = await insertEmail(teamId, { to: ["Ada@Example.com"] });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { calls, clientForRegion } = fakeSes();
+  const cloudflare = createCloudflareClient({
+    accountId: "acc",
+    apiToken: "t",
+    fetch: (async () =>
+      new Response(
+        JSON.stringify({ success: false, errors: [{ code: 10000, message: "forbidden" }] }),
+        { status: 403 },
+      )) as typeof fetch,
+  });
+  await runSesUnsuppress(
+    db,
+    { regions: ["sa-east-1"], clientForRegion, cloudflare, sleep: async () => {} },
+    { teamId, email: "ada@example.com", sourceEmailId },
+  );
+  expect(calls.map((c) => c.address)).toEqual(["ada@example.com", "Ada@Example.com"]);
+  expect(String(warn.mock.calls[0]?.[0])).toContain("AccessDenied in cloudflare");
 });
 
 it("throws a throttling error into the queue's backoff after trying every region", async () => {

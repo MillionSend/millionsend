@@ -47,11 +47,14 @@ export {
   type SesRegion,
 } from "./domain-identity.js";
 export {
+  type ChecklistDomain,
   computeDomainVerification,
   type DnsChecklistRow,
   type DomainVerificationResult,
   dnsChecklist,
   type LiveDnsRow,
+  readVerification,
+  type VerificationSource,
   verificationDbPatch,
 } from "./domain-verification.js";
 export { createKeyringFromEnv, type KeyringEnv } from "./kms.js";

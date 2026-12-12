@@ -7,16 +7,30 @@ import {
   reportOverage,
 } from "@millionsend/billing";
 import {
+  type CloudflareEmailClient,
+  CloudflareNotConfiguredError,
+  createCloudflareClient,
+  getCloudflareAccountOverview,
+  type KeyedProviderEvent,
+} from "@millionsend/cloudflare";
+import {
   ABUSE_JUDGE_TIMEOUT_MS_DEFAULT,
   abuseJudgeConfig,
   abuseVisionConfig,
   abuseVisionProvider,
+  CLOUDFLARE_REGION,
   clamavHost,
+  cloudflareCredentials,
+  cloudflareEnabled,
+  cloudflareMaxSendRate,
+  defaultSendingRegion,
   disposableEmailsBlocked,
   env,
   ipGeolocationEnabled,
+  isCloudflareRegion,
   receivingEnabled,
-  servedRegions,
+  sendingRegions,
+  sesRegions,
   sesTenantsEnabled,
   sharedInboxDomain,
   trackingCnameTarget,
@@ -92,10 +106,12 @@ import {
   getAccountOverview,
   getSesComplaintRate,
   nodeDnsResolver,
+  type SesAccountOverview,
   type SesIdentityClient,
 } from "@millionsend/ses";
 import { and, eq } from "drizzle-orm";
 import { createAbuseJudge } from "./abuse-judge/index.js";
+import { createCloudflareSender } from "./cloudflare-sender.js";
 import { judgeSample } from "./handlers/abuse-judge.js";
 import {
   drainQuotaParked,
@@ -146,6 +162,7 @@ import {
 import { receivedMediaReader } from "./media/read.js";
 import { mediaPool } from "./media/scan.js";
 import { createAbuseVision } from "./media/vision.js";
+import { createProviderSender } from "./provider-sender.js";
 import { createSesSender } from "./ses-sender.js";
 import { startSqsPoller } from "./sqs-poller.js";
 import { createSystemMailer } from "./system-mail.js";
@@ -190,12 +207,33 @@ const platformDomains = new Set(
     url && URL.canParse(url) ? [ownerDomain(new URL(url).hostname)] : [],
   ),
 );
-// Mail with no domain row (platform mail, the shared inbox domain's) goes out
-// in the default region, the first served, so the shared identity's tenant
-// associations are made there too.
-const regions = servedRegions();
-const defaultRegion = regions[0] ?? env.AWS_REGION;
-const ses = createSesSender(defaultRegion);
+// Every sending route — the SES regions and, when offered, Cloudflare's
+// lane — the default first. Mail with no domain row (platform mail, the
+// shared inbox domain's) goes out on the default route, so the shared
+// identity's tenant associations are made there too. Everything that calls
+// SES per region walks sesRegions, which is empty on a Cloudflare-only
+// deployment.
+const regions = sendingRegions();
+const defaultRegion = defaultSendingRegion();
+const sesServed = sesRegions();
+const cloudflareAccount = cloudflareEnabled() ? cloudflareCredentials() : null;
+const cloudflare: CloudflareEmailClient | null = cloudflareAccount
+  ? createCloudflareClient(cloudflareAccount)
+  : null;
+const ses = createProviderSender({
+  defaultRegion,
+  ses: createSesSender(sesServed[0] ?? env.AWS_REGION),
+  ...(cloudflare
+    ? {
+        cloudflare: createCloudflareSender({
+          client: cloudflare,
+          // What the send answered at once rides the same event path as the
+          // subscription's events; `queue` exists by the time a send runs.
+          onEvents: (events) => enqueueProviderEvents(events),
+        }),
+      }
+    : {}),
+});
 // SESv2 identity clients (GetEmailIdentity) for domain re-verification, cached
 // per region since identities live in the domain's region. Distinct from the
 // send client above (SendEmail); credentials fall back to the provider chain.
@@ -215,7 +253,7 @@ const clientForRegion = (region: string): SesIdentityClient => {
 };
 const sharedDomain = sharedInboxDomain();
 const sharedTenant =
-  sesTenantsEnabled() && sharedDomain
+  sesTenantsEnabled() && sharedDomain && !isCloudflareRegion(defaultRegion)
     ? sharedTenantResolver(db, {
         client: clientForRegion(defaultRegion),
         region: defaultRegion,
@@ -237,11 +275,18 @@ const accountClientFor = (region: string) => {
   }
   return client;
 };
+// One account read per route: GetAccount in an SES region, the sending
+// limits on Cloudflare's lane, both in GetAccount's shape.
+const readAccount = (region: string): Promise<SesAccountOverview> => {
+  if (!isCloudflareRegion(region)) return getAccountOverview(accountClientFor(region));
+  if (!cloudflare) return Promise.reject(new CloudflareNotConfiguredError());
+  return getCloudflareAccountOverview(cloudflare, cloudflareMaxSendRate());
+};
 // SES publishes each region's reputation (its own complaint rate) to
 // CloudWatch in that region.
 const sesUnreadableLoggedAt = new Map<string, Date>();
 const reputationClients = new Map(
-  regions.map((region) => [
+  sesServed.map((region) => [
     region,
     createSesReputationClient({
       region,
@@ -265,7 +310,7 @@ const reputationClients = new Map(
 // parks, and the parked-transactional probe reads one replica's memory.
 const sendControls = createRegionSendControls({
   regions,
-  read: async (region) => (await getAccountOverview(accountClientFor(region))).quota,
+  read: async (region) => (await readAccount(region)).quota,
   ceiling: async () => (await getInstanceSettings(db)).sesMaxSendRate ?? env.SES_MAX_SEND_RATE,
   reserve: async () =>
     (await getInstanceSettings(db)).sesTransactionalReserve ?? env.SES_TRANSACTIONAL_RESERVE,
@@ -273,6 +318,7 @@ const sendControls = createRegionSendControls({
   paused: async () =>
     new Map((await pausedRegions(db)).map((p) => [p.region, p.heldTeams && new Set(p.heldTeams)])),
   initialRate: env.SES_MAX_SEND_RATE,
+  ownRates: new Map([[CLOUDFLARE_REGION, cloudflareMaxSendRate()]]),
   replicas: env.WORKER_REPLICAS,
 });
 await sendControls.refreshAll();
@@ -308,6 +354,17 @@ const enqueueSends: EnqueueEmailSends = async (batch) => {
 };
 const enqueueSend = (emailId: string, startAfter?: Date, priority?: EmailSendPriority) =>
   enqueueSends([{ emailId, startAfter, priority }]);
+// Provider feedback that did not come through SNS (a Cloudflare send's own
+// answer): the ses.event job, deduped like SNS messages by its key.
+async function enqueueProviderEvents(events: KeyedProviderEvent[]): Promise<void> {
+  await queue.sendMany(
+    "ses.event",
+    events.map(({ event, dedupeKey }) => ({
+      payload: { event, snsMessageId: dedupeKey },
+      dedupeKey,
+    })),
+  );
+}
 // A team whose standing changed: the tenant.status job brings its SES tenant in line.
 const syncTenant = async (teamId: string): Promise<void> => {
   await queue.send("tenant.status", { teamId }, { dedupeKey: teamId });
@@ -543,7 +600,7 @@ await queue.scheduleCrons({
     const committed = await committedDailyVolume(db);
     const sesDaily = await Promise.all(
       regions.map((region) =>
-        getAccountOverview(accountClientFor(region)).then(
+        readAccount(region).then(
           (o) => `${region}:${o.quota.max24h}`,
           () => `${region}:unknown`,
         ),
@@ -598,7 +655,7 @@ await queue.scheduleCrons({
       defaultRegion,
       syncTenant,
       ses: {
-        regions,
+        regions: sesServed,
         complaintRate: async (region) => {
           const client = reputationClients.get(region);
           return client ? getSesComplaintRate(client) : null;
@@ -676,6 +733,7 @@ await queue.scheduleCrons({
     }
     const result = await reverifyDomains(db, {
       clientForRegion,
+      cloudflare,
       resolver: nodeDnsResolver,
       enqueueDomainAge,
     });
@@ -733,6 +791,7 @@ await queue.scheduleCrons({
     if (!env.IS_CLOUD) return;
     const reaped = await reapUnverifiedDomains(db, {
       clientForRegion,
+      cloudflare,
       enqueueWebhookDelivery: enqueueWebhook,
     });
     if (reaped > 0) console.log(`domains.reap: reaped=${reaped}`);
@@ -1079,7 +1138,7 @@ if (sharedDomain) {
 // call rate (the SDK's throttling retries and pg-boss's backoff absorb it).
 await queue.work(
   "ses.unsuppress",
-  (job) => runSesUnsuppress(db, { regions, clientForRegion }, job),
+  (job) => runSesUnsuppress(db, { regions: sesServed, clientForRegion, cloudflare }, job),
   { batchSize: 1 },
 );
 

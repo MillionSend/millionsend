@@ -1484,6 +1484,8 @@ describe("dashboard admin parity", () => {
     "billing.checkout": [],
     "billing.portal": [],
     "billing.setOverage": [],
+    // No tool has Cloudflare write a domain's DNS records.
+    "domains.configureCloudflareDns": [],
     "domains.create": [{ name: "create_domain", arguments: { name: "parity.example.com" } }],
     "domains.delete": [{ name: "delete_domain", arguments: { id } }],
     "domains.setCatchAll": [

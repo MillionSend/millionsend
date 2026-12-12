@@ -26,6 +26,10 @@ fullnameOverride: ""
 # itself, from worker.replicas, and with smtp.enabled also SMTP_PORT,
 # SMTP_PUBLIC_HOST and SMTP_TLS_*, from smtp.*; do not set those here.
 config:
+  # The sending providers, comma-separated, the default first: ses,
+  # cloudflare. With cloudflare listed, CLOUDFLARE_ACCOUNT_ID and
+  # CLOUDFLARE_API_TOKEN go in the Secret below.
+  EMAIL_PROVIDERS: "ses"
   APP_BASE_URL: "https://mail.example.com"
   # Required whenever the Ingress gives the api its own host or prefix:
   # without it the dashboard and MCP tokens point at https://<dashboard
@@ -281,6 +285,11 @@ ingress:
         # the api serves it; web would answer 404 and the SNS subscription
         # would stay pending. Keep it first.
         - path: /ses/events
+          pathType: Exact
+          component: api
+        # The Cloudflare events Worker posts here when EMAIL_PROVIDERS
+        # includes cloudflare; the api serves it too.
+        - path: /cloudflare/events
           pathType: Exact
           component: api
         - path: /

@@ -74,6 +74,11 @@ export function createRegionSendControls(opts: {
    * an operator can still hold a production region under its account rate.
    */
   ceiling: () => Promise<number>;
+  /**
+   * Routes paced by a setting of their own, messages/second: Cloudflare's
+   * lane, whose rate has nothing to do with SES's ceiling.
+   */
+  ownRates?: ReadonlyMap<string, number> | undefined;
   /** The transactional reserve, percent; absent = the default. */
   reserve?: (() => Promise<number>) | undefined;
   /** Bulk sends and queued bulk rows per region; absent = no pacing counts (tests). */
@@ -104,9 +109,10 @@ export function createRegionSendControls(opts: {
   let folded = 0;
   const controls = new Map(
     opts.regions.map((region) => {
+      const ownRate = opts.ownRates?.get(region);
       const state = {
         quota: null as RegionCapacity | null,
-        rate: opts.initialRate / opts.replicas,
+        rate: (ownRate ?? opts.initialRate) / opts.replicas,
         dbBulkSent: 0,
         dbBulkQueued: 0,
         sentSince: 0,
@@ -125,7 +131,8 @@ export function createRegionSendControls(opts: {
       const probe = async (): Promise<boolean> => {
         const exhausted = await gate.refresh();
         // A region that never reported a rate (every probe failed) runs at the ceiling.
-        state.rate = Math.min(state.quota?.maxSendRate || ceiling, ceiling) / opts.replicas;
+        const cap = ownRate ?? ceiling;
+        state.rate = Math.min(state.quota?.maxSendRate || cap, cap) / opts.replicas;
         bucket.setRate(state.rate);
         return exhausted;
       };

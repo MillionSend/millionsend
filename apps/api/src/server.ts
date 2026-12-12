@@ -1,9 +1,18 @@
 import { serve } from "@hono/node-server";
 import {
+  createCloudflareClient,
+  getCloudflareAccountOverview,
+  type KeyedProviderEvent,
+} from "@millionsend/cloudflare";
+import {
   clamavHost,
+  cloudflareCredentials,
+  cloudflareEnabled,
+  cloudflareMaxSendRate,
   env,
+  isCloudflareRegion,
   receivingMxHost,
-  servedRegions,
+  sendingRegions,
   sesTenantsEnabled,
   sharedInboxDomain,
   trackingSubdomainsSupported,
@@ -69,9 +78,15 @@ function clientForRegion(region: string): SesIdentityClient {
   return client;
 }
 
+// Cloudflare Email Service, when EMAIL_PROVIDERS offers it (boot validation
+// requires its credentials then).
+const cloudflareAccount = cloudflareEnabled() ? cloudflareCredentials() : null;
+const cloudflare = cloudflareAccount ? createCloudflareClient(cloudflareAccount) : null;
+
 const db = getDb();
-// The send planner's GetAccount, reused for a minute; a cold read gets two
-// seconds before the send answers without an estimate.
+// The send planner's GetAccount (or Cloudflare's sending limits on its lane),
+// reused for a minute; a cold read gets two seconds before the send answers
+// without an estimate.
 const accountCache = createRegionAccountCache({
   accountClient: (region) =>
     createSesAccountClient({
@@ -79,7 +94,22 @@ const accountCache = createRegionAccountCache({
       accessKeyId: env.AWS_ACCESS_KEY_ID,
       secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
     }),
+  otherRoute: (region) =>
+    isCloudflareRegion(region)
+      ? cloudflare
+        ? getCloudflareAccountOverview(cloudflare, cloudflareMaxSendRate())
+        : Promise.reject(new Error("Cloudflare Email Service is not configured"))
+      : null,
 });
+const enqueueProviderEvents = async (events: KeyedProviderEvent[]) => {
+  await queue.sendMany(
+    "ses.event",
+    events.map(({ event, dedupeKey }) => ({
+      payload: { event, snsMessageId: dedupeKey },
+      dedupeKey,
+    })),
+  );
+};
 const settings = () => getInstanceSettings(db);
 const masterKey = Buffer.from(env.MASTER_ENCRYPTION_KEY, "base64");
 // Boot validation requires the secret whenever the host is set.
@@ -145,7 +175,8 @@ const app = createApi({
   trackingSubdomains: trackingSubdomainsSupported(),
   ses: {
     clientForRegion,
-    regions: servedRegions(),
+    regions: sendingRegions(),
+    cloudflare,
     authEmailFrom: env.AUTH_EMAIL_FROM,
     onboardingEmailFrom: env.ONBOARDING_EMAIL_FROM,
     notificationsEmailFrom: env.NOTIFICATIONS_EMAIL_FROM,
@@ -169,6 +200,15 @@ const app = createApi({
       { dedupeKey: broadcastId, ...(opts?.startAfter ? { startAfter: opts.startAfter } : {}) },
     );
   },
+  ...(cloudflareAccount && env.CLOUDFLARE_EVENTS_SECRET
+    ? {
+        cloudflareEvents: {
+          secret: env.CLOUDFLARE_EVENTS_SECRET,
+          accountId: cloudflareAccount.accountId,
+          enqueueProviderEvents,
+        },
+      }
+    : {}),
   ...(snsTopicArns
     ? {
         sns: {

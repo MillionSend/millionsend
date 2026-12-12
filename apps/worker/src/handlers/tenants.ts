@@ -1,3 +1,4 @@
+import { CLOUDFLARE_REGION } from "@millionsend/config";
 import {
   associateDomainTenant,
   isTeamSuspended,
@@ -13,7 +14,7 @@ import {
   type SesTenantClient,
   setTenantSendingStatus,
 } from "@millionsend/ses";
-import { asc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, or, sql } from "drizzle-orm";
 
 export interface SyncTenantsDeps {
   clientForRegion: (region: string) => SesIdentityClient;
@@ -42,9 +43,13 @@ export async function syncTenants(
     .select({ id: d.id, teamId: d.teamId, name: d.name, region: d.region })
     .from(d)
     .where(
-      or(
-        isNull(d.sesTenantAssociatedAt),
-        sql`${d.sesTenantConfigSet} is distinct from ${deps.configurationSet ?? null}`,
+      and(
+        // Tenants are SES's: Cloudflare's lane has no identity to associate.
+        ne(d.region, CLOUDFLARE_REGION),
+        or(
+          isNull(d.sesTenantAssociatedAt),
+          sql`${d.sesTenantConfigSet} is distinct from ${deps.configurationSet ?? null}`,
+        ),
       ),
     )
     .orderBy(asc(d.createdAt));

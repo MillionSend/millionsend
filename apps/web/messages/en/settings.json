@@ -3,7 +3,8 @@
     "settings": "Settings",
     "usage": "Usage",
     "billing": "Billing",
-    "ses": "SES",
+    "ses": "Amazon SES",
+    "cloudflare": "Cloudflare Email Service",
     "smtp": "SMTP",
     "mcp": "MCP",
     "unsubscribe": "Unsubscribe page",
@@ -27,6 +28,56 @@
     "tlsWarnBody": "This deployment has no TLS certificate for the relay, so the smtp service refuses to start and keeps restarting. Set <code>SMTP_TLS_CERT_PATH</code> and <code>SMTP_TLS_KEY_PATH</code>, or enable <code>SMTP_ALLOW_INSECURE_AUTH</code> only on a private, trusted network.",
     "insecureNote": "TLS is not configured and <code>SMTP_ALLOW_INSECURE_AUTH</code> is on: clients authenticate without encryption. Set <code>SMTP_TLS_CERT_PATH</code> and <code>SMTP_TLS_KEY_PATH</code> to require STARTTLS.",
     "docs": "SMTP documentation"
+  },
+  "cloudflare": {
+    "title": "Cloudflare Email Service",
+    "intro": "Send through Cloudflare Email Service.",
+    "subtitle": "Domains on the Cloudflare Email Service route send through your Cloudflare account; their bounces, deliveries and complaints come back through the events Worker.",
+    "disabledTitle": "Cloudflare Email Service is not a provider on this deployment",
+    "disabledBody": "Add <code>cloudflare</code> to <code>EMAIL_PROVIDERS</code> and set <code>CLOUDFLARE_ACCOUNT_ID</code> and <code>CLOUDFLARE_API_TOKEN</code>, then restart the app, API and worker.",
+    "noEventsTitle": "Cloudflare Email Service events are not arriving",
+    "noEventsBody": "Without <code>CLOUDFLARE_EVENTS_SECRET</code> the API does not accept the events Worker's deliveries, so only what a send answers at once (accepted, bounced, suppressed) is recorded. Deliveries, later bounces and complaints are lost.",
+    "provider": "Provider",
+    "enabled": "Enabled",
+    "enabledDefault": "Enabled, default route",
+    "off": "Off",
+    "accountId": "Account ID",
+    "token": "API token",
+    "events": "Events",
+    "eventsOn": "Signing secret set",
+    "eventsOff": "No signing secret",
+    "set": "Set",
+    "unset": "Not set",
+    "maxSendRate": "Send rate",
+    "perSecond": "{rate} per second",
+    "test": "Test connection",
+    "testOk": "Cloudflare Email Service answered.",
+    "testCredentials": "Cloudflare refused the token. Check its permissions and that it belongs to this account.",
+    "testUnconfigured": "Cloudflare Email Service is not configured on this deployment.",
+    "testUnreachable": "Cloudflare Email Service did not answer: {message}",
+    "recipients": "Recipients",
+    "recipientsAny": "Any address",
+    "recipientsVerified": "Verified addresses only (sandbox)",
+    "quota": "Quota",
+    "quotaValue": "{value} per {unit}",
+    "quotaNone": "No quota reported",
+    "used": "Sent this period",
+    "steps": {
+      "token": {
+        "title": "Create an API token",
+        "body": "In <link>API tokens</link>, create a token for this account with Email Sending edit access, plus Zone read and DNS edit on the zones you send from. Then set these variables for the app, API and worker:"
+      },
+      "worker": {
+        "title": "Deploy the events Worker",
+        "body": "Cloudflare publishes sending events to a Queue. The Worker in <code>apps/cloudflare-events</code> consumes it and posts each batch, signed with <code>CLOUDFLARE_EVENTS_SECRET</code>, to this deployment. Enter the same secret when <code>wrangler secret put</code> asks for it.",
+        "subscribe": "Then, for each sending domain, add an event subscription on the dashboard (Email Service, the domain, Event subscriptions) that sends every email sending event to the <code>millionsend-email-events</code> queue."
+      },
+      "domains": {
+        "title": "Add a domain on the Cloudflare Email Service route",
+        "body": "The domain must already be a zone on this Cloudflare account. Choose <code>Cloudflare Email Service</code> as its route; Cloudflare names the records and can add them to the zone for you.",
+        "action": "Add domain"
+      }
+    }
   },
   "unsubscribe": {
     "title": "Unsubscribe page",
@@ -248,7 +299,7 @@
   "instance": {
     "title": "Instance",
     "subtitle": "Applies to this whole deployment, every team.",
-    "rateLabel": "SES send rate (messages/second)",
+    "rateLabel": "Amazon SES send rate (messages/second)",
     "retentionLabel": "Sent email body retention (days)",
     "retentionNote": "Mail sent from an inbox follows the received mail window (RECEIVED_RETENTION_DAYS) instead, so a thread keeps its replies as long as its inbound messages.",
     "reserveLabel": "Transactional reserve (% of the sending quota)",
@@ -524,7 +575,7 @@
       },
       "domain_lost": {
         "label": "Domain lost its verification",
-        "note": "A record disappeared, or SES gave up on the domain."
+        "note": "A record disappeared, or the sending provider gave up on the domain."
       },
       "domain_waiting": {
         "label": "New domain's mail waiting",

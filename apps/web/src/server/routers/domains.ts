@@ -1,12 +1,27 @@
 import { resolveNs as dnsResolveNs } from "node:dns/promises";
 import {
+  type CloudflareEmailClient,
+  CloudflareZoneNotFoundError,
+  cloudflareVerificationSource,
+  configureSendingDomainDns,
+  createCloudflareClient,
+  isCloudflareCredentialError,
+  onboardedDomainColumns,
+  onboardSendingDomain,
+  removeSendingDomainFor,
+  requireCloudflareClient,
+} from "@millionsend/cloudflare";
+import {
+  cloudflareCredentials,
+  cloudflareEnabled,
   EMAIL_METADATA_RETENTION_DAYS_DEFAULT,
   EMAIL_RETENTION_DAYS_DEFAULT,
   env,
+  isCloudflareRegion,
   receivingEnabled,
   receivingMxHost,
-  servedRegions,
   sesTenantsEnabled,
+  teamSendingRegions,
   trackingCnameTarget,
   trackingSubdomainsSupported,
 } from "@millionsend/config";
@@ -64,10 +79,10 @@ import {
   disassociateIdentity,
   dnsChecklist,
   generateDkimKeyPair,
-  getDomainVerification,
   lookupDmarc,
   nodeDnsResolver,
   provisionDomainTenant,
+  readVerification,
   receivingDnsRecord,
   type SesIdentityClient,
   verificationDbPatch,
@@ -97,6 +112,11 @@ const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
  */
 export interface DomainsSesDeps {
   clientForRegion(region: string): SesIdentityClient;
+  /**
+   * Cloudflare Email Service, for domains on its lane; null where the
+   * deployment does not offer it. Read per call, so a test can stub env first.
+   */
+  cloudflare?: () => CloudflareEmailClient | null;
   resolveNs(name: string): Promise<string[]>;
   /** Live per-record DNS lookups; omitted falls back to node:dns/promises. */
   dns?: DnsResolver;
@@ -105,6 +125,7 @@ export interface DomainsSesDeps {
 }
 
 const regionClients = new Map<string, SesIdentityClient>();
+let cloudflareClient: CloudflareEmailClient | undefined;
 
 const defaultSesDeps: DomainsSesDeps = {
   // One client per region: identities live in the domain's region, which may
@@ -124,6 +145,12 @@ const defaultSesDeps: DomainsSesDeps = {
       regionClients.set(region, client);
     }
     return client;
+  },
+  cloudflare: () => {
+    const credentials = cloudflareEnabled() ? cloudflareCredentials() : null;
+    if (!credentials) return null;
+    cloudflareClient ??= createCloudflareClient(credentials);
+    return cloudflareClient;
   },
   resolveNs: (name) => dnsResolveNs(name),
   dns: nodeDnsResolver,
@@ -299,6 +326,17 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
   // team so one tenant cannot burn the account's CreateEmailIdentity
   // throttle for everyone. Each call passes its plan's cap.
   const createLimited = createFixedWindowLimiter(DOMAIN_CREATES_PER_HOUR.free, 3_600_000);
+  const cloudflareClient = () => requireCloudflareClient(deps.cloudflare?.());
+  /** Where the domain's identity status is read: its SES region, or Cloudflare. */
+  const verificationSource = (domain: {
+    name: string;
+    region: string;
+    cloudflareZoneId: string | null;
+    cloudflareSubdomainId: string | null;
+  }) =>
+    isCloudflareRegion(domain.region)
+      ? cloudflareVerificationSource(cloudflareClient(), domain)
+      : deps.clientForRegion(domain.region);
   return router({
     list: teamProcedure.query(async ({ ctx }) => {
       const rows = await ctx.db
@@ -395,18 +433,18 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
         // env is read per call (not at module load) so tests can stub the
         // deployment mode first.
         const isCloud = Boolean(env.IS_CLOUD);
-        // Any region this deployment serves — the list the form reads as
-        // system.features.regions. Configuration sets, SNS topics and tenants
-        // are regional, so an identity anywhere else would verify but never
-        // send or report events.
-        const regions = servedRegions();
+        // Any route this deployment serves — an SES region or Cloudflare's
+        // lane, the list the form reads as system.features.regions.
+        // Configuration sets, SNS topics and tenants are regional, so an
+        // identity anywhere else would verify but never send or report events.
+        const isOperator = isCloud && (await isOperatorTeam(ctx.db, ctx.teamId));
+        const regions = teamSendingRegions({ isCloud, isOperator });
         if (!regions.includes(input.region)) {
           throw new TRPCError({
             code: "UNPROCESSABLE_CONTENT",
             message: `Region ${input.region} is not available; this deployment serves ${regions.join(", ")}`,
           });
         }
-        const isOperator = isCloud && (await isOperatorTeam(ctx.db, ctx.teamId));
         if (
           isReservedSenderDomain(input.name, {
             isCloud,
@@ -454,26 +492,61 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
           if (retryAfter !== null) throw tooManyRequests(retryAfter, "Too many domains created");
         }
 
-        // BYODKIM: the private key lives only in this block — handed to SES,
-        // then dereferenced. It must never be stored, returned, or logged.
-        let dkim: ReturnType<typeof generateDkimKeyPair> | null = generateDkimKeyPair();
-        const dkimPublicKey = dkim.publicKeyB64;
-        try {
-          await createDomainIdentity(deps.clientForRegion(input.region), {
-            domain: input.name,
-            mailFromSubdomain: input.mailFromSubdomain,
-            dkim: { selector: DKIM_SELECTOR, privateKeyB64: dkim.privateKeyB64 },
-            // Self-host: the whole AWS account is the operator's, so an
-            // identity with no row (partial earlier create) is safe to adopt.
-            adoptExisting: !isCloud,
-          });
-        } catch (error) {
-          if ((error as { name?: string }).name === "AlreadyExistsException") {
-            throw new TRPCError({ code: "CONFLICT", message: "domain already registered" });
+        const onCloudflare = isCloudflareRegion(input.region);
+        let identity: Pick<
+          typeof schema.domains.$inferInsert,
+          | "dkimSelector"
+          | "dkimPublicKey"
+          | "mailFromSubdomain"
+          | "cloudflareZoneId"
+          | "cloudflareSubdomainId"
+          | "providerRecords"
+        >;
+        if (onCloudflare) {
+          // Cloudflare holds the DKIM key and names every record; the zone
+          // must already be on the account's Cloudflare DNS.
+          try {
+            identity = onboardedDomainColumns(
+              await onboardSendingDomain(cloudflareClient(), input.name),
+            );
+          } catch (error) {
+            if (error instanceof CloudflareZoneNotFoundError) {
+              throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+            }
+            // The upstream refused this deployment's token: the form names
+            // the Cloudflare variables instead of AWS's.
+            if (isCloudflareCredentialError(error)) {
+              throw new TRPCError({ code: "BAD_GATEWAY", message: (error as Error).message });
+            }
+            throw error;
           }
-          throw error;
+        } else {
+          // BYODKIM: the private key lives only in this block — handed to SES,
+          // then dereferenced. It must never be stored, returned, or logged.
+          let dkim: ReturnType<typeof generateDkimKeyPair> | null = generateDkimKeyPair();
+          const dkimPublicKey = dkim.publicKeyB64;
+          try {
+            await createDomainIdentity(deps.clientForRegion(input.region), {
+              domain: input.name,
+              mailFromSubdomain: input.mailFromSubdomain,
+              dkim: { selector: DKIM_SELECTOR, privateKeyB64: dkim.privateKeyB64 },
+              // Self-host: the whole AWS account is the operator's, so an
+              // identity with no row (partial earlier create) is safe to adopt.
+              adoptExisting: !isCloud,
+            });
+          } catch (error) {
+            if ((error as { name?: string }).name === "AlreadyExistsException") {
+              throw new TRPCError({ code: "CONFLICT", message: "domain already registered" });
+            }
+            throw error;
+          }
+          dkim = null;
+          identity = {
+            dkimSelector: DKIM_SELECTOR,
+            dkimPublicKey,
+            mailFromSubdomain: input.mailFromSubdomain,
+          };
         }
-        dkim = null;
 
         let created: { id: string } | undefined;
         try {
@@ -483,9 +556,7 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
               teamId: ctx.teamId,
               name: input.name,
               region: input.region,
-              mailFromSubdomain: input.mailFromSubdomain,
-              dkimSelector: DKIM_SELECTOR,
-              dkimPublicKey,
+              ...identity,
             })
             .returning({ id: schema.domains.id });
         } catch (error) {
@@ -499,7 +570,8 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
         }
         if (!created) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         if (input.warmup) await enableWarmup(ctx.db, { teamId: ctx.teamId, domainId: created.id });
-        if (sesTenantsEnabled()) {
+        // Tenants are SES's: Cloudflare's lane has none.
+        if (sesTenantsEnabled() && !onCloudflare) {
           const { id } = created;
           await associateDomainTenant(ctx.db, {
             domainId: id,
@@ -538,7 +610,7 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
       const tracking = trackingCname(domain);
       const receiving = receivingRecord(domain);
       const [verification, provider, dmarc, trackingLive, receivingLive] = await Promise.all([
-        getDomainVerification(deps.clientForRegion(domain.region), { domain: domain.name }),
+        readVerification(verificationSource(domain), domain.name),
         detectProvider(deps.resolveNs, domain.name),
         lookupDmarc(domain.name, registrableDomain(domain.name), resolver),
         tracking ? checkDnsRecords([tracking], resolver).then(([status]) => status) : undefined,
@@ -595,11 +667,7 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
       const resolver = deps.dns ?? nodeDnsResolver;
       // The shared source of truth the worker cron also runs: SES status + live
       // DNS folded into the strict stored status the send gate keys off.
-      const result = await computeDomainVerification(
-        deps.clientForRegion(domain.region),
-        resolver,
-        domain,
-      );
+      const result = await computeDomainVerification(verificationSource(domain), resolver, domain);
       const { status, liveDns, verification } = result;
       // The branded tracking CNAME never gates status, so computeDomainVerification
       // omits it — live-check it here so its row badge still reflects real DNS.
@@ -905,14 +973,45 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
         return { receivingCatchAll: input.enabled };
       }),
 
+    /**
+     * Cloudflare's lane only: Cloudflare writes the domain's missing sending
+     * records straight into its zone (it is on Cloudflare DNS by
+     * construction), and the row picks up the records as Cloudflare now
+     * names them. The next Check DNS reads the result.
+     */
+    configureCloudflareDns: adminProcedure
+      .input(z.object({ id: z.uuid() }))
+      .mutation(async ({ ctx, input }) => {
+        const domain = await requireDomain(ctx.db, ctx.teamId, input.id);
+        if (!isCloudflareRegion(domain.region)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Only a domain sending through Cloudflare has its DNS configured there",
+          });
+        }
+        const { verification, records } = await configureSendingDomainDns(
+          cloudflareClient(),
+          domain,
+        );
+        await ctx.db
+          .update(schema.domains)
+          .set({ providerRecords: records })
+          .where(and(eq(schema.domains.id, domain.id), eq(schema.domains.teamId, ctx.teamId)));
+        return { ready: verification.verifiedForSending, issues: verification.issues };
+      }),
+
     delete: adminProcedure.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {
       // While a suspended team holds a domain, cloud refuses the name to any
       // other team, so the domain cannot move to a fresh team and keep sending.
       await assertTeamNotSuspended(ctx.db, ctx.teamId, "deleteDomain");
       const domain = await requireDomain(ctx.db, ctx.teamId, input.id);
-      // The SES identity is shared by every row with the same (name, region):
-      // it goes only with the last of them.
-      if (!(await isIdentitySharedByOtherDomains(ctx.db, domain))) {
+      // The SES identity (or Cloudflare sending entry) is shared by every row
+      // with the same (name, region): it goes only with the last of them.
+      if (isCloudflareRegion(domain.region)) {
+        if (!(await isIdentitySharedByOtherDomains(ctx.db, domain))) {
+          await removeSendingDomainFor(cloudflareClient(), domain);
+        }
+      } else if (!(await isIdentitySharedByOtherDomains(ctx.db, domain))) {
         try {
           // Detach whenever tenants are on, not only when the row is marked:
           // the marker means the whole association (identity AND configuration
