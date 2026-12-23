@@ -188,6 +188,31 @@ async function insertBroadcast(
 const emailsOf = (broadcastId: string) =>
   db.select().from(schema.emails).where(eq(schema.emails.broadcastId, broadcastId));
 
+it("sends from a subdomain its domain takes, and cancels one it does not", async () => {
+  const { teamId: tId } = await seedTeam("subdomains", [{ email: "reader@example.com" }]);
+  const run = async () => {
+    const broadcastId = await insertBroadcast({
+      teamId: tId,
+      from: "Acme <hi@acme.subdomains.dev>",
+    });
+    await sendBroadcast(db, makeDeps().deps, { broadcastId });
+    return broadcastId;
+  };
+  const statusOf = async (id: string) =>
+    (await db.select().from(schema.broadcasts).where(eq(schema.broadcasts.id, id)))[0]?.status;
+  expect(await statusOf(await run())).toBe("canceled");
+  const [domain] = await db
+    .update(schema.domains)
+    .set({ receivingEnabled: true, receivingSubdomains: true })
+    .where(eq(schema.domains.teamId, tId))
+    .returning({ id: schema.domains.id });
+  const sent = await run();
+  expect(await statusOf(sent)).toBe("sending");
+  expect(await emailsOf(sent)).toMatchObject([
+    { from: "Acme <hi@acme.subdomains.dev>", domainId: domain?.id },
+  ]);
+});
+
 it("a broadcast with no segment or topic fans out to ALL subscribed team contacts, personalizes, and marks sent once every row has gone", async () => {
   const broadcastId = await insertBroadcast();
   const mail = captureMailer();

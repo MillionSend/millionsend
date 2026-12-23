@@ -14,6 +14,7 @@ import {
   deleteInboxes,
   deleteLabel,
   fetchEffectivePlan,
+  findSenderDomain,
   forwardInThread,
   getDraft,
   getInbox,
@@ -453,7 +454,6 @@ export const inboxesRouter = router({
           address: i.emailAddress,
           domainId: i.domainId,
           name: d.name,
-          status: d.status,
           dmarc: d.dmarcPolicy,
         })
         .from(i)
@@ -467,12 +467,15 @@ export const inboxesRouter = router({
           domain: { name: mailDomain(inbox.address), verified: true, dmarc: null },
         };
       }
+      // Resolved as the send resolves it: on a subdomain, the inbox's row can be
+      // verified and still not take the send.
+      const sender = await findSenderDomain(ctx.db, ctx.teamId, mailDomain(inbox.address));
       return {
         shared: false,
         domain:
           inbox.name === null
             ? null
-            : { name: inbox.name, verified: inbox.status === "verified", dmarc: inbox.dmarc },
+            : { name: inbox.name, verified: sender?.status === "verified", dmarc: inbox.dmarc },
       };
     }),
 

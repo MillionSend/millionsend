@@ -140,6 +140,26 @@ describe("operatorProcedure", () => {
   });
 });
 
+describe("console.teams.list", () => {
+  it("finds a team by a subdomain its domain takes", async () => {
+    const id = await createTeam(db, "subdomain-search");
+    const [domain] = await db
+      .insert(schema.domains)
+      .values({ teamId: id, name: "searched.example", region: REGION, status: "verified" })
+      .returning({ id: schema.domains.id });
+    const found = async () =>
+      (await operator().console.teams.list({ search: "Acme.searched.example" })).items.map(
+        (t) => t.id,
+      );
+    expect(await found()).toEqual([]);
+    await db
+      .update(schema.domains)
+      .set({ receivingSubdomains: true })
+      .where(eq(schema.domains.id, domain?.id ?? ""));
+    expect(await found()).toEqual([id]);
+  });
+});
+
 describe("console.teams.changePlan", () => {
   it("refuses a team Stripe manages", async () => {
     const managed = await createTeam(db, "managed");

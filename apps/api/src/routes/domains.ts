@@ -12,15 +12,18 @@ import {
   inboxActorFromAuth,
   isIdentitySharedByOtherDomains,
   isLoopbackUrl,
+  isNameHeldByAnotherTeam,
   isOperatorTeam,
   isReservedSenderDomain,
   isSharedDomainId,
   linkTeam,
+  liveInboxesRefusal,
   PLAN_DOMAIN_LIMIT,
   recordAudit,
   type SharedSending,
   SILENT_SUSPENSIONS,
   setDomainReceiving,
+  subdomainsSwitchRefusal,
   teamSharedDomain,
   teamSharedSending,
   webhookBatch,
@@ -48,7 +51,7 @@ import {
   type LiveDnsCheck,
   nodeDnsResolver,
   provisionDomainTenant,
-  receivingDnsRecord,
+  receivingDnsRecords,
   SES_REGIONS,
   type SesIdentityClient,
   verificationDbPatch,
@@ -209,11 +212,13 @@ function wireRecords(rows: DnsChecklistRow[], domainName: string, checked: boole
 }
 
 /**
- * The Receiving record (Resend's ReceivingRecord) as its live MX check reads.
+ * A Receiving record (Resend's ReceivingRecord) as its live MX check reads.
  * It never gates sending; `found` means senders try this MX first.
  */
-function receivingWireRecord(domainName: string, mxHost: string, live: LiveDnsCheck) {
-  const record = receivingDnsRecord(domainName, mxHost);
+function receivingWireRecord(
+  record: ReturnType<typeof receivingDnsRecords>[number],
+  live: LiveDnsCheck,
+) {
   const detail =
     live.status === "mismatch" && live.found
       ? `Senders try a lower-numbered MX first, so mail does not reach this one. Published: ${live.found.split("\n").join(", ")}`
@@ -255,6 +260,7 @@ const toWire = (row: DomainRow, receives: boolean) => ({
     receiving: receives && row.receivingEnabled ? "enabled" : "disabled",
   },
   receiving_catch_all: row.receivingCatchAll,
+  receiving_subdomains: row.receivingSubdomains,
   shared: false,
 });
 
@@ -397,6 +403,7 @@ export function registerDomainRoutes(
       receiving: "enabled",
     },
     receiving_catch_all: false,
+    receiving_subdomains: false,
     shared: true,
     sending_mode: sending.mode,
     sending_mode_reason: sending.cause,
@@ -458,11 +465,14 @@ export function registerDomainRoutes(
   async function liveChecklist(domain: DomainRow) {
     const resolver = ses.dns ?? nodeDnsResolver;
     const tracking = trackingCname(domain);
-    const mxHost = domain.receivingEnabled ? deps.receiving?.mxHost : undefined;
-    const [result, trackingCheck, receivingCheck] = await Promise.all([
+    const [result, trackingCheck, receivingRecords] = await Promise.all([
       computeDomainVerification(ses.clientForRegion(domain.region), resolver, domain),
       tracking ? checkDnsRecordsDetailed([tracking], resolver).then(([check]) => check) : undefined,
-      mxHost ? checkReceivingMx(domain.name, mxHost, resolver) : undefined,
+      Promise.all(
+        receivingDnsRecords(domain, deps.receiving?.mxHost).map(async (record) =>
+          receivingWireRecord(record, await checkReceivingMx(record.name, record.value, resolver)),
+        ),
+      ),
     ]);
     const rows = dnsChecklist({
       domain,
@@ -475,12 +485,7 @@ export function registerDomainRoutes(
     });
     return {
       result,
-      records: [
-        ...wireRecords(rows, domain.name, true),
-        ...(mxHost && receivingCheck
-          ? [receivingWireRecord(domain.name, mxHost, receivingCheck)]
-          : []),
-      ],
+      records: [...wireRecords(rows, domain.name, true), ...receivingRecords],
       trackingFound: trackingCheck?.status === "found",
     };
   }
@@ -554,13 +559,18 @@ export function registerDomainRoutes(
         .from(d)
         .where(and(eq(d.teamId, auth.teamId), eq(d.name, body.name)));
       if (existing) return c.json(errorBody(409, "conflict", "domain already added"), 409);
+      // Its own row, unverified at first, would stop the inboxes that work through the parent.
+      const held = await liveInboxesRefusal(db, { teamId: auth.teamId, name: body.name });
+      if (held) return c.json(errorBody(409, "conflict", held), 409);
       if (deps.isCloud) {
         // Every cloud tenant shares the SES account, so a domain another team
         // holds is taken in every served region: in the same region adopting
         // it would re-key their DKIM, and in another it would let a second
-        // team stand up the same sender elsewhere.
-        const [taken] = await db.select({ id: d.id }).from(d).where(eq(d.name, body.name));
-        if (taken) return c.json(errorBody(409, "conflict", "domain already registered"), 409);
+        // team stand up the same sender elsewhere. So is a name another team's
+        // domain takes as its subdomain.
+        if (await isNameHeldByAnotherTeam(db, { teamId: auth.teamId, name: body.name })) {
+          return c.json(errorBody(409, "conflict", "domain already registered"), 409);
+        }
         const limit = PLAN_DOMAIN_LIMIT[auth.plan];
         const [owned] = await db.select({ n: count() }).from(d).where(eq(d.teamId, auth.teamId));
         if (limit !== null && (owned?.n ?? 0) >= limit) {
@@ -849,7 +859,9 @@ export function registerDomainRoutes(
           "Catch-all receiving needs a paid plan, or the team's subdomain of the shared domain, which is read-only",
         ),
         404: jsonErr("Not found"),
-        409: jsonErr("Another team receives mail for this domain"),
+        409: jsonErr(
+          "Another team receives mail for this domain, or the change would stop live inboxes on its subdomains (receiving_subdomains off, or a tracking_subdomain they use)",
+        ),
         422: jsonErr("Validation error"),
       },
     }),
@@ -883,12 +895,20 @@ export function registerDomainRoutes(
       if (trackingError) {
         return c.json(errorBody(422, "validation_error", trackingError), 422);
       }
+      if (body.tracking_subdomain && body.tracking_subdomain !== domain.trackingSubdomain) {
+        const held = await liveInboxesRefusal(db, {
+          teamId: auth.teamId,
+          name: `${body.tracking_subdomain}.${domain.name}`,
+        });
+        if (held) return c.json(errorBody(409, "conflict", held), 409);
+      }
       const wantReceiving = body.capabilities?.receiving;
       const wantCatchAll = body.receiving_catch_all;
+      const receivingAfter =
+        receives &&
+        (wantReceiving !== undefined ? wantReceiving === "enabled" : domain.receivingEnabled);
       if (wantCatchAll === true && !domain.receivingCatchAll) {
-        const receivingAfter =
-          wantReceiving !== undefined ? wantReceiving === "enabled" : domain.receivingEnabled;
-        if (!receives || !receivingAfter) {
+        if (!receivingAfter) {
           return c.json(
             errorBody(422, "validation_error", "Catch-all needs receiving enabled on this domain"),
             422,
@@ -899,6 +919,35 @@ export function registerDomainRoutes(
           return c.json(
             errorBody(403, "plan_limit_reached", "Catch-all receiving needs a paid plan"),
             403,
+          );
+        }
+      }
+
+      const wantSubdomains = body.receiving_subdomains;
+      if (wantSubdomains !== undefined) {
+        const refusal = await subdomainsSwitchRefusal(db, {
+          domain,
+          enabled: wantSubdomains,
+          receiving: receivingAfter,
+        });
+        if (refusal?.reason === "live_inboxes") {
+          return c.json(
+            errorBody(
+              409,
+              "conflict",
+              `${refusal.count} ${refusal.count === 1 ? "inbox lives" : "inboxes live"} on subdomains of ${domain.name} and would stop sending and receiving: delete them before turning receiving_subdomains off`,
+            ),
+            409,
+          );
+        }
+        if (refusal) {
+          return c.json(
+            errorBody(
+              422,
+              "validation_error",
+              "receiving_subdomains needs the domain verified and receiving enabled",
+            ),
+            422,
           );
         }
       }
@@ -987,6 +1036,21 @@ export function registerDomainRoutes(
           metadata: { name: domain.name },
         });
       }
+      const subdomainsChanged =
+        wantSubdomains !== undefined && wantSubdomains !== domain.receivingSubdomains;
+      if (subdomainsChanged) {
+        await db
+          .update(d)
+          .set({ receivingSubdomains: wantSubdomains })
+          .where(and(eq(d.id, domain.id), eq(d.teamId, auth.teamId)));
+        await recordAudit(db, {
+          teamId: auth.teamId,
+          actor: apiRequestActor(auth),
+          action: wantSubdomains ? "domain.subdomains_enabled" : "domain.subdomains_disabled",
+          target: { type: "domain", id: domain.id },
+          metadata: { name: domain.name },
+        });
+      }
       // Full object so the caller sees the settings it just changed —
       // additive over the SDK's { id }. Records are read the same way GET
       // reads them, for the subdomain that was just set.
@@ -994,6 +1058,7 @@ export function registerDomainRoutes(
         ...domain,
         ...receiving,
         receivingCatchAll: catchAllChanged ? wantCatchAll : domain.receivingCatchAll,
+        receivingSubdomains: wantSubdomains ?? domain.receivingSubdomains,
         openTracking: set.openTracking ?? domain.openTracking,
         clickTracking: set.clickTracking ?? domain.clickTracking,
         trackingSubdomain:

@@ -94,8 +94,10 @@ sua equipe verificou. Para receber em `inbound.example.com`, adicione o próprio
 `inbound.example.com` em **Domínios** (ou com `POST /domains`) e verifique-o
 com os registros DKIM e MAIL FROM dele, como no
 [envio](/pt-BR/concepts/domains#verificação). Verificar `example.com` não
-cobre os subdomínios. Depois de verificado, o subdomínio também pode enviar,
-então as respostas podem sair dos mesmos endereços.
+cobre os subdomínios, a não ser que ele mesmo receba aqui com a opção
+[**Subdomínios**](/pt-BR/concepts/domains#caixas-em-subdomínios) ligada. Depois
+de verificado, o subdomínio também pode enviar, então as respostas podem sair
+dos mesmos endereços.
 
 ### 3. Ative o recebimento
 
@@ -187,7 +189,9 @@ um downgrade.
   entram em `received_for`, e chega mais um `email.received` com o mesmo
   `email_id` só com eles.
 - Só o nome exato recebe: e-mail para `x@eu.inbound.example.com` é recusado,
-  a não ser que esse subdomínio também receba.
+  a não ser que esse subdomínio também receba, ou que a opção
+  [**Subdomínios**](/pt-BR/concepts/domains#caixas-em-subdomínios) do domínio
+  esteja ligada e o endereço tenha uma caixa.
 - Quando uma mensagem chega aos domínios de recebimento de duas equipes, cada
   equipe ganha a própria cópia, só com os próprios destinatários.
 
@@ -763,8 +767,8 @@ permissão `receiving:read`: `list_received_emails`, `get_received_email`,
 de caixas. O `get_received_email` devolve por padrão o texto limpo da
 resposta (`format: "extracted"`), e `text`, `html` ou `raw` quando você
 pede. Responder e encaminhar pedem `receiving:reply`, e caixas e quarentena,
-`receiving:manage`. O `update_domain` liga e desliga o recebimento e o
-pega-tudo. Autorizações feitas antes de uma permissão existir não a incluem:
+`receiving:manage`. O `update_domain` liga e desliga o recebimento, o
+pega-tudo e as caixas em subdomínios. Autorizações feitas antes de uma permissão existir não a incluem:
 entre de novo pelo cliente para concedê-la.
 
 ## Trate e-mails recebidos como não confiáveis

@@ -83,7 +83,9 @@ remaining deltas are deliberate and loud:
   references (`html_format: "cid"`). Unlike Resend, a receiving domain takes
   mail only at its inboxes' addresses unless its catch-all is on
   (`receiving_catch_all`, a paid feature on Cloud); other addresses are
-  refused during the SMTP session. Received mail gains extension fields
+  refused during the SMTP session. `receiving_subdomains` lets every name
+  directly under a domain [hold inboxes](/concepts/domains#inboxes-on-subdomains)
+  through it. Received mail gains extension fields
   (`screening`, `spam_verdict`, `virus_verdict`, where `null` means not
   scanned, `extracted_text`, `extracted` and more), `text` comes without invisible characters, and
   infected mail is held, with its downloads answering `410 email_blocked`.

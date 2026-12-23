@@ -87,7 +87,10 @@ deliberadas e explícitas:
   referências `cid:` (`html_format: "cid"`). Diferente do Resend, um domínio
   de recebimento só recebe nos endereços das caixas de entrada dele, a não ser
   que o pega-tudo esteja ligado (`receiving_catch_all`, um recurso pago na
-  nuvem); os outros endereços são recusados durante a conversa SMTP. Os
+  nuvem); os outros endereços são recusados durante a conversa SMTP. O
+  `receiving_subdomains` deixa todo nome logo abaixo de um domínio
+  [ter caixas de entrada](/pt-BR/concepts/domains#caixas-em-subdomínios) por
+  ele. Os
   e-mails recebidos ganham campos de extensão (`screening`, `spam_verdict`,
   `virus_verdict`, em que `null` quer dizer não verificado, `extracted_text`,
   `extracted` e outros), o `text` vem sem

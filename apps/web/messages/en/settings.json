@@ -432,6 +432,8 @@
       "domain_receiving_disabled": "Disabled receiving",
       "domain_catch_all_enabled": "Catch-all turned on",
       "domain_catch_all_disabled": "Catch-all turned off",
+      "domain_subdomains_enabled": "Subdomains turned on",
+      "domain_subdomains_disabled": "Subdomains turned off",
       "domain_limit_requested": "Asked for a higher daily limit",
       "inbox_created": "Inbox created",
       "inbox_deleted": "Inbox deleted",

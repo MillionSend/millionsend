@@ -1601,6 +1601,141 @@ describe("receiving_catch_all", () => {
   });
 });
 
+describe("receiving_subdomains", () => {
+  const receiving = { mxHost: "mx.millionsend.test", ingestSecret: "s".repeat(32) };
+  const appBaseUrl = "https://app.example.dev";
+  const patch = (app: ReturnType<typeof createApi>, id: string, body: unknown) =>
+    call(app, fullKey, "PATCH", `/domains/${id}`, body);
+  const verify = (id: string) =>
+    db.update(schema.domains).set({ status: "verified" }).where(eq(schema.domains.id, id));
+  type Records = { records: { record: string; name: string; status: string }[] };
+
+  it("needs the domain verified and receiving, turns on with it in one request, and lists the wildcard MX", async () => {
+    const resolveMx = vi.fn(async (name: string) =>
+      name === "subs.example.org" ? [] : [{ priority: 10, exchange: receiving.mxHost }],
+    );
+    const app = makeApp({ ...fakeSes(), receiving, appBaseUrl, dns: fakeDns({ resolveMx }) });
+    const { id, receiving_subdomains } = await createDomain(app, "subs.example.org");
+    expect(receiving_subdomains).toBe(false);
+    const unverified = await patch(app, id, { receiving_subdomains: true });
+    expect(unverified.status).toBe(422);
+    await verify(id);
+    // Refused whole: the tracking change in the same request is not applied either.
+    const notReceiving = await patch(app, id, { receiving_subdomains: true, open_tracking: true });
+    expect(notReceiving.status).toBe(422);
+    const on = await patch(app, id, {
+      receiving_subdomains: true,
+      capabilities: { receiving: "enabled" },
+    });
+    expect(on.status).toBe(200);
+    expect(await on.json()).toMatchObject({ receiving_subdomains: true, open_tracking: false });
+
+    const got = (await (await call(app, fullKey, "GET", `/domains/${id}`)).json()) as Records;
+    expect(got.records.filter((r) => r.record === "Receiving")).toEqual([
+      expect.objectContaining({ name: "subs.example.org", status: "not_started" }),
+      expect.objectContaining({
+        name: "*.subs.example.org",
+        type: "MX",
+        value: receiving.mxHost,
+        priority: 10,
+        status: "verified",
+      }),
+    ]);
+
+    // Receiving off takes both records away; the setting itself is kept.
+    const off = await patch(app, id, { capabilities: { receiving: "disabled" } });
+    const body = (await off.json()) as Records;
+    expect(body).toMatchObject({ receiving_subdomains: true });
+    const after = (await (await call(app, fullKey, "GET", `/domains/${id}`)).json()) as Records;
+    expect(after.records.filter((r) => r.record === "Receiving")).toEqual([]);
+  });
+
+  it("answers 409 with the count while inboxes live on its subdomains, then turns off", async () => {
+    const app = makeApp({ ...fakeSes(), receiving, appBaseUrl });
+    const { id } = await createDomain(app, "held.example.org");
+    await db
+      .update(schema.domains)
+      .set({ status: "verified", receivingEnabled: true, receivingSubdomains: true })
+      .where(eq(schema.domains.id, id));
+    const created = await call(app, fullKey, "POST", "/inboxes", {
+      email_address: "ada@acme.held.example.org",
+    });
+    expect(created.status).toBe(201);
+    const inbox = (await created.json()) as { id: string };
+    // Neither a row of its own nor a tracking CNAME may take the name from under it.
+    const added = await call(app, fullKey, "POST", "/domains", { name: "acme.held.example.org" });
+    expect(added.status).toBe(409);
+    const tracked = await patch(app, id, { tracking_subdomain: "acme" });
+    expect(tracked.status).toBe(409);
+    expect(await tracked.json()).toMatchObject({
+      message: expect.stringContaining("lives at acme.held.example.org"),
+    });
+    const refused = await patch(app, id, { receiving_subdomains: false, open_tracking: true });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      name: "conflict",
+      message: expect.stringContaining("1 inbox lives on subdomains of held.example.org"),
+    });
+    await db.delete(schema.inboxes).where(eq(schema.inboxes.id, inbox.id));
+    const off = await patch(app, id, { receiving_subdomains: false });
+    expect(await off.json()).toMatchObject({ receiving_subdomains: false, open_tracking: false });
+    const audit = await db
+      .select({ action: schema.auditLog.action })
+      .from(schema.auditLog)
+      .where(eq(schema.auditLog.target, `domain:${id}`));
+    expect(audit.map((a) => a.action)).toContain("domain.subdomains_disabled");
+  });
+
+  it("keeps another team on the cloud from adding a name under it", async () => {
+    const local = makeApp({ ...fakeSes(), receiving });
+    const cloud = makeApp({ ...fakeSes(), receiving, isCloud: true });
+    const { id } = await createDomain(local, "taken.example.org");
+    const strangers = await insertKey(await createTeam(db, "subdomain-strangers"));
+    const add = (name: string) => call(cloud, strangers, "POST", "/domains", { name });
+    await db
+      .update(schema.domains)
+      .set({ status: "verified", receivingEnabled: true, receivingSubdomains: true })
+      .where(eq(schema.domains.id, id));
+    const stranger = await add("acme.taken.example.org");
+    expect(stranger.status).toBe(409);
+    expect(await stranger.json()).toMatchObject({ message: "domain already registered" });
+    await db
+      .update(schema.domains)
+      .set({ receivingSubdomains: false })
+      .where(eq(schema.domains.id, id));
+    expect((await add("acme.taken.example.org")).status).toBe(200);
+  });
+
+  it("lets a key scoped to the parent use its subdomains' inboxes, and a key of another domain not", async () => {
+    const app = makeApp({ ...fakeSes(), receiving });
+    const { id } = await createDomain(app, "scoped.example.org");
+    const { id: elsewhere } = await createDomain(app, "elsewhere.example.org");
+    await db
+      .update(schema.domains)
+      .set({ status: "verified", receivingEnabled: true, receivingSubdomains: true })
+      .where(eq(schema.domains.id, id));
+    await verify(elsewhere);
+    const scoped = await insertKey(teamId, { domainId: id });
+    const foreign = await insertKey(teamId, { domainId: elsewhere });
+    const created = await call(app, scoped, "POST", "/inboxes", {
+      email_address: "ada@acme.scoped.example.org",
+    });
+    expect(created.status).toBe(201);
+    const inbox = (await created.json()) as { id: string };
+    expect((await call(app, scoped, "GET", `/inboxes/${inbox.id}`)).status).toBe(200);
+    expect((await call(app, foreign, "GET", `/inboxes/${inbox.id}`)).status).toBe(404);
+    const send = (token: string) =>
+      call(app, token, "POST", "/emails", {
+        from: "news@globex.scoped.example.org",
+        to: "someone@example.net",
+        subject: "Hi",
+        text: "Hello",
+      });
+    expect((await send(scoped)).status).toBe(200);
+    expect((await send(foreign)).status).toBe(403);
+  });
+});
+
 describe("the team's subdomain of the shared domain", () => {
   const SHARED = "agents.example.test";
   // Pinned created_at, so own domains list in a known order.
@@ -1679,6 +1814,7 @@ describe("the team's subdomain of the shared domain", () => {
       tracking_subdomain: null,
       capabilities: { sending: "enabled", receiving: "enabled" },
       receiving_catch_all: false,
+      receiving_subdomains: false,
       shared: true,
       sending_mode: "reply_only",
       sending_mode_reason: "instance",

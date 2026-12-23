@@ -1569,6 +1569,12 @@ export const updateDomainRequestSchema = z
       .describe(
         "MillionSend extension: store mail to addresses without an inbox (true) or refuse it at RCPT (false). Turning it on needs receiving enabled and, on MillionSend Cloud, a paid plan.",
       ),
+    receiving_subdomains: z
+      .boolean()
+      .optional()
+      .describe(
+        "MillionSend extension: let every name directly under this domain send and receive through it, with no domain, DNS record or verification of its own (ada@acme.example.com on example.com; one level only). Turning it on needs the domain verified and receiving enabled, and adds a wildcard Receiving MX to records. Turning it off answers 409 while inboxes live on its subdomains.",
+      ),
   })
   .openapi("UpdateDomainRequest");
 
@@ -1576,7 +1582,7 @@ const domainRecordSchema = z.object({
   record: z
     .string()
     .describe(
-      "Which record this is: DKIM, SPF (the MAIL FROM MX and TXT rows), DMARC, Tracking (the branded tracking CNAME, present once a tracking subdomain is set) or Receiving (the MX inbound mail needs, present while receiving is enabled; it reads verified only when it is among the domain's lowest-numbered MX records). Only the DKIM and SPF rows gate sending.",
+      "Which record this is: DKIM, SPF (the MAIL FROM MX and TXT rows), DMARC, Tracking (the branded tracking CNAME, present once a tracking subdomain is set) or Receiving (the MX inbound mail needs, present while receiving is enabled; it reads verified only when it is among the domain's lowest-numbered MX records; with receiving_subdomains on, a second one at *.the domain, checked by looking up a random name under it). Only the DKIM and SPF rows gate sending.",
     ),
   name: z.string(),
   type: z.string(),
@@ -1637,6 +1643,11 @@ const domainSchema = z.object({
     .boolean()
     .describe(
       "MillionSend extension: whether mail to an address without an inbox is stored (true) or refused at RCPT (false)",
+    ),
+  receiving_subdomains: z
+    .boolean()
+    .describe(
+      "MillionSend extension: whether names directly under this domain send and receive through it while receiving is enabled (see PATCH /domains/{id})",
     ),
   shared: z
     .boolean()

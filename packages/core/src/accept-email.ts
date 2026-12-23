@@ -5,6 +5,7 @@ import { and, count, eq, type SQL, sql } from "drizzle-orm";
 import type { ApiKeyAuth } from "./api-key-auth.js";
 import { type EmailAttachment, encryptEmailBody, sealAttachments } from "./crypto/envelope.js";
 import type { Keyring } from "./crypto/keyring.js";
+import { findSenderDomain } from "./domain-lookup.js";
 import { admitWarmup } from "./domain-warmup.js";
 import { purgedEmailBodyColumns } from "./email-retention.js";
 import { errorClassAndCode } from "./error-summary.js";
@@ -36,24 +37,23 @@ import {
   webhookBatch,
 } from "./webhooks.js";
 
-/**
- * Domain part of an RFC 5322 sender, lowercased. SECURITY: strict
- * single-mailbox parsing — multi-mailbox or ambiguous input returns null, so
- * a From that authorizes against one domain can never be emitted as another
- * (see parseSingleSender).
- */
-export function senderDomain(from: string): string | null {
-  return parseSingleSender(from)?.domain ?? null;
-}
-
 export type SenderDomainVerdict =
-  | { ok: true; domainId: string; region: string; fromDomain: string; address: string }
+  | {
+      ok: true;
+      domainId: string;
+      /** The domains row's name: `fromDomain`, or its parent when that one takes its subdomains. */
+      domainName: string;
+      region: string;
+      fromDomain: string;
+      address: string;
+    }
   | { ok: false; reason: "invalid_sender"; fromDomain: null }
   | { ok: false; reason: "unverified_domain"; fromDomain: string };
 
 /**
- * Sender domain must be one of the team's verified domains — otherwise any
- * key could queue mail claiming any sender. Every accept surface (HTTP API,
+ * Sender domain must be one of the team's verified domains, or directly under
+ * one that takes its subdomains (findSenderDomain) — otherwise any key could
+ * queue mail claiming any sender. Every accept surface (HTTP API,
  * SMTP relay) runs this same rule; transport-level identities (e.g. SMTP
  * MAIL FROM) are never trusted instead. The From must parse as exactly one
  * unambiguous mailbox (parseSingleSender); the returned `address` is the
@@ -66,16 +66,14 @@ export async function verifySenderDomain(
 ): Promise<SenderDomainVerdict> {
   const sender = parseSingleSender(from);
   if (!sender) return { ok: false, reason: "invalid_sender", fromDomain: null };
-  const [domain] = await db
-    .select({ id: schema.domains.id, status: schema.domains.status, region: schema.domains.region })
-    .from(schema.domains)
-    .where(and(eq(schema.domains.teamId, teamId), eq(schema.domains.name, sender.domain)));
+  const domain = await findSenderDomain(db, teamId, sender.domain);
   if (domain?.status !== "verified") {
     return { ok: false, reason: "unverified_domain", fromDomain: sender.domain };
   }
   return {
     ok: true,
     domainId: domain.id,
+    domainName: domain.name,
     region: domain.region,
     fromDomain: sender.domain,
     address: sender.address,
@@ -360,14 +358,19 @@ export async function enforceDomainWarmup(
     day: string;
     at: Date;
   },
-): Promise<{ kind: "send" | "park" } | { kind: "backlog_full"; cap: number; waiting: number }> {
+): Promise<
+  { kind: "send" | "park" } | { kind: "backlog_full"; domain: string; cap: number; waiting: number }
+> {
   const warmup = await admitWarmup(tx, send);
   if (warmup.admitted) return { kind: "send" };
   await releaseQuota(tx, send);
   const waiting = await countParked(tx, send.teamId);
-  return waiting >= warmupBacklogLimit(send.quota, warmup.cap.cap)
-    ? { kind: "backlog_full", cap: warmup.cap.cap, waiting }
-    : { kind: "park" };
+  if (waiting < warmupBacklogLimit(send.quota, warmup.cap.cap)) return { kind: "park" };
+  const [domain] = await tx
+    .select({ name: schema.domains.name })
+    .from(schema.domains)
+    .where(eq(schema.domains.id, send.domainId as string));
+  return { kind: "backlog_full", domain: domain?.name ?? "", cap: warmup.cap.cap, waiting };
 }
 
 /**
@@ -697,7 +700,7 @@ export async function acceptEmail(
   const deliveryAt = quotaChargeAt(payload.scheduledAt);
   const day = utcDay(deliveryAt);
   const hooks = webhookBatch(deps.enqueueWebhookDeliveries);
-  let warmupFull: { cap: number; waiting: number } | null = null;
+  let warmupFull: { domain: string; cap: number; waiting: number } | null = null;
   const acceptRow = async (txDb: Db, inbox: InboxAcceptState | null) => {
     const reservation =
       opts.quota === "deferred"
@@ -840,8 +843,7 @@ export async function acceptEmail(
     : await deps.db.transaction((tx) => runAccept(tx as unknown as Db));
   if (accepted === "quota_backlog_full") return { ok: false, reason: accepted };
   if (accepted === "warmup_backlog_full") {
-    const { cap, waiting } = warmupFull ?? { cap: 0, waiting: 0 };
-    const domain = senderDomain(payload.from) ?? payload.from;
+    const { domain, cap, waiting } = warmupFull ?? { domain: "", cap: 0, waiting: 0 };
     return { ok: false, reason: accepted, domain, cap, waiting };
   }
   if (accepted === "inbox_send_cap_reached" || accepted === "shared_team_cap") {

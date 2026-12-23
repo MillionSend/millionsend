@@ -1489,6 +1489,9 @@ describe("dashboard admin parity", () => {
     "domains.setCatchAll": [
       { name: "update_domain", arguments: { id, receiving_catch_all: true } },
     ],
+    "domains.setSubdomains": [
+      { name: "update_domain", arguments: { id, receiving_subdomains: true } },
+    ],
     "domains.setReceiving": [
       { name: "update_domain", arguments: { id, capabilities: { receiving: "enabled" } } },
     ],

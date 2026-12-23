@@ -1,6 +1,7 @@
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { and, eq, inArray, or } from "drizzle-orm";
+import { roleAddressAtParent } from "../domain-lookup.js";
 import type { InboxKeys } from "../inboxes/keys.js";
 import { verifyThreadTokenRef } from "../inboxes/keys.js";
 import { liveInbox } from "../inboxes/limits.js";
@@ -34,7 +35,9 @@ export function inboxKey(address: string, untagged: boolean): string {
  * or receiving_address first, then the address without its +tag. Only an
  * inbox of the team that owns the recipient's domain counts, so a recipient
  * routes domain → team → inbox and nothing else (no header, no other team).
- * Keys are the addresses as given (routableAddress form).
+ * Role mail at a subdomain a domain takes goes to that domain's inbox of the
+ * name (roleAddressAtParent). Keys are the addresses as given
+ * (routableAddress form).
  */
 export async function findInboxesForRecipients(
   db: Db,
@@ -42,12 +45,19 @@ export async function findInboxesForRecipients(
   addresses: readonly string[],
   now: Date,
 ): Promise<Map<string, InboxTarget>> {
-  const teamOf = new Map(domains.map((d) => [d.name, d.teamId]));
-  const wanted = addresses.filter((a) => teamOf.has(domainOf(a)));
+  const byName = new Map(domains.map((d) => [d.name, d]));
+  const wanted = addresses.flatMap((address) => {
+    const domain = byName.get(domainOf(address));
+    if (!domain) return [];
+    const at = (domain.parent && roleAddressAtParent(address, domain.parent)) || address;
+    return [
+      { address, teamId: domain.teamId, exact: inboxKey(at, false), untagged: inboxKey(at, true) },
+    ];
+  });
   const found = new Map<string, InboxTarget>();
   if (wanted.length === 0) return found;
   const i = schema.inboxes;
-  const keys = [...new Set(wanted.flatMap((a) => [inboxKey(a, false), inboxKey(a, true)]))];
+  const keys = [...new Set(wanted.flatMap((w) => [w.exact, w.untagged]))];
   const rows = await db
     .select({
       id: i.id,
@@ -68,11 +78,9 @@ export async function findInboxesForRecipients(
     byKey.set(row.emailAddress, row);
     if (receivingAddress) byKey.set(receivingAddress, row);
   }
-  for (const address of wanted) {
-    const team = teamOf.get(domainOf(address));
-    const exact = byKey.get(inboxKey(address, false));
-    const inbox = exact ?? byKey.get(inboxKey(address, true));
-    if (inbox && inbox.teamId === team) found.set(address, inbox);
+  for (const { address, teamId, exact, untagged } of wanted) {
+    const inbox = byKey.get(exact) ?? byKey.get(untagged);
+    if (inbox && inbox.teamId === teamId) found.set(address, inbox);
   }
   return found;
 }

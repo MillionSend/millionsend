@@ -165,6 +165,38 @@ it("sends a queued email: MIME, join key, status, event row", async () => {
   expect(usage?.sent).toBe(1);
 });
 
+it("sends from a subdomain only while its domain still takes it and no other row has the name", async () => {
+  const { ses, sends } = fakeSes("mid-subdomain");
+  const parent = (receivingSubdomains: boolean) =>
+    db
+      .update(schema.domains)
+      .set({ receivingEnabled: receivingSubdomains, receivingSubdomains })
+      .where(eq(schema.domains.id, domainId));
+  const send = async () =>
+    sendEmail(
+      db,
+      { keyring, ses },
+      { emailId: await insertEmail({ from: "Ada <ada@globex.acme.dev>" }) },
+    );
+  await parent(true);
+  expect(await send()).toBe("sent");
+  await parent(false);
+  expect(await send()).toBe("failed");
+  await parent(true);
+  const [row] = await db
+    .insert(schema.domains)
+    .values({
+      teamId: await createTeam(db, "subdomain-holder"),
+      name: "globex.acme.dev",
+      region: "us-east-1",
+    })
+    .returning({ id: schema.domains.id });
+  expect(await send()).toBe("failed");
+  expect(sends).toHaveLength(1);
+  await db.delete(schema.domains).where(eq(schema.domains.id, row?.id ?? ""));
+  await parent(false);
+});
+
 it("sends from the shared onboarding sender without a team domain, on the instance defaults", async () => {
   const platform = "MillionSend <onboarding@ms.example>";
   const { ses, sends } = fakeSes("mid-onboarding");

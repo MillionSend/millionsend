@@ -103,7 +103,7 @@ campos são do MillionSend.
 
 | Campo | Regras |
 | --- | --- |
-| `email_address` | Um endereço de um domínio verificado da sua equipe que recebe aqui (veja [Endereços](#endereços)). Ele é guardado sem espaços nas pontas e em minúsculas; a parte antes do `@` aceita até 64 letras, dígitos e `. _ % + -`, sem ponto nas pontas e sem `..`. Não muda depois. Deixe de fora para ganhar um endereço no [domínio compartilhado](#domínio-compartilhado), ou no domínio que o `domain_id` indicar. |
+| `email_address` | Um endereço de um domínio verificado da sua equipe que recebe aqui, ou de um [subdomínio](/pt-BR/concepts/domains#caixas-em-subdomínios) dele quando a opção está ligada (veja [Endereços](#endereços)). Ele é guardado sem espaços nas pontas e em minúsculas; a parte antes do `@` aceita até 64 letras, dígitos e `. _ % + -`, sem ponto nas pontas e sem `..`. Não muda depois. Deixe de fora para ganhar um endereço no [domínio compartilhado](#domínio-compartilhado), ou no domínio que o `domain_id` indicar. |
 | `username` | Com o `email_address` de fora, a parte antes do `@` do endereço no [domínio compartilhado](#domínio-compartilhado): sem espaços nas pontas e em minúsculas, de 1 a 64 letras, dígitos e `. _ -`, começando e terminando com letra ou dígito, sem `..` e nunca cortado. Se ficar de fora, o endereço é aleatório. Com o `domain_id` de um domínio seu, é a parte antes do `@` nele, obrigatória e com as regras do `email_address`. Não muda depois. |
 | `domain_id` | O id de uma linha do `GET /domains`, no lugar do `email_address`: o subdomínio da sua equipe no domínio compartilhado (a linha com `shared: true`), que funciona como deixar o `email_address` de fora, ou um dos seus domínios verificados, em que o `username` dá nome ao endereço e valem as regras do `email_address`. |
 | `name` | De 1 a 320 caracteres, então cabe qualquer endereço; o próprio endereço quando fica de fora. |
@@ -171,6 +171,12 @@ O pega-tudo começa desligado, e fica ligado nos domínios que já recebiam
 e-mail antes de as caixas existirem. No MillionSend Cloud ele exige um plano
 pago. Veja
 [Quais endereços recebem](/pt-BR/concepts/receiving#quais-endereços-recebem).
+
+Para dar a cada cliente, projeto ou agente um nome só dele, como
+`ada@acme.example.com`, ligue
+[**Subdomínios**](/pt-BR/concepts/domains#caixas-em-subdomínios) no
+`example.com`: qualquer nome logo abaixo dele passa a ter caixas, sem verificar
+mais nada.
 
 E-mails enviados do endereço de uma caixa seguem as regras dela em todos os
 canais, inclusive `POST /emails`, o envio em lote, o relay SMTP e o MCP, e

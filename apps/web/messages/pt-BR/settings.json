@@ -432,6 +432,8 @@
       "domain_receiving_disabled": "Desativou recebimento",
       "domain_catch_all_enabled": "Pega-tudo ativado",
       "domain_catch_all_disabled": "Pega-tudo desativado",
+      "domain_subdomains_enabled": "Subdomínios ativados",
+      "domain_subdomains_disabled": "Subdomínios desativados",
       "domain_limit_requested": "Pediu um limite diário maior",
       "inbox_created": "Caixa de entrada criada",
       "inbox_deleted": "Caixa de entrada excluída",

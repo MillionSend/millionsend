@@ -417,6 +417,60 @@ Cloud ele exige um plano pago. Veja
 Excluir um domínio exclui as caixas dele, com as conversas e os rascunhos, e
 revoga as chaves de API delas.
 
+### Caixas em subdomínios
+
+Com `receiving_subdomains` ligado, todo nome logo abaixo de um domínio
+funciona por ele: com `example.com` verificado e recebendo,
+`ada@acme.example.com` e `leo@globex.example.com` podem ter caixas de entrada,
+receber e enviar, sem adicionar outro domínio, sem registro DNS próprio e sem
+espera. Serve para dar a cada cliente, projeto ou agente um nome só dele.
+Começa desligado; donos e admins ligam e desligam em **Subdomínios** na página
+do domínio ou com `PATCH /domains/{id}` e `{ "receiving_subdomains": true }`,
+o que exige o domínio verificado e com o recebimento ativo (um pedido só pode
+ligar os dois).
+
+O `records[]` ganha então uma segunda linha `Receiving`, um registro MX para
+todos os nomes abaixo do domínio, conferido pela consulta de um nome
+aleatório:
+
+| Tipo | Nome | Valor | Prioridade |
+| --- | --- | --- | --- |
+| MX | `*.example.com` | `mx.millionsend-dns.com` | `10` |
+
+Um subdomínio envia assim que a opção é ligada, e recebe depois que esse
+registro é publicado. Aí é só
+[criar uma caixa](/pt-BR/concepts/inboxes#criar-uma-caixa-de-entrada) com o
+`email_address` em qualquer subdomínio.
+
+- **Os e-mails do próprio domínio podem continuar onde estão.** Quando alguém já
+  recebe e-mail em `example.com`, não mexa no registro MX dele e publique só o
+  curinga, que nunca vale para o próprio `example.com`.
+- **Um nível só.** `ada@acme.example.com` funciona, `ada@eu.acme.example.com`
+  não.
+- **Um subdomínio só recebe nos endereços das caixas dele**, mesmo com o
+  pega-tudo do domínio ligado.
+- **`postmaster@` e `abuse@`** de qualquer subdomínio chegam à caixa do próprio
+  domínio com esse nome (`abuse@example.com`), e nenhuma caixa pode usar esses
+  dois nomes num subdomínio. Sem essa caixa, eles são recusados.
+- **Um subdomínio adicionado como domínio próprio deixa de seguir o domínio
+  acima dele** e envia e recebe pelas próprias configurações, começando sem
+  verificação. Adicionar um é recusado com `409` enquanto houver caixas nele.
+  No MillionSend Cloud, nenhuma outra equipe pode adicionar um nome logo abaixo
+  de um domínio enquanto a opção está ligada.
+- **O curinga não cobre um nome que já tem registros DNS.** Se
+  `shop.example.com` já tem algum registro, publique um registro MX para ele
+  também. Os subdomínios de return-path (`send`) e de rastreamento do domínio
+  sempre têm, então não podem ter caixas.
+- **O DMARC** passa pela assinatura DKIM do próprio domínio, a não ser que a
+  política dele peça alinhamento estrito (`adkim=s`), que só aceita o nome
+  exato.
+- Todo o resto é do domínio: região, rastreamento, reputação e as chaves de
+  API restritas a ele, que também alcançam os subdomínios.
+
+Desativar o recebimento para também os subdomínios, inclusive o envio.
+Desligar o `receiving_subdomains` é recusado com `409` enquanto houver caixas
+em subdomínios: exclua-as antes.
+
 ## Subdomínio compartilhado
 
 Numa instância com um

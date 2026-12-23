@@ -25,6 +25,7 @@ import {
   newAccountCap,
   OPERATOR_PARK_REASONS,
   openMediaReview,
+  parentDomain,
   parseAuditActor,
   pauseLiftStanding,
   recentMonitorSamples,
@@ -484,7 +485,7 @@ export const consoleSafetyRouter = router({
             ilike(t.name, like),
             ilike(t.slug, like),
             sql`exists (select 1 from ${schema.teamMembers} m join ${schema.user} u on u.id = m.user_id where m.team_id = ${t}."id" and u.email ilike ${like})`,
-            sql`exists (select 1 from ${schema.domains} d where d.team_id = ${t}."id" and d.name ilike ${like})`,
+            sql`exists (select 1 from ${schema.domains} d where d.team_id = ${t}."id" and (d.name ilike ${like} or (d.receiving_subdomains and d.name = ${parentDomain(input.search.toLowerCase())})))`,
           ),
         );
       }

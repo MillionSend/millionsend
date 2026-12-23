@@ -33,6 +33,7 @@ import { contentKey } from "./campaign-fingerprints.js";
 import { disposableDomains, isDisposableDomain } from "./disposable-domains.js";
 import type { DomainAgeResolver } from "./domain-age.js";
 import { PUBLIC_MAILBOX_DOMAINS } from "./domain-lifecycle.js";
+import { findSenderDomain } from "./domain-lookup.js";
 import { isShortener } from "./email-insights.js";
 import { addressKey } from "./inboxes/compose.js";
 import { threadSenders } from "./inboxes/send.js";
@@ -808,17 +809,14 @@ export async function sendingDomainYoung(
 ): Promise<boolean | null> {
   if (input.shared) return true;
   const d = schema.domains;
-  const match = input.domainId
-    ? eq(d.id, input.domainId)
-    : input.name
-      ? eq(d.name, input.name.toLowerCase())
-      : null;
-  if (!match) return null;
+  const id =
+    input.domainId ??
+    (input.name ? (await findSenderDomain(db, input.teamId, input.name.toLowerCase()))?.id : null);
+  if (!id) return null;
   const [row] = await db
     .select({ registeredAt: d.registeredAt })
     .from(d)
-    .where(and(eq(d.teamId, input.teamId), match))
-    .limit(1);
+    .where(and(eq(d.teamId, input.teamId), eq(d.id, id)));
   if (!row) return null;
   return (
     row.registeredAt === null ||

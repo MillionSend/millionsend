@@ -1503,6 +1503,52 @@ describe("catch-all", () => {
   });
 });
 
+describe("subdomains", () => {
+  it("is an owner's or admin's switch, held on while inboxes live on subdomains", async () => {
+    const set = (enabled: boolean, role: "owner" | "admin" | "member" = "owner") =>
+      caller(acme, role).domains.setSubdomains({ id: domainId, enabled });
+    await expect(set(true, "member")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await set(true, "admin")).toEqual({ receivingSubdomains: true });
+    const [inbox] = await db
+      .insert(schema.inboxes)
+      .values({
+        teamId: acme,
+        kind: "agent",
+        emailAddress: "ada@globex.in.acme.test",
+        localPart: "ada",
+        domainId,
+        name: "Ada",
+        safety: defaultSafety("agent", false),
+      })
+      .returning({ id: schema.inboxes.id });
+    expect(await caller(acme).domains.get({ id: domainId })).toMatchObject({
+      receivingSubdomains: true,
+      subdomainInboxCount: 1,
+    });
+    await expect(set(false)).rejects.toMatchObject({ code: "CONFLICT" });
+    // The send dialog reads what a send would get: nothing while receiving is off.
+    const context = () => caller(acme).inboxes.sendContext({ id: inbox?.id ?? "" });
+    const receive = (receivingEnabled: boolean) =>
+      db.update(schema.domains).set({ receivingEnabled }).where(eq(schema.domains.id, domainId));
+    expect(await context()).toMatchObject({ domain: { name: "in.acme.test", verified: true } });
+    await receive(false);
+    expect(await context()).toMatchObject({ domain: { verified: false } });
+    await receive(true);
+    await db.delete(schema.inboxes).where(eq(schema.inboxes.id, inbox?.id ?? ""));
+    expect(await set(false)).toEqual({ receivingSubdomains: false });
+  });
+
+  it("needs the domain to receive", async () => {
+    const [quiet] = await db
+      .select({ id: schema.domains.id })
+      .from(schema.domains)
+      .where(eq(schema.domains.name, "quiet.acme.test"));
+    await expect(
+      caller(acme).domains.setSubdomains({ id: quiet?.id ?? "", enabled: true }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+});
+
 describe("deleting a domain", () => {
   it("deletes its inboxes first, through the same path as deleting one", async () => {
     // No AWS: the identity calls answer nothing.
