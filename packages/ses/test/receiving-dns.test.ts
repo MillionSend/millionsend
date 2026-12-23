@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DnsResolver } from "../src/dns-check.js";
-import { checkReceivingMx, receivingDnsRecord } from "../src/receiving-dns.js";
+import { checkReceivingMx, receivingDnsRecord, receivingDnsRecords } from "../src/receiving-dns.js";
 
 const MX_HOST = "mx.millionsend-dns.com";
 
@@ -16,6 +16,31 @@ describe("receiving DNS record", () => {
       value: MX_HOST,
       priority: 10,
     });
+  });
+
+  it("adds the wildcard while the domain takes its subdomains, and nothing while receiving is off", () => {
+    const names = (receivingEnabled: boolean, receivingSubdomains: boolean, host?: string) =>
+      receivingDnsRecords({ name: "example.com", receivingEnabled, receivingSubdomains }, host).map(
+        (r) => r.name,
+      );
+    expect(names(true, false, MX_HOST)).toEqual(["example.com"]);
+    expect(names(true, true, MX_HOST)).toEqual(["example.com", "*.example.com"]);
+    expect(names(false, true, MX_HOST)).toEqual([]);
+    expect(names(true, true)).toEqual([]);
+  });
+
+  it("checks a wildcard through a random name under it: missing, wrong or found", async () => {
+    const answers = vi.fn<DnsResolver["resolveMx"]>();
+    const check = () => checkReceivingMx("*.example.com", MX_HOST, resolver(answers));
+    answers.mockResolvedValueOnce([]);
+    expect(await check()).toEqual({ status: "missing" });
+    answers.mockResolvedValueOnce([{ priority: 10, exchange: "mx.elsewhere.example" }]);
+    expect(await check()).toEqual({ status: "mismatch", found: "10 mx.elsewhere.example" });
+    answers.mockResolvedValueOnce([{ priority: 10, exchange: MX_HOST }]);
+    expect(await check()).toEqual({ status: "found" });
+    const asked = answers.mock.calls.map(([name]) => name);
+    for (const name of asked) expect(name).toMatch(/^[a-z0-9-]+\.example\.com$/);
+    expect(new Set(asked).size).toBe(3);
   });
 
   it("reads found only when our host is among the lowest-preference MX hosts", async () => {

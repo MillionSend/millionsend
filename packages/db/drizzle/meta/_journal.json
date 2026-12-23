@@ -568,6 +568,13 @@
       "when": 1796409579494,
       "tag": "0080_team_bounce_pause_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798060055979,
+      "tag": "0081_receiving_subdomains",
+      "breakpoints": true
     }
   ]
 }

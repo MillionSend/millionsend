@@ -18,6 +18,7 @@ import {
   fetchDeliverabilityHealth,
   fetchTeamQuota,
   fetchTeamStanding,
+  findSenderDomain,
   findSuppressed,
   formatMailDate,
   formatMailDateTime,
@@ -235,14 +236,7 @@ export async function sendBroadcast(
     return cancelPermanently(db, broadcast, "from is not a single unambiguous mailbox");
   }
   const fromDomain = sender.domain;
-  const [domain] = await db
-    .select({
-      id: schema.domains.id,
-      status: schema.domains.status,
-      region: schema.domains.region,
-    })
-    .from(schema.domains)
-    .where(and(eq(schema.domains.teamId, broadcast.teamId), eq(schema.domains.name, fromDomain)));
+  const domain = await findSenderDomain(db, broadcast.teamId, fromDomain);
   if (domain?.status !== "verified") {
     // A pending or temporarily failing domain can verify again at a later
     // check (domains.reverify ends a dead one as failed), so the broadcast
@@ -831,7 +825,7 @@ export async function sendBroadcast(
   }
   if (!(await finalizeBroadcast(db, deps, broadcast.id))) {
     if (warming) {
-      await reportWarmupWalkEnd(db, deps, broadcast, { id: domain.id, name: fromDomain });
+      await reportWarmupWalkEnd(db, deps, broadcast, { id: domain.id, name: domain.name });
     } else {
       await reportWalkEnd(db, deps, broadcast, domain.region, walked.recipientCount ?? 0, quota);
     }

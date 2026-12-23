@@ -313,7 +313,7 @@ describe("the accept path", () => {
     expect(refused).toEqual({
       ok: false,
       reason: "warmup_backlog_full",
-      domain: "fresh.example",
+      domain: "backlog-test.com",
       cap: 100,
       waiting: 300,
     });
@@ -323,7 +323,7 @@ describe("the accept path", () => {
       status: 429,
       name: "daily_quota_exceeded",
       message:
-        "fresh.example sends up to 100 emails a day for now, and 300 are already waiting. Retry after 00:00 UTC.",
+        "backlog-test.com sends up to 100 emails a day for now, and 300 are already waiting. Retry after 00:00 UTC.",
       retryAfterSec: secondsToNextUtcDay(NOW),
     });
   });

@@ -321,6 +321,37 @@ function ConfigurationPanel({
   );
 }
 
+/** A setting under the Receiving records: its name, what it does, and its switch. */
+function ReceivingSetting({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "flex-start",
+        gap: 16,
+        marginTop: 12,
+      }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <span style={{ display: "block", fontSize: "var(--ms-fs-label)" }}>{label}</span>
+        <span style={{ fontSize: 12, color: "var(--ms-muted)", overflowWrap: "anywhere" }}>
+          {hint}
+        </span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export function DomainDetail({ id }: { id: string }) {
   const t = useTranslations("domains");
   const nav = useTranslations("nav");
@@ -431,6 +462,16 @@ export function DomainDetail({ id }: { id: string }) {
             : t("detail.receiving.catchAllError"),
           "danger",
         ),
+    }),
+  );
+
+  const setSubdomains = useMutation(
+    trpc.domains.setSubdomains.mutationOptions({
+      onSettled: () => {
+        void queryClient.invalidateQueries({ queryKey: trpc.domains.get.queryKey({ id }) });
+        void queryClient.invalidateQueries({ queryKey: trpc.domains.records.queryKey({ id }) });
+      },
+      onError: () => toast(t("detail.receiving.subdomainsError"), "danger"),
     }),
   );
 
@@ -610,10 +651,14 @@ export function DomainDetail({ id }: { id: string }) {
   // everything is green there is nothing to re-read, so the header button
   // hides and the action moves into the ⋯ menu for the rare manual re-check.
   const trackingRow = rows.find((r) => r.group === "tracking");
-  const receivingRow = rows.find((r) => r.group === "receiving");
+  const receivingRows = rows.filter((r) => r.group === "receiving");
   // Receiving is on, but another server still gets the mail first: the red
   // Mismatch badge alone reads as "fix the MX", which takes that mail over.
-  const elsewhereHost = receivingRow?.live === "mismatch" ? lowestMxHost(receivingRow.found) : null;
+  const ownMx = receivingRows.find((r) => r.name === data.name);
+  const elsewhereHost = ownMx?.live === "mismatch" ? lowestMxHost(ownMx.found) : null;
+  // With subdomains on, keeping the domain's own mail there is a finished
+  // setup: that MX is neither left to check nor handed on as one to add.
+  const keptElsewhere = elsewhereHost && data.receivingSubdomains ? ownMx : undefined;
   // The switches the server keeps to owners and admins say so, rather than
   // failing after their confirm.
   const adminOnly = (control: React.ReactNode) =>
@@ -627,7 +672,7 @@ export function DomainDetail({ id }: { id: string }) {
   const needsDnsCheck =
     status !== "verified" ||
     (!!trackingRow && trackingRow.live !== "found") ||
-    (!!receivingRow && receivingRow.live !== "found");
+    receivingRows.some((r) => r !== keptElsewhere && r.live !== "found");
   // The header badge reads the live row: a verified identity whose tracking
   // CNAME is not resolving is partial until a check sees it.
   const shownStatus = displayDomainStatus(
@@ -637,6 +682,7 @@ export function DomainDetail({ id }: { id: string }) {
 
   function recordsText(): string {
     return rows
+      .filter((r) => r !== keptElsewhere)
       .map((r) =>
         [r.type, r.name, r.value, t("detail.ttlAuto"), r.priority ?? ""].join("\t").trimEnd(),
       )
@@ -656,8 +702,10 @@ export function DomainDetail({ id }: { id: string }) {
       message: t(
         enabled && receivingApex
           ? "detail.receiving.confirmEnableApex"
-          : `detail.receiving.confirm${state}`,
-        { domain: data.name },
+          : !enabled && data.receivingSubdomains
+            ? "detail.receiving.confirmDisableSubdomains"
+            : `detail.receiving.confirm${state}`,
+        { domain: data.name, count: data.subdomainInboxCount },
       ),
       confirmLabel: t(`detail.receiving.confirm${state}Cta`),
       danger: !enabled,
@@ -676,6 +724,18 @@ export function DomainDetail({ id }: { id: string }) {
         danger: true,
       }));
     if (ok) setCatchAll.mutate({ id, enabled });
+  }
+
+  async function toggleSubdomains(enabled: boolean) {
+    const ok =
+      enabled ||
+      (await confirmDialog({
+        title: t("detail.receiving.subdomainsOffTitle"),
+        message: t("detail.receiving.subdomainsOffConfirm", { domain: data.name }),
+        confirmLabel: t("detail.receiving.subdomainsOffCta"),
+        danger: true,
+      }));
+    if (ok) setSubdomains.mutate({ id, enabled });
   }
 
   async function copyToClipboard(text: string, key: "instructions" | "prompt") {
@@ -977,32 +1037,26 @@ export function DomainDetail({ id }: { id: string }) {
                         <>
                           {elsewhereHost ? (
                             <WarnCard>
-                              {t("detail.receiving.elsewhereOn", {
-                                domain: data.name,
-                                host: elsewhereHost,
-                                sub: receivingSubdomain(data.name),
-                              })}
+                              {t(
+                                keptElsewhere
+                                  ? "detail.receiving.elsewhereSubdomains"
+                                  : "detail.receiving.elsewhereOn",
+                                {
+                                  domain: data.name,
+                                  host: elsewhereHost,
+                                  sub: receivingSubdomain(data.name),
+                                },
+                              )}
                             </WarnCard>
                           ) : null}
-                          <div
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "flex-start",
-                              gap: 16,
-                              marginTop: 12,
-                            }}
+                          <ReceivingSetting
+                            label={t("detail.receiving.catchAll")}
+                            hint={
+                              data.catchAllAllowed || data.receivingCatchAll
+                                ? t("detail.receiving.catchAllHint")
+                                : t("detail.receiving.catchAllPaid")
+                            }
                           >
-                            <div style={{ minWidth: 0 }}>
-                              <span style={{ display: "block", fontSize: "var(--ms-fs-label)" }}>
-                                {t("detail.receiving.catchAll")}
-                              </span>
-                              <span style={{ fontSize: 12, color: "var(--ms-muted)" }}>
-                                {data.catchAllAllowed || data.receivingCatchAll
-                                  ? t("detail.receiving.catchAllHint")
-                                  : t("detail.receiving.catchAllPaid")}
-                              </span>
-                            </div>
                             {adminOnly(
                               <Switch
                                 checked={data.receivingCatchAll}
@@ -1016,7 +1070,35 @@ export function DomainDetail({ id }: { id: string }) {
                                 ariaLabel={t("detail.receiving.catchAll")}
                               />,
                             )}
-                          </div>
+                          </ReceivingSetting>
+                          <ReceivingSetting
+                            label={t("detail.receiving.subdomains")}
+                            hint={
+                              data.subdomainInboxCount > 0
+                                ? t("detail.receiving.subdomainsHeld", {
+                                    domain: data.name,
+                                    count: data.subdomainInboxCount,
+                                  })
+                                : t("detail.receiving.subdomainsHint", {
+                                    domain: data.name,
+                                    example: `ada@acme.${data.name}`,
+                                  })
+                            }
+                          >
+                            {adminOnly(
+                              <Switch
+                                checked={data.receivingSubdomains}
+                                disabled={
+                                  !admin ||
+                                  setSubdomains.isPending ||
+                                  data.subdomainInboxCount > 0 ||
+                                  (!data.receivingSubdomains && status !== "verified")
+                                }
+                                onChange={(enabled) => void toggleSubdomains(enabled)}
+                                ariaLabel={t("detail.receiving.subdomains")}
+                              />,
+                            )}
+                          </ReceivingSetting>
                         </>
                       ) : null,
                   }}

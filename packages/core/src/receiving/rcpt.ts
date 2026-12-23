@@ -1,10 +1,11 @@
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { namesWithOwnRow, takesSubdomains } from "../domain-lookup.js";
 import { firstRow, isUniqueViolation } from "../driver-result.js";
 import { INBOX_FLOOD_PER_HOUR } from "../inboxes/limits.js";
 import { SHARED_ROLE_LOCAL_PARTS } from "../inboxes/shared-domain.js";
-import { isDomainOrSubdomain } from "../org-domain.js";
+import { isDomainOrSubdomain, parentDomain } from "../org-domain.js";
 import { OVERAGE_HARD_CAP, type QuotaTeamRow, type TeamQuota, teamQuota } from "../plans.js";
 import { dailyCeiling, readDailyUsage, reserveQuota } from "../quota.js";
 import { routableAddress } from "../sender-address.js";
@@ -164,6 +165,8 @@ export interface ReceivingDomain extends QuotaTeamRow {
   domainId: string | null;
   sharedDomainId: string | null;
   name: string;
+  /** The domains row's own name when `name` is a subdomain it takes (receiving_subdomains); else null. */
+  parent: string | null;
   teamId: string;
   suspendedAt: Date | null;
   /** Mail to an address without an inbox is stored; off, it is refused at RCPT. */
@@ -174,8 +177,9 @@ export interface ReceivingDomain extends QuotaTeamRow {
 
 /**
  * The receiving-enabled domains among `names` (already ASCII, lowercase),
- * and the teams' shared-domain subdomains among them; at most one row per
- * name. A shared subdomain is never a catch-all: only its inboxes receive.
+ * the teams' shared-domain subdomains among them, and the names directly
+ * under a domain that takes its subdomains; at most one row per name. A
+ * subdomain of either kind is never a catch-all: only its inboxes receive.
  * A deleted team's label (team_id null) matches nothing.
  */
 export async function findReceivingDomains(
@@ -192,6 +196,7 @@ export async function findReceivingDomains(
         domainId: d.id,
         sharedDomainId: sql<string | null>`null`,
         name: d.name,
+        parent: sql<string | null>`null`,
         teamId: d.teamId,
         suspendedAt: schema.teams.suspendedAt,
         catchAll: d.receivingCatchAll,
@@ -206,6 +211,7 @@ export async function findReceivingDomains(
         domainId: sql<string | null>`null`,
         sharedDomainId: s.id,
         name: s.name,
+        parent: sql<string | null>`null`,
         teamId: schema.teams.id,
         suspendedAt: schema.teams.suspendedAt,
         catchAll: sql<boolean>`false`,
@@ -216,7 +222,42 @@ export async function findReceivingDomains(
       .innerJoin(schema.teams, eq(schema.teams.id, s.teamId))
       .where(inArray(s.name, [...names])),
   ]);
-  return [...custom, ...shared];
+  const found = [...custom, ...shared];
+  const rest = names.filter((name) => !found.some((row) => row.name === name));
+  return [...found, ...(await findParentReceivingDomains(db, rest))];
+}
+
+/**
+ * For each of `names` directly under a receiving domain that takes its
+ * subdomains, that domain's row under the name asked for. A name with a
+ * domains row of its own, in any team, never goes to its parent. Like the
+ * parent's own name, one keeps receiving while the domain's status lapses:
+ * a lost sending record must not bounce mail.
+ */
+async function findParentReceivingDomains(
+  db: Db,
+  names: readonly string[],
+): Promise<ReceivingDomain[]> {
+  const parents = [...new Set(names.flatMap((name) => parentDomain(name) ?? []))];
+  if (parents.length === 0) return [];
+  const d = schema.domains;
+  const rows = await db
+    .select({
+      domainId: d.id,
+      parent: d.name,
+      teamId: d.teamId,
+      suspendedAt: schema.teams.suspendedAt,
+      ...QUOTA_COLUMNS,
+    })
+    .from(d)
+    .innerJoin(schema.teams, eq(schema.teams.id, d.teamId))
+    .where(and(inArray(d.name, parents), takesSubdomains));
+  if (rows.length === 0) return [];
+  const own = await namesWithOwnRow(db, names);
+  return names.flatMap((name) => {
+    const row = own.has(name) ? undefined : rows.find((r) => r.parent === parentDomain(name));
+    return row ? [{ ...row, sharedDomainId: null, name, catchAll: false, hasInboxes: true }] : [];
+  });
 }
 
 /**
@@ -329,6 +370,7 @@ export async function findRoleMailTeam(
         domainId: null,
         sharedDomainId: null,
         name: sharedDomain,
+        parent: null,
         catchAll: true,
         hasInboxes: false,
       }
@@ -337,8 +379,8 @@ export async function findRoleMailTeam(
 
 /**
  * The MX's question per RCPT TO: recipient → domain (lowercase, IDNA-encoded)
- * → a receiving-enabled domain or a shared subdomain → its team, the
- * address's live inbox (exact, then without its +tag) or the domain's
+ * → a receiving-enabled domain, a subdomain one takes or a shared subdomain →
+ * its team, the address's live inbox (exact, then without its +tag) or the domain's
  * catch-all, then the inbox's hourly flood limit and the team's receiving
  * allowance. The shared domain's role mail goes to the System team before
  * any of that. Only the envelope decides; nothing here reads a header. An

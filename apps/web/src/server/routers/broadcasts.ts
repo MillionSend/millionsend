@@ -11,6 +11,7 @@ import {
   enableWarmup,
   fetchBroadcastInsights,
   fetchTeamStanding,
+  findSenderDomain,
   heldByNewDomainLimit,
   injectPreheader,
   MAX_SUBJECT_LENGTH,
@@ -392,11 +393,13 @@ export const broadcastsRouter = router({
       progress?.warmup && progress.parkedCount > 0
         ? await broadcastWarmup(ctx.db, ctx.teamId, progress.warmup, row.scheduledAt)
         : null;
+    const host = warmup && parseSingleSender(row.from)?.domain;
+    const sender = host ? await findSenderDomain(ctx.db, ctx.teamId, host) : null;
     return {
       ...row,
       hiddenBySupportView,
       held,
-      warmup: warmup && { ...warmup, domain: parseSingleSender(row.from)?.domain ?? null },
+      warmup: warmup && { ...warmup, domain: sender?.name ?? null },
       sentCount: progress?.sentCount ?? null,
       parkedCount: progress?.parkedCount ?? null,
       finishesAt: held ? null : (progress?.finishesAt ?? null),
@@ -747,7 +750,7 @@ export const broadcastsRouter = router({
       return {
         to,
         hold: row?.byLimit
-          ? { kind: "domain_limit" as const, domain: sender.fromDomain }
+          ? { kind: "domain_limit" as const, domain: sender.domainName }
           : { kind: "waiting" as const },
       };
     }),
@@ -845,7 +848,7 @@ export const broadcastsRouter = router({
         count,
         cloud,
         estimate: plan?.estimate ?? null,
-        warmup: warmup && { ...warmup, domain: sender.fromDomain },
+        warmup: warmup && { ...warmup, domain: sender.domainName },
       };
     }),
 

@@ -20,6 +20,7 @@ import {
   FREE_BURST_WINDOW_MS,
   fetchTeamQuota,
   fetchTeamStanding,
+  findSenderDomain,
   findSuppressed,
   findTopicOptOuts,
   freeFuseHolds,
@@ -729,6 +730,17 @@ async function sendQueued(
     // Terminal, not retried: a domain demoted or deleted after accept does
     // not come back on its own, and the row would otherwise ride the retry
     // and reconcile loops until its body is purged.
+    return fail("domain_not_verified");
+  }
+  // Accepted from a subdomain, on the row of its parent. The parent may have
+  // stopped taking its subdomains since, or the name got a row of its own,
+  // maybe another team's.
+  const from = domain && parseSingleSender(email.from)?.domain;
+  if (
+    from &&
+    from !== domain.name &&
+    (await findSenderDomain(db, email.teamId, from))?.id !== email.domainId
+  ) {
     return fail("domain_not_verified");
   }
   // Read per send so the operator's switch also holds mail queued before it

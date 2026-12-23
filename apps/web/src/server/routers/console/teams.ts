@@ -21,6 +21,7 @@ import {
   PAUSE_BOUNCE_RATE,
   PLAN_RUNGS,
   type Plan,
+  parentDomain,
   raisesQuota,
   recordPhishingFingerprints,
   recordTenantStatus,
@@ -145,7 +146,7 @@ function searchWhere(q: string): SQL | undefined {
     eq(t.stripeCustomerId, q),
     eq(t.stripeSubscriptionId, q),
     sql`exists (select 1 from ${schema.teamMembers} m join ${schema.user} u on u.id = m.user_id where m.team_id = ${t}."id" and u.email ilike ${like})`,
-    sql`exists (select 1 from ${schema.domains} d where d.team_id = ${t}."id" and d.name ilike ${like})`,
+    sql`exists (select 1 from ${schema.domains} d where d.team_id = ${t}."id" and (d.name ilike ${like} or (d.receiving_subdomains and d.name = ${parentDomain(q.toLowerCase())})))`,
   );
 }
 

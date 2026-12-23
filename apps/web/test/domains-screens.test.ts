@@ -426,7 +426,7 @@ describe("the domain Warm-up tab", () => {
 describe("the domain page's receiving group", () => {
   const MX = "mx.receiving.test";
   /** A verified domain receiving here while its MX still points at another server. */
-  function page(role: "owner" | "member") {
+  function page(role: "owner" | "member", over: Record<string, unknown> = {}) {
     h.byPath = {
       "system.features": { receiving: true, trackingSubdomainsSupported: true },
       "domains.get": {
@@ -447,8 +447,11 @@ describe("the domain page's receiving group", () => {
         tlsMode: "OPTIONAL",
         receivingEnabled: true,
         receivingCatchAll: false,
+        receivingSubdomains: false,
+        subdomainInboxCount: 0,
         catchAllAllowed: true,
         inboxCount: 1,
+        ...over,
       },
       "domains.records": {
         provider: null,
@@ -492,8 +495,15 @@ describe("the domain page's receiving group", () => {
     expect(html).toContain("such as inbound.example.com");
   });
 
+  it("with subdomains on, says that mail can stay there instead of asking for the MX", () => {
+    const html = page("owner", { receivingSubdomains: true }).replaceAll("&#x27;", "'");
+    expect(html).toContain("Mail for example.com itself goes to smtp.mail.example");
+    expect(html).toContain("Leave example.com's own MX record as it is");
+    expect(html).not.toContain("still goes to");
+  });
+
   it("keeps the receiving switches to owners and admins, saying so to members", () => {
-    for (const label of ["Enable receiving", "Catch-all"]) {
+    for (const label of ["Enable receiving", "Catch-all", "Subdomains"]) {
       const owner = control(page("owner"), label);
       expect(owner).toContain(`aria-label="${label}"`);
       expect(owner).not.toContain("disabled");

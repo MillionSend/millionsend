@@ -15,6 +15,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { recordAudit } from "../audit.js";
+import { findSenderDomain, roleAddressAtParent } from "../domain-lookup.js";
 import { imitatedBrandIn } from "../imitated-brands.js";
 import { asciiHostname } from "../org-domain.js";
 import type { Plan } from "../plans.js";
@@ -461,12 +462,24 @@ async function addressPlan(
       "Addresses on the shared domain take a username: leave email_address out and set username",
     );
   }
-  const d = schema.domains;
-  const [row] = await db
-    .select({ id: d.id, receivingEnabled: d.receivingEnabled })
-    .from(d)
-    .where(and(eq(d.teamId, p.teamId), eq(d.name, domain), eq(d.status, "verified")));
-  if (!row) return invalid("email_address must be on a verified domain of this team");
+  const row = await findSenderDomain(db, p.teamId, domain);
+  if (row?.status !== "verified") {
+    return invalid("email_address must be on a verified domain of this team");
+  }
+  if (row.name !== domain) {
+    if (roleAddressAtParent(address, row.name)) {
+      return invalid(
+        `${localPart}@ on a subdomain of ${row.name} goes to the inbox ${localPart}@${row.name}: create that one`,
+      );
+    }
+    // Both names carry records of their own, so the wildcard MX never answers there.
+    const label = domain.slice(0, domain.indexOf("."));
+    if (label === row.mailFromSubdomain || label === row.trackingSubdomain) {
+      return invalid(
+        `${domain} is ${row.name}'s return-path or tracking subdomain and can't receive mail`,
+      );
+    }
+  }
   if (!input.forwarding && !row.receivingEnabled) {
     return invalid(
       `Turn on receiving for ${domain} first, or create the inbox with forwarding: true`,

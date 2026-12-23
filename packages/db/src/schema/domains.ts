@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  index,
   jsonb,
   pgEnum,
   pgTable,
@@ -94,12 +95,19 @@ export const domains = pgTable(
     // Mail to an address without an inbox is stored (on) or refused at RCPT
     // (off). Paid plans only on cloud; a stored true is honored after a downgrade.
     receivingCatchAll: boolean("receiving_catch_all").notNull().default(false),
+    // Names one label under this one send and receive through this row (core
+    // findSenderDomain, findReceivingDomains) while receiving is on; a domains
+    // row of the exact name always wins over it.
+    receivingSubdomains: boolean("receiving_subdomains").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
   },
   (t) => [
     uniqueIndex("domains_team_name_idx").on(t.teamId, t.name),
+    // Any team's row of a name, asked per message at a subdomain: such a row
+    // wins over the parent's receiving_subdomains.
+    index("domains_name_idx").on(t.name),
     // Mail for a name can belong to one team only: the MX routes on the
     // recipient's domain, so a second team receiving the same name would read
     // the first team's mail. Names are stored lowercase, so the column itself

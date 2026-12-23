@@ -104,7 +104,6 @@ import {
   secondsUntil,
   segmentContactsWhere,
   segmentFilterSchema,
-  senderDomain,
   sendingBroadcasts,
   sendRefusal,
   sendRefusalError,
@@ -4249,7 +4248,6 @@ export function createApi(deps: ApiDeps): OpenAPIHono<Env> {
           at: Date;
           recipientCount: number;
           domainId: string | null;
-          domain: string;
         }[] = [];
         let underReview = false;
         for (const { payload, index } of payloads) {
@@ -4270,7 +4268,6 @@ export function createApi(deps: ApiDeps): OpenAPIHono<Env> {
             at: result.at,
             recipientCount: result.recipientCount,
             domainId: payload.domainId,
-            domain: senderDomain(payload.from) ?? payload.from,
             ...(payload.scheduledAt ? { startAfter: payload.scheduledAt } : {}),
           });
         }
@@ -4414,9 +4411,9 @@ export function createApi(deps: ApiDeps): OpenAPIHono<Env> {
           if (warmup.kind === "send") continue;
           if (newAccount.cap) await releaseNewAccount(txDb, newAccount.cap, o.recipientCount);
           if (warmup.kind === "backlog_full") {
-            const { cap, waiting } = warmup;
+            const { domain, cap, waiting } = warmup;
             throw new AcceptRejectedError(
-              { ok: false, reason: "warmup_backlog_full", domain: o.domain, cap, waiting },
+              { ok: false, reason: "warmup_backlog_full", domain, cap, waiting },
               o.index,
             );
           }

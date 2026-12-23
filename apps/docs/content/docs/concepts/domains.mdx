@@ -389,6 +389,56 @@ See [Which addresses receive](/concepts/receiving#which-addresses-receive).
 Deleting a domain deletes its inboxes, with their threads and drafts, and
 revokes their API keys.
 
+### Inboxes on subdomains
+
+With `receiving_subdomains` on, every name directly under a domain works
+through that domain: with `example.com` verified and receiving,
+`ada@acme.example.com` and `leo@globex.example.com` can have inboxes, receive
+and send, with no domain to add, no DNS record of their own and no wait. It
+is meant for giving each of your customers, projects or agents a name of its
+own. It starts off; owners and admins switch it with **Subdomains** on the
+domain page or `PATCH /domains/{id}` with `{ "receiving_subdomains": true }`,
+which needs the domain verified and receiving on (one request can turn both
+on).
+
+`records[]` then has a second `Receiving` row, an MX record for every name
+under the domain, checked by looking up a random one:
+
+| Type | Name | Value | Priority |
+| --- | --- | --- | --- |
+| MX | `*.example.com` | `mx.millionsend-dns.com` | `10` |
+
+A subdomain sends as soon as the switch is on, and receives once that record
+is published. Then [create an inbox](/concepts/inboxes#create-an-inbox) with
+`email_address` set to an address on any subdomain.
+
+- **Mail at the domain itself can stay where it is.** When people already get
+  email at `example.com`, leave its own MX record alone and publish only the
+  wildcard, which never applies to `example.com` itself.
+- **One level only.** `ada@acme.example.com` works, `ada@eu.acme.example.com`
+  doesn't.
+- **A subdomain takes mail only at its inboxes' addresses**, even when the
+  domain's catch-all is on.
+- **`postmaster@` and `abuse@`** on any subdomain reach the domain's own inbox
+  of that name (`abuse@example.com`), and no inbox can take those two names on
+  a subdomain. Without that inbox they are refused.
+- **A subdomain added as a domain of its own stops following its parent** and
+  sends and receives by its own settings, unverified at first. Adding one is
+  refused with `409` while inboxes live on it. On MillionSend Cloud no other
+  team can add a name directly under a domain while this is on.
+- **A name with DNS records of its own isn't covered by the wildcard.** If
+  `shop.example.com` already has any record, publish an MX record for it too.
+  The domain's return-path (`send`) and tracking subdomains always do, so they
+  can't hold inboxes.
+- **DMARC** passes through the domain's own DKIM signature, unless its policy
+  asks for strict alignment (`adkim=s`), which accepts only the exact name.
+- Everything else belongs to the domain: region, tracking, reputation, and the
+  API keys scoped to it, which reach its subdomains too.
+
+Turning receiving off stops the subdomains as well, sending included.
+Turning `receiving_subdomains` off is refused with `409` while inboxes live on
+subdomains: delete them first.
+
 ## Shared subdomain
 
 On an instance with a [shared inbox domain](/concepts/inboxes#shared-domain),

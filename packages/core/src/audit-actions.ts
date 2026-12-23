@@ -10,6 +10,8 @@ export const AUDIT_ACTIONS = [
   "domain.receiving_disabled",
   "domain.catch_all_enabled",
   "domain.catch_all_disabled",
+  "domain.subdomains_enabled",
+  "domain.subdomains_disabled",
   "domain.limit_requested",
   // Inboxes: dashboard creates and deletes only (an API key creates inboxes
   // by the thousand; its trail is inbox_activity), safety changes, and a

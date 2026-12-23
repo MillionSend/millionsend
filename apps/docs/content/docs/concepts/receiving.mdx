@@ -89,8 +89,10 @@ Receiving belongs to one exact domain name, and only to a domain your team
 verified. To receive at `inbound.example.com`, add `inbound.example.com`
 itself under **Domains** (or with `POST /domains`) and verify it with its own
 DKIM and MAIL FROM records, as for [sending](/concepts/domains#verification).
-Verifying `example.com` does not cover its subdomains. Once verified, the
-subdomain can send too, so replies can go out from the same addresses.
+Verifying `example.com` does not cover its subdomains, unless it receives here
+itself with [**Subdomains**](/concepts/domains#inboxes-on-subdomains) on. Once
+verified, the subdomain can send too, so replies can go out from the same
+addresses.
 
 ### 3. Turn receiving on
 
@@ -175,7 +177,9 @@ on after a downgrade.
   example past 50), they are added to `received_for`, and one more
   `email.received` for the same `email_id` names only them.
 - Only the exact name receives: mail to `x@eu.inbound.example.com` is refused
-  unless that subdomain receives as well.
+  unless that subdomain receives as well, or the domain's
+  [**Subdomains**](/concepts/domains#inboxes-on-subdomains) switch is on and
+  the address has an inbox.
 - When one message reaches the receiving domains of two teams, each team gets
   its own copy, listing only its own recipients.
 
@@ -726,8 +730,8 @@ permission: `list_received_emails`, `get_received_email`,
 reads. `get_received_email` answers the cleaned reply text by default
 (`format: "extracted"`), and `text`, `html` or `raw` on request. Replying and
 forwarding take `receiving:reply`, and inboxes and quarantine
-`receiving:manage`. `update_domain` switches receiving and catch-all on or
-off. Grants made before a permission existed don't include it: sign in again
+`receiving:manage`. `update_domain` switches receiving, catch-all and
+inboxes on subdomains on or off. Grants made before a permission existed don't include it: sign in again
 from the client to grant it.
 
 ## Treat received mail as untrusted

@@ -162,7 +162,6 @@ export {
   SES_MAX_MESSAGE_BYTES,
   type SenderDomainVerdict,
   SYSTEM_MAIL_TAG,
-  senderDomain,
   verifySenderDomain,
   type WireAttachment,
   wireAttachments,
@@ -441,6 +440,13 @@ export {
   PLATFORM_DOMAIN,
 } from "./domain-lifecycle.js";
 export {
+  countSubdomainInboxes,
+  findSenderDomain,
+  isNameHeldByAnotherTeam,
+  liveInboxesRefusal,
+  subdomainsSwitchRefusal,
+} from "./domain-lookup.js";
+export {
   combineRecordStatus,
   type DomainStatus,
   type LiveDnsStatus,
@@ -665,6 +671,7 @@ export {
   isRootDomainSend,
   linkDomain,
   ownerDomain,
+  parentDomain,
   registrableDomain,
 } from "./org-domain.js";
 export {

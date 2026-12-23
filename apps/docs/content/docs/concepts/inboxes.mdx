@@ -96,7 +96,7 @@ dashboard is named. The last six fields are MillionSend's.
 
 | Field | Rules |
 | --- | --- |
-| `email_address` | An address on a verified domain of your team that receives here (see [Addresses](#addresses)). It is trimmed and lowercased; the part before `@` takes up to 64 letters, digits and `. _ % + -`, with no dot at either end and no `..`. It can't change later. Leave it out for an address on the [shared domain](#shared-domain), or on the domain `domain_id` names. |
+| `email_address` | An address on a verified domain of your team that receives here, or on a [subdomain](/concepts/domains#inboxes-on-subdomains) of one that takes them (see [Addresses](#addresses)). It is trimmed and lowercased; the part before `@` takes up to 64 letters, digits and `. _ % + -`, with no dot at either end and no `..`. It can't change later. Leave it out for an address on the [shared domain](#shared-domain), or on the domain `domain_id` names. |
 | `username` | With `email_address` left out, the part before `@` of the [shared-domain](#shared-domain) address: trimmed and lowercased, 1–64 letters, digits and `. _ -`, starting and ending with a letter or digit, without `..`, never cut short. Left out, the address is random. With a `domain_id` of one of your own domains, it is the part before `@` there, required, under `email_address`'s rules. It can't change later. |
 | `domain_id` | The id of a `GET /domains` row, instead of `email_address`: your team's subdomain of the shared domain (the row with `shared: true`), which works like leaving `email_address` out, or one of your verified domains, where `username` names the address and `email_address`'s rules apply. |
 | `name` | 1–320 characters, so any address fits; the address when left out. |
@@ -162,6 +162,11 @@ server delivered to:
 Catch-all starts off, and is on for domains that already received mail
 before inboxes existed. On MillionSend Cloud it needs a paid plan. See
 [Which addresses receive](/concepts/receiving#which-addresses-receive).
+
+To give each customer, project or agent a name of its own, such as
+`ada@acme.example.com`, turn on
+[**Subdomains**](/concepts/domains#inboxes-on-subdomains) for `example.com`:
+any name directly under it then holds inboxes with nothing else to verify.
 
 Mail sent from an inbox's address follows the inbox's rules on every
 surface, `POST /emails`, the batch endpoint, the SMTP relay and MCP

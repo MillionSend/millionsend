@@ -10,6 +10,12 @@ export function isDomainOrSubdomain(name: string, domain: string): boolean {
   return name === domain || name.endsWith(`.${domain}`);
 }
 
+/** The name one label up (example.com for acme.example.com); null for a single label. */
+export function parentDomain(name: string): string | null {
+  const dot = name.indexOf(".");
+  return dot === -1 ? null : name.slice(dot + 1);
+}
+
 /** The last label of a hostname: its top-level domain. */
 export function topLevelLabel(hostname: string): string {
   return hostname.slice(hostname.lastIndexOf(".") + 1);

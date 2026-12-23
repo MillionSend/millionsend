@@ -13,6 +13,7 @@ import {
 import {
   associateDomainTenant,
   clearTrackingClock,
+  countSubdomainInboxes,
   createFixedWindowLimiter,
   createLimitRequest,
   DAY_MS,
@@ -24,6 +25,7 @@ import {
   getInstanceSettings,
   getWarmup,
   isIdentitySharedByOtherDomains,
+  isNameHeldByAnotherTeam,
   isOperatorTeam,
   isReservedSenderDomain,
   LIMIT_REQUEST_NOTE_MAX,
@@ -34,6 +36,7 @@ import {
   latestLimitRequest,
   linkTeam,
   liveInbox,
+  liveInboxesRefusal,
   movedWarmupVolume,
   newDomainLimitStatus,
   PLAN_DOMAIN_LIMIT,
@@ -41,6 +44,7 @@ import {
   planWarmupDays,
   resumeWarmup,
   setDomainReceiving,
+  subdomainsSwitchRefusal,
   turnOffWarmup,
   updateWarmupSettings,
   utcDay,
@@ -69,6 +73,7 @@ import {
   nodeDnsResolver,
   provisionDomainTenant,
   receivingDnsRecord,
+  receivingDnsRecords,
   type SesIdentityClient,
   verificationDbPatch,
 } from "@millionsend/ses";
@@ -205,13 +210,19 @@ function trackingCname(domain: {
 }
 
 /**
- * The Receiving MX row while the domain receives on an instance that takes
- * mail. Live-checked like the tracking CNAME, and like it never part of the
- * sending status.
+ * The domain's Receiving records, each with what its name answers right now.
+ * Like the tracking CNAME, never part of the sending status.
  */
-function receivingRecord(domain: { name: string; receivingEnabled: boolean }) {
-  const mxHost = receivingMxHost();
-  return mxHost && domain.receivingEnabled ? receivingDnsRecord(domain.name, mxHost) : null;
+function liveReceivingRecords(
+  domain: Parameters<typeof receivingDnsRecords>[0],
+  resolver: DnsResolver,
+) {
+  return Promise.all(
+    receivingDnsRecords(domain, receivingMxHost()).map(async (record) => ({
+      record,
+      live: await checkReceivingMx(record.name, record.value, resolver),
+    })),
+  );
 }
 
 async function requireDomain(db: Db, teamId: string, id: string) {
@@ -366,6 +377,11 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
         tlsMode: domain.tlsMode,
         receivingEnabled: domain.receivingEnabled,
         receivingCatchAll: domain.receivingCatchAll,
+        receivingSubdomains: domain.receivingSubdomains,
+        // The inboxes that hold the switch on, and stop with receiving.
+        subdomainInboxCount: domain.receivingSubdomains
+          ? await countSubdomainInboxes(ctx.db, domain)
+          : 0,
         // A stored true survives a downgrade; only turning it on needs the plan.
         catchAllAllowed: await catchAllAllowed(ctx.db, ctx.teamId),
         inboxCount: inboxes?.n ?? 0,
@@ -426,16 +442,16 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
           .from(schema.domains)
           .where(and(eq(schema.domains.teamId, ctx.teamId), eq(schema.domains.name, input.name)));
         if (existing) throw new TRPCError({ code: "CONFLICT", message: "domain already added" });
+        // Its own row, unverified at first, would stop the inboxes that work through the parent.
+        const held = await liveInboxesRefusal(ctx.db, { teamId: ctx.teamId, name: input.name });
+        if (held) throw new TRPCError({ code: "CONFLICT", message: held });
         if (isCloud) {
           // Every cloud tenant shares the SES account, so a domain another
           // team holds is taken in every served region: in the same region
           // adopting it would re-key their DKIM, and in another it would let
-          // a second team stand up the same sender elsewhere.
-          const [taken] = await ctx.db
-            .select({ id: schema.domains.id })
-            .from(schema.domains)
-            .where(eq(schema.domains.name, input.name));
-          if (taken) {
+          // a second team stand up the same sender elsewhere. So is a name
+          // another team's domain takes as its subdomain.
+          if (await isNameHeldByAnotherTeam(ctx.db, { teamId: ctx.teamId, name: input.name })) {
             throw new TRPCError({ code: "CONFLICT", message: "domain already registered" });
           }
           const plan = await fetchEffectivePlan(ctx.db, ctx.teamId);
@@ -536,13 +552,12 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
       // fallback the verify pass applies, so a refresh agrees with the check.
       const resolver = deps.dns ?? nodeDnsResolver;
       const tracking = trackingCname(domain);
-      const receiving = receivingRecord(domain);
-      const [verification, provider, dmarc, trackingLive, receivingLive] = await Promise.all([
+      const [verification, provider, dmarc, trackingLive, receiving] = await Promise.all([
         getDomainVerification(deps.clientForRegion(domain.region), { domain: domain.name }),
         detectProvider(deps.resolveNs, domain.name),
         lookupDmarc(domain.name, registrableDomain(domain.name), resolver),
         tracking ? checkDnsRecords([tracking], resolver).then(([status]) => status) : undefined,
-        receiving ? checkReceivingMx(domain.name, receiving.value, resolver) : undefined,
+        liveReceivingRecords(domain, resolver),
       ]);
       // A CNAME seen live opens the branded-host gate here too, or the row would
       // read verified while sends still ship untracked.
@@ -557,17 +572,13 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
             tracking,
             live: tracking && trackingLive ? [{ ...tracking, status: trackingLive }] : [],
           }),
-          ...(receiving && receivingLive
-            ? [
-                {
-                  group: "receiving" as const,
-                  ...receiving,
-                  status: null,
-                  live: receivingLive.status,
-                  ...(receivingLive.found ? { found: receivingLive.found } : {}),
-                },
-              ]
-            : []),
+          ...receiving.map(({ record, live }) => ({
+            group: "receiving" as const,
+            ...record,
+            status: null,
+            live: live.status,
+            ...(live.found ? { found: live.found } : {}),
+          })),
         ],
       };
     }),
@@ -610,13 +621,9 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
         liveDns.push({ ...cname, status: live ?? "missing" });
         trackingResolved = live === "found";
       }
-      // The Receiving MX never gates status either; its row badge reads the same check.
-      const receiving = receivingRecord(domain);
-      if (receiving) {
-        liveDns.push({
-          ...receiving,
-          ...(await checkReceivingMx(domain.name, receiving.value, resolver)),
-        });
+      // The Receiving MXs never gate status either; their row badges read the same check.
+      for (const { record, live } of await liveReceivingRecords(domain, resolver)) {
+        liveDns.push({ ...record, ...live });
       }
       const now = new Date();
       await ctx.db
@@ -692,6 +699,13 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
             });
           }
           const nextSubdomain = input.trackingSubdomain || null;
+          if (nextSubdomain && nextSubdomain !== domain.trackingSubdomain) {
+            const held = await liveInboxesRefusal(ctx.db, {
+              teamId: ctx.teamId,
+              name: `${nextSubdomain}.${domain.name}`,
+            });
+            if (held) throw new TRPCError({ code: "CONFLICT", message: held });
+          }
           set.trackingSubdomain = nextSubdomain;
           // Arm the 72h auto-unset clock when a subdomain is newly adopted or
           // changed; clear it when the subdomain is removed. Re-saving the same
@@ -903,6 +917,47 @@ export function createDomainsRouter(deps: DomainsSesDeps = defaultSesDeps) {
           });
         }
         return { receivingCatchAll: input.enabled };
+      }),
+
+    /** Inboxes at names directly under the domain, sending and receiving through its row. */
+    setSubdomains: adminProcedure
+      .input(z.object({ id: z.uuid(), enabled: z.boolean() }))
+      .mutation(async ({ ctx, input }) => {
+        if (!receivingEnabled()) {
+          throw new TRPCError({
+            code: "UNPROCESSABLE_CONTENT",
+            message: "This instance does not receive mail",
+          });
+        }
+        const domain = await requireDomain(ctx.db, ctx.teamId, input.id);
+        const refusal = await subdomainsSwitchRefusal(ctx.db, {
+          domain,
+          enabled: input.enabled,
+          receiving: domain.receivingEnabled,
+        });
+        if (refusal) {
+          throw refusal.reason === "live_inboxes"
+            ? new TRPCError({
+                code: "CONFLICT",
+                message: `${refusal.count} inboxes live on subdomains of this domain`,
+              })
+            : new TRPCError({
+                code: "PRECONDITION_FAILED",
+                message: "The domain must be verified and receiving first",
+              });
+        }
+        if (domain.receivingSubdomains !== input.enabled) {
+          await ctx.db
+            .update(schema.domains)
+            .set({ receivingSubdomains: input.enabled })
+            .where(and(eq(schema.domains.id, domain.id), eq(schema.domains.teamId, ctx.teamId)));
+          await recordAudit(ctx, {
+            action: input.enabled ? "domain.subdomains_enabled" : "domain.subdomains_disabled",
+            target: { type: "domain", id: domain.id },
+            metadata: { name: domain.name },
+          });
+        }
+        return { receivingSubdomains: input.enabled };
       }),
 
     delete: adminProcedure.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {

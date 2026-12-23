@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { normalizeHostname } from "@millionsend/core/org-domain";
 import {
   DNS_TIMEOUT_MS,
@@ -23,20 +24,37 @@ export function receivingDnsRecord(
 }
 
 /**
+ * Every record a receiving domain publishes, its own MX first; with
+ * receiving_subdomains on, one more at the wildcard, which answers for every
+ * name under the domain that has no record of its own.
+ */
+export function receivingDnsRecords(
+  domain: { name: string; receivingEnabled: boolean; receivingSubdomains: boolean },
+  mxHost: string | null | undefined,
+): ReturnType<typeof receivingDnsRecord>[] {
+  if (!mxHost || !domain.receivingEnabled) return [];
+  const names = [domain.name, ...(domain.receivingSubdomains ? [`*.${domain.name}`] : [])];
+  return names.map((name) => receivingDnsRecord(name, mxHost));
+}
+
+/**
  * Live check of the Receiving record. `found` only when RECEIVING_MX_HOST is
  * among the domain's lowest-preference MX hosts: senders try those first, so
  * a lower-numbered MX elsewhere means mail never reaches ours. The priority
  * value itself is advice, not a requirement. On `mismatch`, `found` lists
- * what the name publishes instead, one "priority host" per line.
+ * what the name publishes instead, one "priority host" per line. A wildcard
+ * is read through a random name under it: what senders to a new subdomain
+ * get, which asking for the literal "*" label would not show.
  */
 export async function checkReceivingMx(
   domainName: string,
   mxHost: string,
   resolver: DnsResolver,
 ): Promise<LiveDnsCheck> {
+  const host = domainName.replace(/^\*/, () => `ms-check-${randomBytes(6).toString("hex")}`);
   try {
     // A null MX ("0 .", RFC 7505) says the name takes no mail: it counts as none.
-    const rows = (await withTimeout(resolver.resolveMx(domainName), DNS_TIMEOUT_MS)).filter(
+    const rows = (await withTimeout(resolver.resolveMx(host), DNS_TIMEOUT_MS)).filter(
       (r) => normalizeHostname(r.exchange) !== "",
     );
     if (rows.length === 0) return { status: "missing" };
