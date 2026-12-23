@@ -132,7 +132,7 @@ export interface InboundJudgeBlockInput {
   /** Whose inbox: an agent's, or a person's. Absent reads as an agent's. */
   kind?: InboxKind | undefined;
   teamName: string;
-  /** The team's verified domains. */
+  /** The domain of the inbox that received it; never the team's other domains. */
   ownerDomains: string[];
   fromName: string;
   from: string;
