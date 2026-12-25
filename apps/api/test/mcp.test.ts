@@ -18,6 +18,7 @@ import {
   MX_ENVELOPE_HEADER,
   MX_INGEST_PATH,
   mcpResourceUrl,
+  sealReceivedExtracted,
   type TeamRole,
   utcDay,
   WAITS_PER_TEAM_PER_PROCESS,
@@ -1859,7 +1860,7 @@ describe("receiving tools", () => {
     const envelope = JSON.parse((listed.content as Array<{ text: string }>)[0]?.text ?? "{}") as {
       notice: string;
     };
-    expect(envelope.notice).toContain("received emails in full");
+    expect(envelope.notice).toContain("every part of received emails");
     expect(envelope.notice).toContain("fenced between BEGIN/END UNTRUSTED EMAIL CONTENT lines");
     expect(resultJson(listed)).toMatchObject({
       object: "list",
@@ -1934,6 +1935,46 @@ describe("receiving tools", () => {
     } finally {
       dispatched.mockRestore();
     }
+    await client.close();
+  });
+
+  it("hand out a long email in parts, and say when a text goes on", async () => {
+    const client = await connect(await mintToken({ scope: "receiving:read" }));
+    const call = async (name: string, args: Record<string, unknown>) =>
+      resultJson(await client.callTool({ name, arguments: args }));
+    const long = (subject: string, length: number) =>
+      deliver(
+        message({
+          to: "long@inbound.acme.dev",
+          subject,
+          id: `${subject}@elsewhere.test`,
+          text: Array.from({ length: length / 10 }, (_, i) => String(i).padStart(9, "x")).join(" "),
+        }),
+        ["long@inbound.acme.dev"],
+      );
+    const id = await long("long", 70_000);
+    const parts: string[] = [];
+    let offset: number | undefined = 0;
+    while (offset !== undefined) {
+      const part = await call("get_received_email", { id, offset });
+      parts.push(fenced(part.untrusted_text) ?? "");
+      offset = part.next_offset as number | undefined;
+      expect(part.extracted).toEqual({ kinds: [], truncated: offset !== undefined });
+    }
+    expect(parts.map((p) => p.length)).toEqual([32_000, 32_000, 5_999]);
+    expect(parts.join("")).toMatch(/^x{8}0 .* xxxxx6999$/);
+
+    expect(await call("wait_for_received_email", { to: "long@inbound.acme.dev" })).toMatchObject({
+      status: "received",
+      email: { id, extracted: { kinds: [], truncated: true }, next_offset: 32_000 },
+    });
+
+    // Longer than what is kept: the last part has nowhere to go on.
+    const longer = await long("longer", 210_000);
+    const last = await call("get_received_email", { id: longer, offset: 192_000 });
+    expect(fenced(last.untrusted_text)).toHaveLength(8_000);
+    expect(last.extracted).toEqual({ kinds: [], truncated: true });
+    expect(last).not.toHaveProperty("next_offset");
     await client.close();
   });
 
@@ -2168,6 +2209,42 @@ describe("receiving tools", () => {
       expect(fenced(thread.emails[0]?.untrusted_text)).toBe("Your verification code is 482913");
       expect(fenced(thread.emails[1]?.untrusted_text)).toBe("Thanks, confirmed.");
       expect(thread).not.toHaveProperty("has_more");
+      expect(thread.emails[0]).not.toHaveProperty("truncated");
+
+      // A text stored cut says so even where the thread's budget has room for all of it.
+      const [row] = await db
+        .select({ extracted: schema.receivedEmails.extracted })
+        .from(schema.receivedEmails)
+        .where(eq(schema.receivedEmails.id, received));
+      const setExtracted = (extracted: string | null) =>
+        db
+          .update(schema.receivedEmails)
+          .set({ extracted })
+          .where(eq(schema.receivedEmails.id, received));
+      await setExtracted(
+        await sealReceivedExtracted(
+          {
+            text: "a".repeat(200),
+            truncated: true,
+            quoted: "",
+            signature: "",
+            code: null,
+            link: null,
+            flags: ["truncated"],
+          },
+          apiDeps.keyring as EnvKeyring,
+          { teamId, rowId: received },
+        ),
+      );
+      const cut = resultJson(
+        await client.callTool({
+          name: "get_thread",
+          arguments: { inbox_id: inboxId, thread_id: threadId },
+        }),
+      ) as { emails: Array<Record<string, unknown>> };
+      expect(cut.emails[0]).toMatchObject({ truncated: true });
+      expect(cut.emails[1]).not.toHaveProperty("truncated");
+      await setExtracted(row?.extracted ?? null);
 
       const actions = (
         await db
