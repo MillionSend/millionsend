@@ -22,6 +22,7 @@ import {
 import type { InboxKind, InboxWarning, SenderTrust } from "../inboxes/types.js";
 import type { MonitorSettings } from "../monitor-settings.js";
 import { SCREEN_JUDGE_TIMEOUT_MS } from "../screening.js";
+import { routableAddress } from "../sender-address.js";
 import { utcDay } from "../utc-day.js";
 import {
   openReceivedRaw,
@@ -155,14 +156,15 @@ export async function judgeReceived(
   const raw = await openReceivedRaw(p.row, deps.keyring);
   if (!raw) return { verdict: null, record: record("body_purged", 0) };
   const parsed = await parseReceivedMetadata(raw);
-  const [team] = await db
-    .select({ name: schema.teams.name })
-    .from(schema.teams)
-    .where(eq(schema.teams.id, teamId));
-  const owned = await db
-    .select({ name: schema.domains.name })
-    .from(schema.domains)
-    .where(and(eq(schema.domains.teamId, teamId), eq(schema.domains.status, "verified")));
+  const i = schema.inboxes;
+  const [owner] = await db
+    .select({ teamName: schema.teams.name, address: i.emailAddress })
+    .from(i)
+    .innerJoin(schema.teams, eq(schema.teams.id, i.teamId))
+    .where(and(eq(i.id, p.inboxId), eq(i.teamId, teamId)));
+  // SECURITY: the inbox's own domain alone. A team may hold domains of unrelated
+  // customers, and none of their names may reach the judge's provider with another's mail.
+  const own = owner && routableAddress(owner.address);
   const media = await deps.readMedia?.(raw, parsed).catch((err: unknown) => {
     // The text alone still gets a verdict.
     console.warn(`received.screen: media of ${p.row.id} not read`, err);
@@ -172,8 +174,8 @@ export async function judgeReceived(
   const blockFor = (findings: MediaFindings | undefined) =>
     buildInboundJudgeBlock({
       kind: p.kind,
-      teamName: team?.name ?? "",
-      ownerDomains: owned.map((d) => d.name),
+      teamName: owner?.teamName ?? "",
+      ownerDomains: own ? [own.domain] : [],
       fromName: p.row.fromName,
       from: p.row.from,
       tier: p.tier,
