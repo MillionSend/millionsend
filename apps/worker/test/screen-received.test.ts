@@ -219,6 +219,24 @@ describe("received.screen", () => {
     expect(await db.select().from(schema.monitorSamples)).toEqual([]);
   });
 
+  it("tells the judge the inbox's own domain, never the team's other domains", async () => {
+    await db.insert(schema.domains).values({
+      teamId,
+      name: "other-client.example",
+      region: "us-east-1",
+      status: "verified",
+    });
+    const job = await pending("Hello, is my order on its way?");
+    const screen = vi.fn(async (_block: string) => verdict());
+    await run(fakeJudge(screen), job);
+    const [[block = ""] = []] = screen.mock.calls;
+    expect(block.split("\n").slice(0, 2)).toEqual([
+      'Inbox: agent inbox of team "screen-team"',
+      "Owner domains: in.screen.test",
+    ]);
+    expect(block).not.toContain("other-client.example");
+  });
+
   it("quarantines phishing, files spam, and delivers the rest clean or suspicious", async () => {
     const phish = await pending();
     await run(
