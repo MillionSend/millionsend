@@ -183,7 +183,7 @@ while it can't run, nothing is released (`screening_unavailable`). See
 | `list_inboxes` | `receiving:read` | List [inboxes](/concepts/inboxes), optionally one kind. |
 | `get_inbox` | `receiving:read` | Get an inbox by id or address. |
 | `list_threads` | `receiving:read` | List an inbox's threads by folder, label or read state. |
-| `get_thread` | `receiving:read` | Get a thread and its emails, oldest first, each with its sender's trust and fenced text; up to 48,000 characters, the newest emails whole and older ones cut to 2,000. `truncated: true` marks an email whose text goes on past what is shown. |
+| `get_thread` | `receiving:read` | Get a thread and its emails, oldest first, each with its sender's trust and fenced text; up to 48,000 characters, the newest emails whole (a received one up to 32,000) and older ones cut to 2,000. `truncated: true` marks an email whose text goes on past what is shown. |
 | `list_labels` | `receiving:read` | List an inbox's labels. |
 | `get_draft` | `receiving:read` | Get a draft with its status, approval reasons, attachment names and sizes, and fenced text. |
 | `list_quarantined_emails` | `receiving:manage` | List an inbox's quarantined emails with their reasons and scores, without content. |

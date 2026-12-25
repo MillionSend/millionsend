@@ -2427,6 +2427,64 @@ describe("receiving tools", () => {
       await client.close();
     });
 
+    it("keep the rest of a thread readable beside one very long received message", async () => {
+      const client = await connect(await mintToken());
+      const send = (id: string, text: string, replyTo?: string) =>
+        deliver(
+          message({ to: "signup@inbound.acme.dev", subject: "Report", id, text }).replace(
+            "MIME-Version",
+            `${replyTo ? `In-Reply-To: <${replyTo}>\r\nReferences: <${replyTo}>\r\n` : ""}MIME-Version`,
+          ),
+          ["signup@inbound.acme.dev"],
+        );
+      const first = await send(
+        "report1@elsewhere.test",
+        `Shall I send it?\n-- \n${"Acme Ltd. ".repeat(150)}`,
+      );
+      await send("report2@elsewhere.test", "word ".repeat(12_000), "report1@elsewhere.test");
+      const [row] = await db
+        .select({ threadId: schema.receivedEmailInboxes.threadId })
+        .from(schema.receivedEmailInboxes)
+        .where(eq(schema.receivedEmailInboxes.receivedEmailId, first));
+      const read = async (include_quoted: boolean) =>
+        (
+          resultJson(
+            await client.callTool({
+              name: "get_thread",
+              arguments: { inbox_id: inboxId, thread_id: row?.threadId, include_quoted },
+            }),
+          ) as { emails: { untrusted_text: string; truncated?: boolean }[] }
+        ).emails;
+      for (const include_quoted of [false, true]) {
+        const emails = await read(include_quoted);
+        expect(emails).toHaveLength(2);
+        expect(fenced(emails[0]?.untrusted_text)).toBe("Shall I send it?");
+        // Only its signature, which is never shown, was over a limit.
+        expect(emails[0]).not.toHaveProperty("truncated");
+        expect(fenced(emails[1]?.untrusted_text)).toHaveLength(32_000);
+        expect(emails[1]?.truncated).toBe(true);
+      }
+
+      // The oldest one long too, with its history asked for: the same share for its reply.
+      const long = await send(
+        "report3@elsewhere.test",
+        `${"word ".repeat(12_000)}\n\nOn Mon, Oct 12, 2026 at 9:00 AM Ana <ana@acme.dev> wrote:\n> Where is it?`,
+      );
+      const [alone] = await db
+        .select({ threadId: schema.receivedEmailInboxes.threadId })
+        .from(schema.receivedEmailInboxes)
+        .where(eq(schema.receivedEmailInboxes.receivedEmailId, long));
+      const quoted = resultJson(
+        await client.callTool({
+          name: "get_thread",
+          arguments: { inbox_id: inboxId, thread_id: alone?.threadId, include_quoted: true },
+        }),
+      ) as { emails: { untrusted_text: string; truncated?: boolean }[] };
+      expect(quoted.emails[0]?.truncated).toBe(true);
+      expect(fenced(quoted.emails[0]?.untrusted_text)).toContain("> Where is it?");
+      await client.close();
+    });
+
     it("creates agent inboxes only: a human one would come without the send rules", async () => {
       const client = await connect(await mintToken());
       const res = await client.callTool({

@@ -103,7 +103,7 @@ export interface ReceivedMetadata {
   hasDate: boolean;
   /** The headers automatedReason reads, present ones only, values on one line. */
   automatedHeaders: Record<string, string>;
-  /** At most READ_BODY_MAX_CHARS of each body part; bodyTruncated when either was longer. */
+  /** At most READ_BODY_MAX_CHARS of each body part; bodyTruncated when the one read (the HTML, else the text) was longer. */
   html: string | null;
   bodyTruncated: boolean;
   text: string | null;
@@ -375,7 +375,7 @@ export async function parseReceivedMetadata(raw: Buffer): Promise<ReceivedMetada
       hasDate: lines("date").length > 0,
       automatedHeaders,
       html: capped(html),
-      bodyTruncated: Math.max(html?.length ?? 0, text?.length ?? 0) > READ_BODY_MAX_CHARS,
+      bodyTruncated: ((html?.trim() ? html : text) ?? "").length > READ_BODY_MAX_CHARS,
       text: capped(text),
     };
   } catch {

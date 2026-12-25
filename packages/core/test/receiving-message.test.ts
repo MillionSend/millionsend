@@ -109,6 +109,16 @@ async function storedRow(raw: Buffer, overrides: Partial<ReceivedEmailRow> = {})
 }
 
 describe("parseReceivedMetadata", () => {
+  it("calls the body cut for the part that is read, not a longer plain-text one", async () => {
+    const long = "word ".repeat(500_000);
+    const parse = async (parts: SendMailOptions) =>
+      (await parseReceivedMetadata(await mime({ from: "a@sender.example", ...parts })))
+        .bodyTruncated;
+    expect(await parse({ html: "<p>hi</p>", text: long })).toBe(false);
+    expect(await parse({ html: `<p>${long}</p>`, text: "hi" })).toBe(true);
+    expect(await parse({ text: long })).toBe(true);
+  });
+
   it("reads bare addresses, the subject, the Message-ID and every attachment without its bytes", async () => {
     const metadata = await parseReceivedMetadata(await richMessage());
     expect(metadata).toMatchObject({

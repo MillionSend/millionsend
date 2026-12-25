@@ -88,6 +88,8 @@ export function htmlToModelText(html: string): {
   /** The reply part's http(s) links, as written. */
   anchors: ModelAnchor[];
   depthLimited: boolean;
+  /** The HTML ends in the quoted history, not in the reply. */
+  endsQuoted: boolean;
 } {
   const main: string[] = [];
   const quoted: string[] = [];
@@ -215,13 +217,16 @@ export function htmlToModelText(html: string): {
       sink().push(preDepth > 0 ? run : run.replace(/\s+/g, " "));
     },
   });
+  const endsQuoted = cut || quoteDepth > 0;
   while (stack.length > 0) finish(stack.pop() as Open);
-  return { text: tidy(main), quoted: tidy(quoted), anchors, depthLimited };
+  return { text: tidy(main), quoted: tidy(quoted), anchors, depthLimited, endsQuoted };
 }
 
 export interface ReceivedRead {
   /** What received_emails.extracted seals. */
   extracted: ReceivedExtracted;
+  /** `extracted.quoted` is not the whole quoted history. */
+  quotedTruncated: boolean;
   /** received_emails.hidden_text: counts and flags, never content. */
   hiddenText: ReceivedHiddenText;
   /** received_emails.extracted_kinds. */
@@ -254,7 +259,8 @@ function cap(value: string, max: number, flags: Set<string>): string {
 /**
  * Whether the reply text of a read sealed without `truncated` was cut. Its
  * flag also stood for a cut quote or signature, so a text short of the
- * 32,000 those reads kept counts as whole when one of these is at its cap.
+ * 32,000 those reads kept counts as whole when one of these is at its cap,
+ * or when a quote followed it for the body's own cut to fall in.
  */
 export function legacyTextTruncated(
   x: Pick<ReceivedExtracted, "text" | "quoted" | "signature" | "flags">,
@@ -263,7 +269,8 @@ export function legacyTextTruncated(
   const atCap = (part: string, max: number) => part.length >= max - 1;
   return (
     x.flags.includes("truncated") &&
-    (atCap(x.text, 32_000) || !(atCap(x.quoted, QUOTED_MAX) || atCap(x.signature, SIGNATURE_MAX)))
+    (atCap(x.text, 32_000) ||
+      !((x.text && x.quoted) || atCap(x.quoted, QUOTED_MAX) || atCap(x.signature, SIGNATURE_MAX)))
   );
 }
 
@@ -277,7 +284,7 @@ export function readReceived(p: {
   subject: string;
   html: string | null;
   text: string | null;
-  /** The parse cut the HTML or the text at READ_BODY_MAX_CHARS. */
+  /** The parse cut the body read here, the HTML or else the text, at READ_BODY_MAX_CHARS. */
   bodyTruncated?: boolean | undefined;
   /** The From address's domain: whether a sign-in link points at the sender. */
   fromDomain: string | null;
@@ -292,6 +299,7 @@ export function readReceived(p: {
   let previewChars = 0;
   let body = (p.text ?? "").slice(0, READ_BODY_MAX_CHARS);
   let htmlQuoted = "";
+  let htmlEndsQuoted = false;
   let anchors: ModelAnchor[] | null = null;
   let links: BodyLink[];
   let stripped: VisibleHtml | null = null;
@@ -306,6 +314,7 @@ export function readReceived(p: {
     if (read.depthLimited) flags.add("depth_limit");
     body = read.text;
     htmlQuoted = read.quoted;
+    htmlEndsQuoted = read.endsQuoted;
     anchors = read.anchors;
     if (p.text?.trim() && plainTextDiffers(p.text, `${read.text}\n${read.quoted}`)) {
       flags.add("alternative_mismatch");
@@ -317,6 +326,9 @@ export function readReceived(p: {
   const quoted = [parts.quoted, dropInvisible(dropControls(htmlQuoted), invisible)]
     .filter(Boolean)
     .join("\n\n");
+  // ponytail: an answer below a quote that long is missed; with nothing above
+  // the quote the reply may be there, so that counts as cut.
+  const replyCut = bodyCut && !(parts.reply && (htmlEndsQuoted || parts.endsQuoted));
   const text = cap(parts.reply, EXTRACTED_TEXT_MAX_CHARS, flags);
   const searched = cutText(text, SECRET_SEARCH_MAX);
   const subject = dropInvisible(p.subject);
@@ -337,13 +349,14 @@ export function readReceived(p: {
   return {
     extracted: {
       text,
-      truncated: bodyCut || text.length < parts.reply.length,
+      truncated: replyCut || text.length < parts.reply.length,
       quoted: quotedPart,
       signature,
       code: code.code,
       link: link.link,
       flags: sorted,
     },
+    quotedTruncated: bodyCut || quotedPart.length < quoted.length,
     hiddenText: {
       chars,
       preview_chars: previewChars,

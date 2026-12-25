@@ -392,6 +392,42 @@ describe("readReceived: caps, codes and links", () => {
     expect(r).toMatchObject({ text: "Short answer.", truncated: false, flags: ["truncated"] });
   });
 
+  it("calls the reply cut by the body limit only when the cut may have reached it", () => {
+    const long = "old text ".repeat(250_000);
+    const html = (value: string) =>
+      readReceived({ subject: "", html: value, text: null, fromDomain: null });
+    const reply = "<p>Thanks, all good.</p>";
+    const image = `<img src="data:image/png;base64,${"A".repeat(2_200_000)}">`;
+    for (const quote of [
+      `<div class="gmail_quote">${long}</div>`,
+      `<blockquote type="cite">Earlier.${image}</blockquote>`,
+      `<div id="divRplyFwdMsg">From: A</div><p>${long}</p>`,
+      `<p>On Mon, Oct 6, 2026 at 9:12 AM A &lt;a@x.example&gt; wrote:</p><p>${long}</p>`,
+    ]) {
+      const r = html(reply + quote);
+      expect(r.extracted).toMatchObject({ text: "Thanks, all good.", truncated: false });
+      expect(r.quotedTruncated).toBe(true);
+    }
+    const attribution = "On Mon, Oct 6, 2026 at 9:12 AM A <a@x.example> wrote:\n";
+    const quoted = "> old text\n".repeat(250_000);
+    expect(plain(`Thanks.\n\n${attribution}${quoted}`).truncated).toBe(false);
+    // The cut fell in the reply, or in a quote whose answer may come below it.
+    expect(html(`${reply}${image}<p>More.</p>`).extracted.truncated).toBe(true);
+    expect(html(`<div class="gmail_quote">${long}</div>${reply}`).extracted.truncated).toBe(true);
+    expect(plain(`${attribution}${quoted}\nThanks.`).truncated).toBe(true);
+  });
+
+  it("tells a cut quote from a cut signature", () => {
+    const signed = readReceived({
+      subject: "",
+      html: null,
+      text: `Short answer.\n-- \n${"Acme ".repeat(300)}`,
+      fromDomain: null,
+    });
+    expect(signed.extracted).toMatchObject({ truncated: false, flags: ["truncated"] });
+    expect(signed.quotedTruncated).toBe(false);
+  });
+
   it("tells whether a read sealed before `truncated` existed was cut", () => {
     const cut = (x: { text?: number; quoted?: number; signature?: number; flags?: string[] }) =>
       legacyTextTruncated({
@@ -406,6 +442,9 @@ describe("readReceived: caps, codes and links", () => {
     expect(cut({})).toBe(true);
     expect(cut({ quoted: 15_999 })).toBe(false);
     expect(cut({ signature: 1_000 })).toBe(false);
+    // A short quote below the reply: the body's own cut fell in it.
+    expect(cut({ quoted: 20 })).toBe(false);
+    expect(cut({ text: 0, quoted: 20 })).toBe(true);
     // Exactly as long as the cap, and whole.
     expect(cut({ text: 32_000, flags: ["zero_width"] })).toBe(false);
   });

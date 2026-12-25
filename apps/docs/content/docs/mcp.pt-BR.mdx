@@ -194,7 +194,7 @@ análise não pode rodar, nada é liberado (`screening_unavailable`). Veja
 | `list_inboxes` | `receiving:read` | Lista as [caixas de entrada](/pt-BR/concepts/inboxes), opcionalmente de um tipo. |
 | `get_inbox` | `receiving:read` | Busca uma caixa pelo id ou pelo endereço. |
 | `list_threads` | `receiving:read` | Lista as conversas de uma caixa por pasta, etiqueta ou se estão lidas. |
-| `get_thread` | `receiving:read` | Busca uma conversa e os e-mails dela, do mais antigo para o mais novo, cada um com a confiança no remetente e o texto delimitado; até 48.000 caracteres, os e-mails mais novos inteiros e os mais antigos cortados em 2.000. `truncated: true` marca um e-mail cujo texto continua além do que aparece. |
+| `get_thread` | `receiving:read` | Busca uma conversa e os e-mails dela, do mais antigo para o mais novo, cada um com a confiança no remetente e o texto delimitado; até 48.000 caracteres, os e-mails mais novos inteiros (um recebido, até 32.000) e os mais antigos cortados em 2.000. `truncated: true` marca um e-mail cujo texto continua além do que aparece. |
 | `list_labels` | `receiving:read` | Lista as etiquetas de uma caixa. |
 | `get_draft` | `receiving:read` | Busca um rascunho com o status, os motivos de aprovação, o nome e o tamanho dos anexos e o texto delimitado. |
 | `list_quarantined_emails` | `receiving:manage` | Lista os e-mails em quarentena de uma caixa com os motivos e as notas, sem o conteúdo. |
