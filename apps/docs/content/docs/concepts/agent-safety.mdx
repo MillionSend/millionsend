@@ -295,9 +295,13 @@ What the agent reads:
 - **`extracted_text`**, on received-email and thread-email reads: the reply
   part, with quoted history and signatures set apart, as plain text with
   light markdown (`# ` headings, `- ` list items, `> ` quotes, links as
-  `[text](url)`), up to 32,000 characters. Quotes are recognized in English,
+  `[text](url)`), up to 200,000 characters. Quotes are recognized in English,
   Portuguese, Spanish, French and German, and in the HTML of Gmail, Outlook,
   Apple Mail, Thunderbird, Yahoo and Proton.
+- **`extracted.truncated: true`**, beside it, when the reply was longer than
+  that and `extracted_text` holds only its start: the email itself did not
+  arrive cut off. Email received while the limit was 32,000 characters keeps
+  the text it was stored with, and says so here too.
 - **`text`** without invisible characters, line breaks kept.
 - **`screening.hidden_text_removed: true`** when hidden text beyond a preview
   line, or invisible characters, were removed.
@@ -331,7 +335,8 @@ MillionSend extracts them so the agent never parses HTML:
   privacy and help links are skipped. Links are never fetched, by
   MillionSend or anything else: a scanner that follows a single-use sign-in
   link spends it.
-- Only the subject and the reply part count, never quoted or hidden text.
+- Only the subject and the first 32,000 characters of the reply part count,
+  never quoted or hidden text.
 
 They are served by `extracted` on
 [`GET /emails/receiving/{id}`](/concepts/receiving#get-one),

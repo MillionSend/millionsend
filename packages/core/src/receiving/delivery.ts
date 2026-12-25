@@ -159,7 +159,7 @@ function eventEmail(
   return inboundThreadEmailWire(row, membership, {
     html: null,
     text: null,
-    extractedText: null,
+    extracted: null,
     attachments: attachments.map((a) => ({ id: a.id, filename: a.filename, size: a.size })),
   });
 }

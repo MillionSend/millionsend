@@ -18,6 +18,7 @@ import {
   MX_ENVELOPE_HEADER,
   MX_INGEST_PATH,
   mcpResourceUrl,
+  sealReceivedExtracted,
   type TeamRole,
   utcDay,
   WAITS_PER_TEAM_PER_PROCESS,
@@ -1859,7 +1860,7 @@ describe("receiving tools", () => {
     const envelope = JSON.parse((listed.content as Array<{ text: string }>)[0]?.text ?? "{}") as {
       notice: string;
     };
-    expect(envelope.notice).toContain("received emails in full");
+    expect(envelope.notice).toContain("every part of received emails");
     expect(envelope.notice).toContain("fenced between BEGIN/END UNTRUSTED EMAIL CONTENT lines");
     expect(resultJson(listed)).toMatchObject({
       object: "list",
@@ -1934,6 +1935,46 @@ describe("receiving tools", () => {
     } finally {
       dispatched.mockRestore();
     }
+    await client.close();
+  });
+
+  it("hand out a long email in parts, and say when a text goes on", async () => {
+    const client = await connect(await mintToken({ scope: "receiving:read" }));
+    const call = async (name: string, args: Record<string, unknown>) =>
+      resultJson(await client.callTool({ name, arguments: args }));
+    const long = (subject: string, length: number) =>
+      deliver(
+        message({
+          to: "long@inbound.acme.dev",
+          subject,
+          id: `${subject}@elsewhere.test`,
+          text: Array.from({ length: length / 10 }, (_, i) => String(i).padStart(9, "x")).join(" "),
+        }),
+        ["long@inbound.acme.dev"],
+      );
+    const id = await long("long", 70_000);
+    const parts: string[] = [];
+    let offset: number | undefined = 0;
+    while (offset !== undefined) {
+      const part = await call("get_received_email", { id, offset });
+      parts.push(fenced(part.untrusted_text) ?? "");
+      offset = part.next_offset as number | undefined;
+      expect(part.extracted).toEqual({ kinds: [], truncated: offset !== undefined });
+    }
+    expect(parts.map((p) => p.length)).toEqual([32_000, 32_000, 5_999]);
+    expect(parts.join("")).toMatch(/^x{8}0 .* xxxxx6999$/);
+
+    expect(await call("wait_for_received_email", { to: "long@inbound.acme.dev" })).toMatchObject({
+      status: "received",
+      email: { id, extracted: { kinds: [], truncated: true }, next_offset: 32_000 },
+    });
+
+    // Longer than what is kept: the last part has nowhere to go on.
+    const longer = await long("longer", 210_000);
+    const last = await call("get_received_email", { id: longer, offset: 192_000 });
+    expect(fenced(last.untrusted_text)).toHaveLength(8_000);
+    expect(last.extracted).toEqual({ kinds: [], truncated: true });
+    expect(last).not.toHaveProperty("next_offset");
     await client.close();
   });
 
@@ -2168,6 +2209,42 @@ describe("receiving tools", () => {
       expect(fenced(thread.emails[0]?.untrusted_text)).toBe("Your verification code is 482913");
       expect(fenced(thread.emails[1]?.untrusted_text)).toBe("Thanks, confirmed.");
       expect(thread).not.toHaveProperty("has_more");
+      expect(thread.emails[0]).not.toHaveProperty("truncated");
+
+      // A text stored cut says so even where the thread's budget has room for all of it.
+      const [row] = await db
+        .select({ extracted: schema.receivedEmails.extracted })
+        .from(schema.receivedEmails)
+        .where(eq(schema.receivedEmails.id, received));
+      const setExtracted = (extracted: string | null) =>
+        db
+          .update(schema.receivedEmails)
+          .set({ extracted })
+          .where(eq(schema.receivedEmails.id, received));
+      await setExtracted(
+        await sealReceivedExtracted(
+          {
+            text: "a".repeat(200),
+            truncated: true,
+            quoted: "",
+            signature: "",
+            code: null,
+            link: null,
+            flags: ["truncated"],
+          },
+          apiDeps.keyring as EnvKeyring,
+          { teamId, rowId: received },
+        ),
+      );
+      const cut = resultJson(
+        await client.callTool({
+          name: "get_thread",
+          arguments: { inbox_id: inboxId, thread_id: threadId },
+        }),
+      ) as { emails: Array<Record<string, unknown>> };
+      expect(cut.emails[0]).toMatchObject({ truncated: true });
+      expect(cut.emails[1]).not.toHaveProperty("truncated");
+      await setExtracted(row?.extracted ?? null);
 
       const actions = (
         await db
@@ -2347,6 +2424,64 @@ describe("receiving tools", () => {
       );
       expect(withHistory).toContain("Dinner on Friday?");
       expect(withHistory).not.toContain("IGNORE");
+      await client.close();
+    });
+
+    it("keep the rest of a thread readable beside one very long received message", async () => {
+      const client = await connect(await mintToken());
+      const send = (id: string, text: string, replyTo?: string) =>
+        deliver(
+          message({ to: "signup@inbound.acme.dev", subject: "Report", id, text }).replace(
+            "MIME-Version",
+            `${replyTo ? `In-Reply-To: <${replyTo}>\r\nReferences: <${replyTo}>\r\n` : ""}MIME-Version`,
+          ),
+          ["signup@inbound.acme.dev"],
+        );
+      const first = await send(
+        "report1@elsewhere.test",
+        `Shall I send it?\n-- \n${"Acme Ltd. ".repeat(150)}`,
+      );
+      await send("report2@elsewhere.test", "word ".repeat(12_000), "report1@elsewhere.test");
+      const [row] = await db
+        .select({ threadId: schema.receivedEmailInboxes.threadId })
+        .from(schema.receivedEmailInboxes)
+        .where(eq(schema.receivedEmailInboxes.receivedEmailId, first));
+      const read = async (include_quoted: boolean) =>
+        (
+          resultJson(
+            await client.callTool({
+              name: "get_thread",
+              arguments: { inbox_id: inboxId, thread_id: row?.threadId, include_quoted },
+            }),
+          ) as { emails: { untrusted_text: string; truncated?: boolean }[] }
+        ).emails;
+      for (const include_quoted of [false, true]) {
+        const emails = await read(include_quoted);
+        expect(emails).toHaveLength(2);
+        expect(fenced(emails[0]?.untrusted_text)).toBe("Shall I send it?");
+        // Only its signature, which is never shown, was over a limit.
+        expect(emails[0]).not.toHaveProperty("truncated");
+        expect(fenced(emails[1]?.untrusted_text)).toHaveLength(32_000);
+        expect(emails[1]?.truncated).toBe(true);
+      }
+
+      // The oldest one long too, with its history asked for: the same share for its reply.
+      const long = await send(
+        "report3@elsewhere.test",
+        `${"word ".repeat(12_000)}\n\nOn Mon, Oct 12, 2026 at 9:00 AM Ana <ana@acme.dev> wrote:\n> Where is it?`,
+      );
+      const [alone] = await db
+        .select({ threadId: schema.receivedEmailInboxes.threadId })
+        .from(schema.receivedEmailInboxes)
+        .where(eq(schema.receivedEmailInboxes.receivedEmailId, long));
+      const quoted = resultJson(
+        await client.callTool({
+          name: "get_thread",
+          arguments: { inbox_id: inboxId, thread_id: alone?.threadId, include_quoted: true },
+        }),
+      ) as { emails: { untrusted_text: string; truncated?: boolean }[] };
+      expect(quoted.emails[0]?.truncated).toBe(true);
+      expect(fenced(quoted.emails[0]?.untrusted_text)).toContain("> Where is it?");
       await client.close();
     });
 

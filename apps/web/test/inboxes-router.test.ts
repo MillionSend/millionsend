@@ -1384,7 +1384,7 @@ describe("thread rows", () => {
     ) => {
       const id = await received(acme, { catchAll: false, extractedKinds: kinds });
       const extracted = await sealReceivedExtracted(
-        { text, quoted: "", signature: "", code: null, link: null, flags: [] },
+        { text, truncated: false, quoted: "", signature: "", code: null, link: null, flags: [] },
         getKeyring(),
         { teamId: acme, rowId: id },
       );
@@ -1421,15 +1421,18 @@ describe("thread rows", () => {
     });
     const code = await thread();
     await message(code, "Your code is 482913", minutesAgo(5), {}, ["code"]);
+    const long = await thread();
+    await message(long, "word ".repeat(40_000), minutesAgo(3));
     core.listThreads.mockResolvedValue({
       data: [
         { id: plain, labels: [] },
         { id: code, labels: [] },
+        { id: long, labels: [] },
       ],
       hasMore: false,
     });
 
-    const [first, second] = (await caller(acme).inboxes.threads.list({ inboxId })).items;
+    const [first, second, third] = (await caller(acme).inboxes.threads.list({ inboxId })).items;
     expect(first).toMatchObject({
       snippet: "Oi, comprei na sexta e o rastreio parou.",
       suspicious: true,
@@ -1438,9 +1441,10 @@ describe("thread rows", () => {
       quarantined: 1,
     });
     expect(second).toMatchObject({ snippet: null, suspicious: false, phishing_score: null });
+    expect(third?.snippet).toBe("word ".repeat(32));
     // A support view reads rows as their envelope: no message text at all.
     const viewed = (await caller(acme, "viewer", view()).inboxes.threads.list({ inboxId })).items;
-    expect(viewed.map((row) => row.snippet)).toEqual([null, null]);
+    expect(viewed.map((row) => row.snippet)).toEqual([null, null, null]);
   });
 });
 

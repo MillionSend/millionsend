@@ -425,7 +425,8 @@ a download link for the original message:
     "code": null,
     "link": null,
     "link_domain_matches_sender": null,
-    "ambiguous": false
+    "ambiguous": false,
+    "truncated": false
   }
 }
 ```
@@ -452,7 +453,10 @@ a download link for the original message:
   none, MillionSend makes one up as `<id@received.invalid>`.
 - `extracted_text` is the reply part of the message, cleaned of text a person
   can't see, with quoted history and signatures set apart (see
-  [Agent safety](/concepts/agent-safety#hidden-text-and-extracted_text)).
+  [Agent safety](/concepts/agent-safety#hidden-text-and-extracted_text)), up
+  to 200,000 characters. `extracted.truncated` is `true` when the reply was
+  longer and only its start is there; `html`, `text` and `raw` still have
+  all of it.
 - `extracted` carries the message's verification `code` or sign-in `link`
   (with `link_domain_matches_sender`), or `ambiguous: true` when two are
   equally likely. They are never served from held mail or from a sender that

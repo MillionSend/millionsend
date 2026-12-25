@@ -1,5 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import {
+  EXTRACTED_TEXT_MAX_CHARS,
   INBOX_ALLOWLIST_MAX,
   INBOX_FLAG_ACTIONS,
   INBOX_FORWARD_TO_MAX,
@@ -15,7 +16,12 @@ import {
   type ThreadFolder,
 } from "@millionsend/core";
 import { INBOX_NAME_MAX } from "@millionsend/core/inbox-username";
-import { AFTER_CURSOR_DESCRIPTION, BEFORE_CURSOR_DESCRIPTION, warningSchema } from "../schemas.js";
+import {
+  AFTER_CURSOR_DESCRIPTION,
+  BEFORE_CURSOR_DESCRIPTION,
+  extractedTruncatedSchema,
+  warningSchema,
+} from "../schemas.js";
 
 /**
  * Resend's Inboxes beta (/inboxes/**), plus MillionSend's extension keys.
@@ -398,7 +404,12 @@ export const threadEmailSchema = z
       extracted_text: z
         .string()
         .nullable()
-        .describe("MillionSend extension: hidden text, quotes and signature removed"),
+        .describe(
+          `MillionSend extension: hidden text, quotes and signature removed, up to ${EXTRACTED_TEXT_MAX_CHARS.toLocaleString("en-US")} characters`,
+        ),
+      extracted: z
+        .object({ truncated: extractedTruncatedSchema })
+        .describe("MillionSend extension: whether extracted_text was cut"),
       screening: screeningSchema,
       spam_verdict: z.enum(["pass", "gray", "fail"]).nullable(),
       virus_verdict: z

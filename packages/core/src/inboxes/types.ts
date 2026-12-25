@@ -194,6 +194,8 @@ export interface InboundThreadEmailWire extends ThreadEmailFields {
   direction: "inbound";
   /** The sanitized read: hidden text stripped, quotes and signature cut. */
   extracted_text: string | null;
+  /** truncated: extracted_text is not the whole reply. */
+  extracted: { truncated: boolean };
   screening: ScreeningWire;
   spam_verdict: SpamVerdict | null;
   virus_verdict: VirusVerdict | null;

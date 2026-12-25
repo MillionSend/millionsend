@@ -318,9 +318,13 @@ O que o agente lê:
   conversas: a parte da resposta, com o histórico citado e as assinaturas
   separados, como texto simples com um pouco de markdown (títulos com `# `,
   itens com `- `, citações com `> `, links como `[texto](url)`), com até
-  32.000 caracteres. As citações são reconhecidas em inglês, português,
+  200.000 caracteres. As citações são reconhecidas em inglês, português,
   espanhol, francês e alemão, e no HTML do Gmail, do Outlook, do Apple Mail,
   do Thunderbird, do Yahoo e do Proton.
+- **`extracted.truncated: true`**, ao lado dele, quando a resposta passava
+  disso e o `extracted_text` traz só o começo: o e-mail em si não chegou
+  cortado. E-mails recebidos quando o limite era de 32.000 caracteres ficam
+  com o texto guardado na época, e o campo avisa neles também.
 - **`text`** sem caracteres invisíveis, com as quebras de linha mantidas.
 - **`screening.hidden_text_removed: true`** quando saiu texto oculto além de
   uma linha de prévia, ou caracteres invisíveis.
@@ -356,8 +360,8 @@ HTML:
   descadastro, privacidade e ajuda ficam de fora. Os links nunca são
   acessados, nem pelo MillionSend nem por mais ninguém: um scanner que abre
   um link de acesso de uso único o gasta.
-- Só contam o assunto e a parte da resposta, nunca o texto citado ou o
-  oculto.
+- Só contam o assunto e os primeiros 32.000 caracteres da parte da resposta,
+  nunca o texto citado ou o oculto.
 
 Eles saem pelo `extracted` do
 [`GET /emails/receiving/{id}`](/pt-BR/concepts/receiving#ler-um), pelo

@@ -404,7 +404,8 @@ Um e-mail de conversa tem os campos do Resend: `direction`, `from`, `to`,
 `attachments`, `read` e `received_at`. O e-mail recebido traz também
 `extracted_text` (a resposta, sem texto oculto; veja
 [Segurança de agentes](/pt-BR/concepts/agent-safety#texto-oculto-e-extracted_text)),
-`screening`, `spam_verdict` e `virus_verdict`. O e-mail que a caixa enviou
+`extracted.truncated` (`true` quando esse texto é só o começo de uma resposta
+maior), `screening`, `spam_verdict` e `virus_verdict`. O e-mail que a caixa enviou
 traz `status`, o último evento de entrega, como no `GET /emails/{id}`. O
 `text` vem sem caracteres invisíveis, e o `html` exatamente como chegou.
 

@@ -7,6 +7,7 @@ import {
   CONTACT_PROPERTY_VALUE_MAX_LENGTH,
   customHeaderIssues,
   DAY_MS,
+  EXTRACTED_TEXT_MAX_CHARS,
   formatMailbox,
   hasHeaderControlChar,
   INBOX_WARNINGS,
@@ -503,6 +504,12 @@ export const warningSchema = z
     "Why a people's inbox delivered this flagged message with a warning instead of holding it: phishing, credential_lure (asks for a password, code or card on a page the sender doesn't own), image_lure (an image shows a login or payment form), payment_request, hidden_text, scam or malware. Null otherwise",
   );
 
+export const extractedTruncatedSchema = z
+  .boolean()
+  .describe(
+    "true when extracted_text is not the whole reply: the email was longer than what is kept of it. The original message keeps everything",
+  );
+
 export const getReceivedEmailResponseSchema = receivedEmailListItemSchema
   .extend({
     ...receivedExtensionFields,
@@ -533,7 +540,7 @@ export const getReceivedEmailResponseSchema = receivedEmailListItemSchema
       .string()
       .nullable()
       .describe(
-        "MillionSend extension: what a person sees of the reply, as text with light markdown: hidden text, invisible characters, quoted history and signature taken out. null once the content retention removed it",
+        `MillionSend extension: what a person sees of the reply, as text with light markdown: hidden text, invisible characters, quoted history and signature taken out, up to ${EXTRACTED_TEXT_MAX_CHARS.toLocaleString("en-US")} characters (extracted.truncated says it was cut). null once the content retention removed it`,
       ),
     extracted: z
       .object({
@@ -542,6 +549,7 @@ export const getReceivedEmailResponseSchema = receivedEmailListItemSchema
         link: z.string().nullable(),
         link_domain_matches_sender: z.boolean().nullable(),
         ambiguous: z.boolean(),
+        truncated: extractedTruncatedSchema,
       })
       .describe(
         "MillionSend extension: the verification code or sign-in link, served only from delivered mail of a sender that did not fail authentication, in an inbox that extracts codes. Links are never fetched.",

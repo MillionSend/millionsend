@@ -230,7 +230,8 @@ async function openingLines(db: Db, teamId: string, ids: string[]): Promise<Map<
         snippetSlot(async () => {
           try {
             const text = (await openReceivedExtracted(row, getKeyring()))?.text ?? "";
-            const line = visibleLine(text, SNIPPET_CHARS);
+            // The start is plenty for one line; the text may run to 200,000 characters.
+            const line = visibleLine(text.slice(0, 20 * SNIPPET_CHARS), SNIPPET_CHARS);
             if (line) lines.set(row.id, line);
           } catch {
             // Undecryptable (corrupt ciphertext, unknown key version): the row lists without one.

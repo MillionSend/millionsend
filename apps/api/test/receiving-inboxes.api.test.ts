@@ -4,11 +4,14 @@ import {
   type DeliverEnvelope,
   deriveInboxKeys,
   EnvKeyring,
+  EXTRACTED_TEXT_MAX_CHARS,
   encodeEnvelopeHeader,
   generateApiKey,
   MX_DELIVER_PATH,
   MX_ENVELOPE_HEADER,
   MX_INGEST_PATH,
+  type ReceivedExtracted,
+  sealReceivedExtracted,
   WAITS_PER_TEAM_PER_PROCESS,
 } from "@millionsend/core";
 import type { Db } from "@millionsend/db";
@@ -322,6 +325,7 @@ describe("GET /emails/receiving/{id} with inboxes", () => {
         link: null,
         link_domain_matches_sender: null,
         ambiguous: false,
+        truncated: false,
       },
     });
     // D23: text loses its invisible characters; html stays as sent.
@@ -367,6 +371,65 @@ describe("GET /emails/receiving/{id} with inboxes", () => {
       .where(eq(schema.receivedEmailInboxes.receivedEmailId, id));
     const judgedKey = await addKey({ inboxId: judged });
     expect((await get(judgedKey, `/emails/receiving/${id}`)).status).toBe(404);
+  });
+});
+
+describe("a very long email", () => {
+  /** The email as its own read and as its thread's list give it. */
+  const reads = async (id: string) => {
+    const email = await json<Record<string, unknown>>(await get(botKey, `/emails/receiving/${id}`));
+    const thread = await json<List>(
+      await get(botKey, `/inboxes/${bot}/threads/${email.thread_id}/emails`),
+    );
+    return [email, thread.data[0] as Record<string, unknown>];
+  };
+
+  it("is read whole up to the cap, and says so past it", async () => {
+    const text = "word ".repeat(30_000).trim();
+    const whole = await deliver(message("bot@in.acme.test", { subject: "Long", text }), [
+      "bot@in.acme.test",
+    ]);
+    for (const read of await reads(whole)) {
+      expect(read.extracted_text).toBe(text);
+      expect(read.extracted).toMatchObject({ truncated: false });
+    }
+    const longer = await deliver(
+      message("bot@in.acme.test", { subject: "Longer", text: "word ".repeat(50_000) }),
+      ["bot@in.acme.test"],
+    );
+    for (const read of await reads(longer)) {
+      expect(read.extracted_text).toHaveLength(EXTRACTED_TEXT_MAX_CHARS);
+      expect(read.extracted).toMatchObject({ truncated: true });
+    }
+    // Lists carry the kinds only, no text and nothing about it.
+    const list = await json<List>(await get(botKey, "/emails/receiving"));
+    const item = list.data.find((d) => d.id === longer);
+    expect(item?.extracted).toEqual({ kinds: [] });
+    expect(item).not.toHaveProperty("extracted_text");
+  });
+
+  it("says so for mail stored before the read kept `truncated`", async () => {
+    const id = await deliver(message("bot@in.acme.test", { subject: "Stored before" }), [
+      "bot@in.acme.test",
+    ]);
+    const stored = { signature: "", code: null, link: null, flags: ["truncated"] };
+    for (const [read, truncated] of [
+      [{ ...stored, text: "a".repeat(32_000), quoted: "" }, true],
+      [{ ...stored, text: "Short answer.", quoted: "q".repeat(16_000) }, false],
+    ] as const) {
+      const extracted = await sealReceivedExtracted(read as unknown as ReceivedExtracted, keyring, {
+        teamId: team,
+        rowId: id,
+      });
+      await db
+        .update(schema.receivedEmails)
+        .set({ extracted })
+        .where(eq(schema.receivedEmails.id, id));
+      for (const shown of await reads(id)) {
+        expect(shown.extracted_text).toBe(read.text);
+        expect(shown.extracted).toMatchObject({ truncated });
+      }
+    }
   });
 });
 

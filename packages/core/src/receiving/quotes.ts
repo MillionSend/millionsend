@@ -49,6 +49,8 @@ export interface TextQuotes {
   reply: string;
   quoted: string;
   signature: string;
+  /** The text ends in the quoted history, not in the reply. */
+  endsQuoted: boolean;
 }
 
 /** Where the quoted history starts in `lines`, or lines.length when there is none. */
@@ -92,6 +94,7 @@ export function splitTextQuotes(text: string): TextQuotes {
   const cut = quoteStart(lines);
   let replyLines = lines.slice(0, cut);
   let quoted = lines.slice(cut).join("\n").trim();
+  let endsQuoted = cut < lines.length;
   // Bottom-posting: nothing above the quote, the answer below its ">" block.
   if (cut < lines.length && replyLines.every((l) => !l.trim())) {
     let end = cut + 1;
@@ -101,6 +104,7 @@ export function splitTextQuotes(text: string): TextQuotes {
     if (end < lines.length) {
       quoted = lines.slice(cut, end).join("\n").trim();
       replyLines = lines.slice(end);
+      endsQuoted = false;
     }
   }
   let signature = "";
@@ -118,5 +122,5 @@ export function splitTextQuotes(text: string): TextQuotes {
       replyLines = replyLines.slice(0, last);
     }
   }
-  return { reply: replyLines.join("\n").trim(), quoted, signature };
+  return { reply: replyLines.join("\n").trim(), quoted, signature, endsQuoted };
 }

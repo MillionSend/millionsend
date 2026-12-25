@@ -1,5 +1,6 @@
 import type { schema } from "@millionsend/db";
 import type { ReceivedHiddenText } from "@millionsend/db/schema";
+import type { ReceivedExtracted } from "../receiving/message.js";
 import { formatMailbox } from "../sender-address.js";
 import type {
   DraftListItemWire,
@@ -185,6 +186,10 @@ export interface MessageContent {
   attachments: ThreadEmailAttachmentWire[];
 }
 
+export interface InboundContent extends MessageContent {
+  extracted: Pick<ReceivedExtracted, "text" | "truncated"> | null;
+}
+
 export function inboundThreadEmailWire(
   row: Pick<
     ReceivedRow,
@@ -203,7 +208,7 @@ export function inboundThreadEmailWire(
     | "virusVerdict"
   >,
   membership: Parameters<typeof screeningWire>[0] & Pick<MembershipRow, "readAt">,
-  content: MessageContent & { extractedText: string | null },
+  content: InboundContent,
 ): InboundThreadEmailWire {
   return {
     id: row.id,
@@ -220,7 +225,8 @@ export function inboundThreadEmailWire(
     attachments: content.attachments,
     read: membership.readAt !== null,
     received_at: row.createdAt.toISOString(),
-    extracted_text: content.extractedText,
+    extracted_text: content.extracted?.text ?? null,
+    extracted: { truncated: content.extracted?.truncated ?? false },
     screening: screeningWire(membership, row.hiddenText),
     spam_verdict: row.spamVerdict,
     virus_verdict: row.virusVerdict,

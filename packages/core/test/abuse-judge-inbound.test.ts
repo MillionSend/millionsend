@@ -66,6 +66,13 @@ describe("buildInboundJudgeBlock", () => {
     expect(block).not.toContain("(local address)");
   });
 
+  it("shows no more of a very long message than of a long one", () => {
+    const block = (length: number) =>
+      buildInboundJudgeBlock({ ...base, html: null, text: "word ".repeat(length / 5) }).length;
+    // The count of characters left out may take one more digit.
+    expect(block(200_000) - block(30_000)).toBeLessThanOrEqual(1);
+  });
+
   it("counts no template padding as hidden characters", () => {
     const block = buildInboundJudgeBlock({
       ...base,
