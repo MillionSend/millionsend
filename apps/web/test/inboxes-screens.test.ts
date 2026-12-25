@@ -1213,6 +1213,7 @@ describe("a message in the thread pane", () => {
     read: true,
     received_at: new Date().toISOString(),
     extracted_text: null,
+    extracted: { truncated: false },
     screening,
     spam_verdict: null,
     virus_verdict: null,

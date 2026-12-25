@@ -214,12 +214,13 @@ describe("wire serializers", () => {
   it("ThreadEmail, both directions, and SentEmail", () => {
     const inbound = inboundThreadEmailWire(received, membership, {
       ...content,
-      extractedText: "hi",
+      extracted: { text: "hi", truncated: true },
     });
     expect(keys(inbound)).toEqual(
       [
         ...RESEND.threadEmail,
         "extracted_text",
+        "extracted",
         "screening",
         "spam_verdict",
         "virus_verdict",
@@ -228,8 +229,13 @@ describe("wire serializers", () => {
     expect(inbound).toMatchObject({
       from: "Ana Souza <ana@sender.example>",
       read: false,
+      extracted_text: "hi",
+      extracted: { truncated: true },
       screening: { verdict: "clean", quarantine_reason: null, hidden_text_removed: false },
     });
+    expect(
+      inboundThreadEmailWire(received, membership, { ...content, extracted: null }),
+    ).toMatchObject({ extracted_text: null, extracted: { truncated: false } });
     const out = outboundThreadEmailWire(outbound, content);
     expect(keys(out)).toEqual([...RESEND.threadEmail, "status"].sort());
     expect(out).toMatchObject({
@@ -286,7 +292,7 @@ describe("wire serializers", () => {
 describe("inbox event builders", () => {
   const inbound = inboundThreadEmailWire(received, membership, {
     ...content,
-    extractedText: "Your code is 482913",
+    extracted: { text: "Your code is 482913", truncated: false },
   });
   const draft = draftWire(draftRow, { html: "<p>secret</p>", text: "secret", attachments: [] });
 
@@ -307,7 +313,7 @@ describe("inbox event builders", () => {
         created_at: event.occurredAt,
         data: event.data,
       });
-      expect(serialized).not.toMatch(/"(html|text|extracted_text)"/);
+      expect(serialized).not.toMatch(/"(html|text|extracted_text|extracted)"/);
       expect(serialized).not.toContain("482913");
       expect(serialized).not.toContain("secret");
       expect(event.inboxIds).toEqual([ids.inbox]);

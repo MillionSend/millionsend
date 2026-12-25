@@ -21,14 +21,14 @@ export type InboxEventSource = "api" | "dashboard" | "system";
 
 /** A thread email as webhooks carry it: no html, text or extracted text. */
 export type EventEmailWire =
-  | Omit<InboundThreadEmailWire, "html" | "text" | "extracted_text">
+  | Omit<InboundThreadEmailWire, "html" | "text" | "extracted_text" | "extracted">
   | Omit<OutboundThreadEmailWire, "html" | "text">;
 
 export type EventDraftWire = Omit<DraftWire, "html" | "text">;
 
 export function eventEmail(email: ThreadEmailWire): EventEmailWire {
   if (email.direction === "inbound") {
-    const { html, text, extracted_text, ...metadata } = email;
+    const { html, text, extracted_text, extracted, ...metadata } = email;
     return metadata;
   }
   const { html, text, ...metadata } = email;

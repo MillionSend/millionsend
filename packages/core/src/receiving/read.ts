@@ -23,7 +23,10 @@ import { OUTLOOK_QUOTE_IDS, QUOTE_CLASSES, splitTextQuotes } from "./quotes.js";
 
 /** Longest HTML or text body read; past it the rest is left out and `truncated` flagged. */
 export const READ_BODY_MAX_CHARS = 2 * 1024 * 1024;
-const TEXT_MAX = 32_000;
+/** Longest reply text kept; past it the rest is left out and `extracted.truncated` set. */
+export const EXTRACTED_TEXT_MAX_CHARS = 200_000;
+/** How far into the reply a code or sign-in link is looked for. */
+const SECRET_SEARCH_MAX = 32_000;
 const QUOTED_MAX = 16_000;
 const SIGNATURE_MAX = 1_000;
 /** Nesting past this is pruned: nothing a person reads sits this deep. */
@@ -237,11 +240,31 @@ export function replyWithSignature(x: Pick<ReceivedExtracted, "text" | "signatur
 }
 
 /** At most `max` UTF-16 units, never half a surrogate pair. */
-function cap(value: string, max: number, flags: Set<string>): string {
+export function cutText(value: string, max: number): string {
   if (value.length <= max) return value;
-  flags.add("truncated");
   const end = /[\ud800-\udbff]/.test(value[max - 1] ?? "") ? max - 1 : max;
   return value.slice(0, end);
+}
+
+function cap(value: string, max: number, flags: Set<string>): string {
+  if (value.length > max) flags.add("truncated");
+  return cutText(value, max);
+}
+
+/**
+ * Whether the reply text of a read sealed without `truncated` was cut. Its
+ * flag also stood for a cut quote or signature, so a text short of the
+ * 32,000 those reads kept counts as whole when one of these is at its cap.
+ */
+export function legacyTextTruncated(
+  x: Pick<ReceivedExtracted, "text" | "quoted" | "signature" | "flags">,
+): boolean {
+  // One less: a cut never leaves half a surrogate pair.
+  const atCap = (part: string, max: number) => part.length >= max - 1;
+  return (
+    x.flags.includes("truncated") &&
+    (atCap(x.text, 32_000) || !(atCap(x.quoted, QUOTED_MAX) || atCap(x.signature, SIGNATURE_MAX)))
+  );
 }
 
 /**
@@ -260,7 +283,10 @@ export function readReceived(p: {
   fromDomain: string | null;
 }): ReceivedRead {
   const flags = new Set<string>();
-  if (p.bodyTruncated) flags.add("truncated");
+  const bodyCut =
+    p.bodyTruncated === true ||
+    ((p.html?.trim() ? p.html : p.text) ?? "").length > READ_BODY_MAX_CHARS;
+  if (bodyCut) flags.add("truncated");
   const invisible: Partial<Record<InvisibleClass, number>> = {};
   let chars = 0;
   let previewChars = 0;
@@ -291,16 +317,17 @@ export function readReceived(p: {
   const quoted = [parts.quoted, dropInvisible(dropControls(htmlQuoted), invisible)]
     .filter(Boolean)
     .join("\n\n");
-  const text = cap(parts.reply, TEXT_MAX, flags);
+  const text = cap(parts.reply, EXTRACTED_TEXT_MAX_CHARS, flags);
+  const searched = cutText(text, SECRET_SEARCH_MAX);
   const subject = dropInvisible(p.subject);
-  const code = extractCode({ subject, text });
+  const code = extractCode({ subject, text: searched });
   const link = extractLink({
     subject,
-    text,
+    text: searched,
     // Links in the reply part only: a quoted or hidden link is never the one to follow.
     anchors: anchors
-      ? anchors.filter((a) => text.includes(a.href))
-      : extractLinks(null, text).map((l) => ({ href: l.raw, text: l.raw })),
+      ? anchors.filter((a) => searched.includes(a.href))
+      : extractLinks(null, searched).map((l) => ({ href: l.raw, text: l.raw })),
     senderDomain: p.fromDomain,
   });
   const quotedPart = cap(quoted, QUOTED_MAX, flags);
@@ -310,6 +337,7 @@ export function readReceived(p: {
   return {
     extracted: {
       text,
+      truncated: bodyCut || text.length < parts.reply.length,
       quoted: quotedPart,
       signature,
       code: code.code,

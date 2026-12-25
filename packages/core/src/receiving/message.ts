@@ -40,7 +40,7 @@ import { routableAddress } from "../sender-address.js";
 import { AUTOMATED_HEADERS } from "./automated.js";
 import { type DownloadSigning, signReceivedDownload } from "./downloads.js";
 import { MAX_RECEIVED_MESSAGE_BYTES } from "./protocol.js";
-import { READ_BODY_MAX_CHARS } from "./read.js";
+import { legacyTextTruncated, READ_BODY_MAX_CHARS } from "./read.js";
 
 export type ReceivedEmailRow = typeof schema.receivedEmails.$inferSelect;
 
@@ -429,6 +429,8 @@ export async function openReceivedRaw(
 /** The read pipeline's output, sealed as received_emails.extracted. */
 export interface ReceivedExtracted {
   text: string;
+  /** `text` is not the whole reply. The "truncated" flag also covers a cut quote or signature. */
+  truncated: boolean;
   quoted: string;
   signature: string;
   code: { kind: "otp"; value: string } | { ambiguous: true } | null;
@@ -460,7 +462,9 @@ export async function openReceivedExtracted(
     rowId: row.id,
     kind: "received_extracted",
   });
-  return JSON.parse(plaintext.toString("utf8")) as ReceivedExtracted;
+  const read = JSON.parse(plaintext.toString("utf8")) as Omit<ReceivedExtracted, "truncated"> &
+    Partial<Pick<ReceivedExtracted, "truncated">>;
+  return { ...read, truncated: read.truncated ?? legacyTextTruncated(read) };
 }
 
 /** The sealed attachment list; empty once purged. */
@@ -1014,6 +1018,8 @@ export interface ExtractedWire {
   link: string | null;
   link_domain_matches_sender: boolean | null;
   ambiguous: boolean;
+  /** extracted_text is not the whole reply. */
+  truncated: boolean;
 }
 
 /**
@@ -1062,6 +1068,7 @@ export async function receivedDetailExtras(
     link: link && "url" in link ? link.url : null,
     link_domain_matches_sender: link && "url" in link ? link.linkDomainMatchesSender : null,
     ambiguous: Boolean((code && "ambiguous" in code) || (link && "ambiguous" in link)),
+    truncated: extracted?.truncated ?? false,
   };
   return {
     extras: {

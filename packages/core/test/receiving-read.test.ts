@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { stripHiddenElements } from "../src/abuse-judge/body.js";
 import { splitTextQuotes } from "../src/receiving/quotes.js";
-import { htmlToModelText, readReceived } from "../src/receiving/read.js";
+import {
+  EXTRACTED_TEXT_MAX_CHARS,
+  htmlToModelText,
+  legacyTextTruncated,
+  readReceived,
+} from "../src/receiving/read.js";
 
 // SECURITY: nothing on the read path may fetch a URL from received mail.
 beforeAll(() => {
@@ -364,10 +369,63 @@ describe("quotes and signatures", () => {
 });
 
 describe("readReceived: caps, codes and links", () => {
-  it("caps the reply and flags the cut", () => {
-    const r = readReceived({ subject: "", html: null, text: "a".repeat(40_000), fromDomain: null });
-    expect(r.extracted.text).toHaveLength(32_000);
-    expect(r.extracted.flags).toContain("truncated");
+  const plain = (text: string, more: { bodyTruncated?: boolean } = {}) =>
+    readReceived({ subject: "", html: null, text, fromDomain: null, ...more }).extracted;
+
+  it("keeps a very long reply whole, and says when it cut one", () => {
+    const whole = "a".repeat(EXTRACTED_TEXT_MAX_CHARS);
+    expect(plain(whole)).toMatchObject({ text: whole, truncated: false, flags: [] });
+    const cut = plain(`${whole}b`);
+    expect(cut).toMatchObject({ truncated: true, flags: ["truncated"] });
+    expect(cut.text).toBe(whole);
+    // Never half an emoji.
+    expect(plain(`${whole.slice(1)}😀`).text).toBe(whole.slice(1));
+    // A body the parse already cut ends before the email does.
+    expect(plain("short", { bodyTruncated: true }).truncated).toBe(true);
+    expect(plain(`${"word ".repeat(500_000)}`).truncated).toBe(true);
+  });
+
+  it("does not call the reply cut when only its quoted history was", () => {
+    const r = plain(
+      `Short answer.\n\nOn Mon, Oct 6, 2026 at 9:12 AM A <a@x.example> wrote:\n${"> old text\n".repeat(3_000)}`,
+    );
+    expect(r).toMatchObject({ text: "Short answer.", truncated: false, flags: ["truncated"] });
+  });
+
+  it("tells whether a read sealed before `truncated` existed was cut", () => {
+    const cut = (x: { text?: number; quoted?: number; signature?: number; flags?: string[] }) =>
+      legacyTextTruncated({
+        text: "a".repeat(x.text ?? 10),
+        quoted: "a".repeat(x.quoted ?? 0),
+        signature: "a".repeat(x.signature ?? 0),
+        flags: x.flags ?? ["truncated"],
+      });
+    expect(cut({ text: 32_000 })).toBe(true);
+    expect(cut({ text: 31_999, quoted: 16_000 })).toBe(true);
+    // Nothing at a cap: the parse cut the body.
+    expect(cut({})).toBe(true);
+    expect(cut({ quoted: 15_999 })).toBe(false);
+    expect(cut({ signature: 1_000 })).toBe(false);
+    // Exactly as long as the cap, and whole.
+    expect(cut({ text: 32_000, flags: ["zero_width"] })).toBe(false);
+  });
+
+  it("looks for a code or link in the reply's first 32,000 characters only", () => {
+    const code = "\nYour verification code is 482913";
+    const link = "\nSign in: https://app.acme.example/magic?token=AbCdEf1234567890123456";
+    const near = plain(`${"word ".repeat(6_000)}${code}${link}`);
+    expect(near.code).toEqual({ kind: "otp", value: "482913" });
+    expect(near.link).toMatchObject({ url: expect.stringContaining("/magic?token=") });
+    const far = plain(`${"word ".repeat(7_000)}${code}${link}`);
+    expect(far).toMatchObject({ code: null, link: null, truncated: false });
+    expect(far.text).toContain("482913");
+    const html = readReceived({
+      subject: "",
+      html: `<p>${"word ".repeat(7_000)}</p><a href="https://app.acme.example/magic?token=AbCdEf1234567890123456">Sign in</a>`,
+      text: null,
+      fromDomain: null,
+    });
+    expect(html.extracted.link).toBeNull();
   });
 
   it("finds a code in the reply, never in quoted or hidden text", () => {

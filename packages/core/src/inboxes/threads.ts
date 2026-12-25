@@ -58,6 +58,7 @@ import {
   type ThreadSummaryWire,
 } from "./types.js";
 import {
+  type InboundContent,
   inboundThreadEmailWire,
   type MessageContent,
   outboundThreadEmailWire,
@@ -837,8 +838,8 @@ async function inboundContent(
   row: ReceivedEmailRow,
   keyring: Keyring,
   inlineImages: boolean,
-): Promise<MessageContent & { extractedText: string | null }> {
-  const empty = { html: null, text: null, attachments: [], extractedText: null };
+): Promise<InboundContent> {
+  const empty = { ...NO_CONTENT, extracted: null };
   try {
     const [files, extracted, raw] = await Promise.all([
       openReceivedAttachments(row, keyring),
@@ -863,7 +864,7 @@ async function inboundContent(
       html: row.virusVerdict === "fail" ? null : html,
       text: text === null ? null : dropInvisible(dropControls(text)),
       attachments: files.map((a) => ({ id: a.id, filename: a.filename, size: a.size })),
-      extractedText: extracted?.text ?? null,
+      extracted,
     };
   } catch {
     // Undecryptable content (corrupt, unknown key version) reads as none.
@@ -954,7 +955,7 @@ async function threadEmail(
       : EMAIL_NOT_FOUND;
   }
   if (p.envelopeOnly) {
-    return inboundThreadEmailWire(meta.row, membership, { ...NO_CONTENT, extractedText: null });
+    return inboundThreadEmailWire(meta.row, membership, { ...NO_CONTENT, extracted: null });
   }
   return contentSlot(async () => {
     const [row] = await db.select().from(r).where(eq(r.id, p.ref.id));
