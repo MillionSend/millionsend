@@ -448,7 +448,8 @@ autenticação e um link de download da mensagem original:
     "code": null,
     "link": null,
     "link_domain_matches_sender": null,
-    "ambiguous": false
+    "ambiguous": false,
+    "truncated": false
   }
 }
 ```
@@ -477,7 +478,10 @@ autenticação e um link de download da mensagem original:
   um, o MillionSend cria `<id@received.invalid>`.
 - `extracted_text` é a parte da resposta da mensagem, sem o texto que uma
   pessoa não vê, com o histórico citado e as assinaturas separados (veja
-  [Segurança de agentes](/pt-BR/concepts/agent-safety#texto-oculto-e-extracted_text)).
+  [Segurança de agentes](/pt-BR/concepts/agent-safety#texto-oculto-e-extracted_text)),
+  com até 200.000 caracteres. `extracted.truncated` vem `true` quando a
+  resposta era maior e só o começo está ali; `html`, `text` e `raw` continuam
+  com ela inteira.
 - `extracted` traz o `code` de verificação ou o `link` de acesso da mensagem
   (com `link_domain_matches_sender`), ou `ambiguous: true` quando dois são
   igualmente prováveis. Eles nunca saem de e-mail retido nem de um remetente

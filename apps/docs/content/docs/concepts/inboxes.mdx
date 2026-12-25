@@ -379,7 +379,8 @@ A thread email has Resend's fields: `direction`, `from`, `to`, `cc`, `bcc`,
 and `received_at`. Received mail adds `extracted_text` (the reply, cleaned of
 hidden text; see
 [Agent safety](/concepts/agent-safety#hidden-text-and-extracted_text)),
-`screening`, `spam_verdict` and `virus_verdict`. Mail the inbox sent adds
+`extracted.truncated` (`true` when that text is only the start of a longer
+reply), `screening`, `spam_verdict` and `virus_verdict`. Mail the inbox sent adds
 `status`, its latest delivery event as on `GET /emails/{id}`. `text` comes
 without invisible characters, and `html` exactly as received.
 
