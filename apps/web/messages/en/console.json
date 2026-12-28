@@ -1068,7 +1068,7 @@
         "toast": "{team} · bounce pause line {line}",
         "dialog": {
           "title": "Bounce pause line for {team}",
-          "lead": "For a team whose lists bounce above the default for a known reason. The warning at {warn} and every other check stay. The line stops at {max}: every team in the region shares the SES account's rate, which SES may pause at 10%.",
+          "lead": "For a team whose lists bounce above the default for a known reason. The warning at {warn} and every other check stay. The line goes up to {max}. Every team in the region shares the SES account's rate, which SES reviews at 5% and may pause at 10%: choose 10% or more only for a team whose mail is a small part of the region's. SES can also pause a single team by itself at around 15%.",
           "line": "Pause at",
           "confirm": "Save line"
         }

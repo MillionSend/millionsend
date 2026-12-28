@@ -1068,7 +1068,7 @@
         "toast": "{team} · linha de pausa por bounces em {line}",
         "dialog": {
           "title": "Linha de pausa por bounces de {team}",
-          "lead": "Para uma equipe cujas listas têm mais bounces que o padrão por um motivo conhecido. O alerta em {warn} e todas as outras verificações continuam valendo. A linha vai até {max}: todas as equipes da região dividem a taxa da conta SES, que a SES pode pausar em 10%.",
+          "lead": "Para uma equipe cujas listas têm mais bounces que o padrão por um motivo conhecido. O alerta em {warn} e todas as outras verificações continuam valendo. A linha vai até {max}. Todas as equipes da região dividem a taxa da conta SES, que a SES analisa em 5% e pode pausar em 10%: escolha 10% ou mais só para uma equipe cujo envio é uma parte pequena do total da região. A SES também pode pausar uma única equipe por conta própria perto de 15%.",
           "line": "Pausar em",
           "confirm": "Salvar linha"
         }

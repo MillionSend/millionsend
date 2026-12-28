@@ -15,6 +15,7 @@ import {
   PAUSE_COMPLAINT_RATE,
   PAUSE_WINDOW_DAYS,
   pauseLiftRefusal,
+  TEAM_PAUSE_BOUNCE_RATES,
   THROTTLED_BROADCAST_RATE_PER_SECOND,
   WARN_BOUNCE_RATE,
   WARN_COMPLAINT_RATE,
@@ -428,13 +429,12 @@ describe("fetchDeliverabilityHealth", () => {
     expect(fallback.status).toBe("paused");
   });
 
-  it("refuses a pause line outside the allowed range", async () => {
+  it("stores every line an operator can choose and refuses one outside the range", async () => {
     const teamId = await createTeam(db, "deliverability-line-range");
-    for (const rate of [0.05, 0.1]) {
-      await expect(
-        db.update(schema.teams).set({ bouncePauseRate: rate }).where(eq(schema.teams.id, teamId)),
-      ).rejects.toThrow();
-    }
+    const set = (rate: number) =>
+      db.update(schema.teams).set({ bouncePauseRate: rate }).where(eq(schema.teams.id, teamId));
+    for (const rate of TEAM_PAUSE_BOUNCE_RATES) await set(rate);
+    for (const rate of [0.05, 0.16]) await expect(set(rate)).rejects.toThrow();
   });
 
   it("ignores transient bounces", async () => {

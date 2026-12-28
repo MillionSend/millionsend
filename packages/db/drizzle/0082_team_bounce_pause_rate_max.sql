@@ -1,0 +1,2 @@
+ALTER TABLE "teams" DROP CONSTRAINT "teams_bounce_pause_rate_range";--> statement-breakpoint
+ALTER TABLE "teams" ADD CONSTRAINT "teams_bounce_pause_rate_range" CHECK ("teams"."bounce_pause_rate" > 0.05 and "teams"."bounce_pause_rate" <= 0.15);

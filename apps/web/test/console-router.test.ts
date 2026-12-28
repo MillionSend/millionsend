@@ -851,7 +851,7 @@ describe("console.monitor.setBouncePauseRate", () => {
         reason: "mine",
       }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    for (const rate of [0.05, 0.1, 0.075]) {
+    for (const rate of [0.05, 0.16, 0.075]) {
       await expect(set(rate)).rejects.toMatchObject({ code: "BAD_REQUEST" });
     }
     await expect(set(0.07, "  ")).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -869,6 +869,8 @@ describe("console.monitor.setBouncePauseRate", () => {
       actorId: `user:${OPERATOR}`,
       data: { team: "bounce-line-team", from: null, to: 0.07, reason: "white-label LMS" },
     });
+
+    expect(await set(0.15)).toEqual({ rate: 0.15 });
 
     await set(null, "lists cleaned");
     const [row] = await db
