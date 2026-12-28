@@ -762,8 +762,8 @@ it("duplicate suppression events collapse to one row", async () => {
 });
 
 it.each([
-  ["complaint", "left@example.com"],
-  ["hard_bounce", "gone@example.com"],
+  ["complaint", "opted-out-complaint@example.com"],
+  ["hard_bounce", "opted-out-bounce@example.com"],
 ] as const)(
   "a %s takes over the address's opt-out, so transactional mail stops too",
   async (reason, address) => {
@@ -811,7 +811,7 @@ it.each([
 );
 
 it("a bounce leaves a row that already blocks every send as it is", async () => {
-  const address = "blocked@example.com";
+  const address = "blocked-by-hand@example.com";
   await db
     .insert(schema.suppressions)
     .values({ teamId, email: address, emailHash: hashRecipient(address), reason: "manual" });
