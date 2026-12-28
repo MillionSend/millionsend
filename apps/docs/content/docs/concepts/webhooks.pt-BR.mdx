@@ -57,7 +57,7 @@ escolha `contact.topic_opt_in` e `contact.topic_opt_out` no lugar dele.
 | `contact.unsubscribed` | O contato saiu de todo e-mail de marketing. | |
 | `contact.resubscribed` | Uma reinscrição explícita (`unsubscribed: false`). | |
 | `contact.topic_opt_in` / `contact.topic_opt_out` | A inscrição efetiva do contato em um tópico mudou. | `topic_id`, `topic_name` |
-| `suppression.added` / `suppression.removed` | Um endereço entrou ou saiu da [lista de supressão](/pt-BR/concepts/suppressions). Linhas de bounce e reclamação vêm do SES, com `source: null`; `source_id` é o e-mail cujo bounce ou reclamação criou a entrada, ou `null`. | `data` é `{ id, email, origin, source, source_id, created_at }` |
+| `suppression.added` / `suppression.removed` | Um endereço entrou ou saiu da [lista de supressão](/pt-BR/concepts/suppressions). Linhas de bounce e reclamação vêm do SES, com `source: null`; `source_id` é o e-mail cujo bounce ou reclamação criou a entrada, ou `null`. Quando um bounce ou uma reclamação substitui uma entrada de descadastro, `suppression.added` dispara de novo com o mesmo `id` e a nova `origin`. | `data` é `{ id, email, origin, source, source_id, created_at }` |
 
 ### E-mails agendados, com falha e suprimidos
 

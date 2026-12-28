@@ -328,7 +328,7 @@ export async function processSesEvent(
         // would keep getting it. Any other reason already blocks every send.
         .onConflictDoUpdate({
           target: [schema.suppressions.teamId, schema.suppressions.emailHash],
-          set: { reason: s.reason, sourceEmailId: email.id },
+          set: { reason: s.reason, sourceEmailId: email.id, createdAt: sql`now()` },
           setWhere: eq(schema.suppressions.reason, "one_click_unsubscribe"),
         })
         .returning({
