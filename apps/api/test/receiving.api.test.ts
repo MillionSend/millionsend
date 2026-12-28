@@ -10,6 +10,7 @@ import {
   MX_ENVELOPE_HEADER,
   MX_INGEST_PATH,
   MX_RCPT_PATH,
+  releasingStream,
   signReceivedDownload,
   utcDay,
 } from "@millionsend/core";
@@ -20,6 +21,11 @@ import { eq } from "drizzle-orm";
 import { createTransport } from "nodemailer";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type ApiDeps, createApi } from "../src/app.js";
+
+vi.mock("@millionsend/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@millionsend/core")>();
+  return { ...actual, releasingStream: vi.fn(actual.releasingStream) };
+});
 
 /**
  * Receiving end to end inside the API: the MX's internal endpoints, the
@@ -536,6 +542,26 @@ describe("received mail reads", () => {
     const res = await fifth;
     expect(res.status).toBe(200);
     await Promise.all([...unread.slice(1), res].map((r) => r.arrayBuffer()));
+  });
+
+  it("answers HEAD with the headers alone, holding no content slot for a body nobody reads", async () => {
+    const path = `/emails/receiving/${id}`;
+    const email = await json<{ raw: { download_url: string } }>(await get(acmeKey, path));
+    for (const target of [path, local(email.raw.download_url)]) {
+      const opened = vi.mocked(releasingStream);
+      opened.mockClear();
+      const init = { headers: { authorization: `Bearer ${acmeKey}` } };
+      const head = await app.request(target, { ...init, method: "HEAD" });
+      expect(head.status).toBe(200);
+      expect(head.body).toBeNull();
+      expect(opened).not.toHaveBeenCalled();
+      const read = await app.request(target, init);
+      expect(opened).toHaveBeenCalledOnce();
+      expect(head.headers.get("content-type")).toBe(read.headers.get("content-type"));
+      expect(Number(head.headers.get("content-length"))).toBe(
+        (await read.arrayBuffer()).byteLength,
+      );
+    }
   });
 
   it("refuses tampered, expired, misdirected and malformed links alike", async () => {

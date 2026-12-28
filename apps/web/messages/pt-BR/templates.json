@@ -1,4 +1,5 @@
 {
+  "renderTooSlow": "Este e-mail demora demais para ser gerado. Encurte ou simplifique os blocos de HTML.",
   "list": {
     "title": "Modelos",
     "new": "Novo modelo",

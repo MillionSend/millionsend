@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@millionsend/core": "workspace:*",
-    "mailauth": "^8.0.4",
+    "mailauth": "^8.2.5",
     "smtp-server": "^3.21.1",
     "tsx": "^4.23.15"
   },

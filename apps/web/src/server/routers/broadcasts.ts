@@ -218,13 +218,10 @@ function recipientsSql(b: typeof schema.broadcasts) {
   return sql<number>`coalesce(${b.recipientCount}, case when ${b.status} = 'sending' then greatest(${b.audienceCount}, ${written}) else ${written} end)`;
 }
 
-function assertDraft(row: BroadcastRow): void {
-  if (row.status !== "draft") {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: "Only drafts can be changed.",
-    });
-  }
+/** PRECONDITION_FAILED on a broadcast that is no longer a draft, in the caller's locale. */
+async function notDraft(): Promise<TRPCError> {
+  const { t } = await sendGuardTranslator();
+  return new TRPCError({ code: "PRECONDITION_FAILED", message: t("sendGuard.notDraft") });
 }
 
 /**
@@ -455,7 +452,7 @@ export const broadcastsRouter = router({
     .mutation(async ({ ctx, input }) => {
       if (input.topicId) await assertTopic(ctx, input.topicId);
       if (input.segmentId) await assertSegment(ctx, input.segmentId);
-      const saved = await resolveEditorSave(input);
+      const saved = await resolveEditorSave(ctx.teamId, input);
       const b = schema.broadcasts;
       const [row] = await ctx.db
         .insert(b)
@@ -493,10 +490,10 @@ export const broadcastsRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const row = await getOwnBroadcast(ctx, input.id);
-      assertDraft(row);
+      if (row.status !== "draft") throw await notDraft();
       if (input.topicId) await assertTopic(ctx, input.topicId);
       if (input.segmentId) await assertSegment(ctx, input.segmentId);
-      const saved = await resolveEditorSave(input);
+      const saved = await resolveEditorSave(ctx.teamId, input);
       const b = schema.broadcasts;
       const [updated] = await ctx.db
         .update(b)
@@ -515,27 +512,21 @@ export const broadcastsRouter = router({
         .where(and(eq(b.id, input.id), eq(b.teamId, ctx.teamId), eq(b.status, "draft")))
         .returning({ id: b.id });
       if (!updated) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: "Only drafts can be changed.",
-        });
+        throw await notDraft();
       }
       return { id: input.id };
     }),
 
   delete: teamProcedure.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {
     const row = await getOwnBroadcast(ctx, input.id);
-    assertDraft(row);
+    if (row.status !== "draft") throw await notDraft();
     const b = schema.broadcasts;
     const [deleted] = await ctx.db
       .delete(b)
       .where(and(eq(b.id, input.id), eq(b.teamId, ctx.teamId), eq(b.status, "draft")))
       .returning({ id: b.id });
     if (!deleted) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: "Only drafts can be changed.",
-      });
+      throw await notDraft();
     }
     return { id: input.id };
   }),

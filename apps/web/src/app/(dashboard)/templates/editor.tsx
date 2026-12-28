@@ -21,6 +21,7 @@ import {
   templateSaveInput,
 } from "@/lib/template-mode";
 import { useTRPC } from "@/lib/trpc";
+import { guardMessage } from "@/lib/trpc-error";
 import { useLocalDraft } from "@/lib/use-local-draft";
 import { confirmUnsavedNavigation, useUnsavedChangesWarning } from "@/lib/use-unsaved-warning";
 import { ContentPreview } from "../broadcasts/parts";
@@ -225,9 +226,9 @@ export function TemplateEditor({ initial }: { initial?: EditorInitial }) {
   // On an existing template the create mutation only ever makes the converted copy.
   const errorText =
     updateMutation.isError || (createMutation.isError && !initial)
-      ? t("editor.saveError")
+      ? guardMessage(updateMutation.error ?? createMutation.error, t("editor.saveError"))
       : createMutation.isError
-        ? t("html.copyError")
+        ? guardMessage(createMutation.error, t("html.copyError"))
         : null;
 
   /** Create-or-update; returns the template id. */
@@ -390,8 +391,8 @@ export function TemplateEditor({ initial }: { initial?: EditorInitial }) {
       const source = await renderCurrent();
       setSwitchOpen(false);
       enterCode(source);
-    } catch {
-      setSwitchError(t("html.switchError"));
+    } catch (error) {
+      setSwitchError(guardMessage(error, t("html.switchError")));
     } finally {
       setSwitching(null);
     }
@@ -402,11 +403,11 @@ export function TemplateEditor({ initial }: { initial?: EditorInitial }) {
     setSwitching("copy");
     setSwitchError(null);
     try {
-      const source = await renderCurrent().catch(() => null);
-      if (source === null) {
-        setSwitchError(t("html.switchError"));
-        return;
-      }
+      const source = await renderCurrent().catch((error: unknown) => {
+        setSwitchError(guardMessage(error, t("html.switchError")));
+        return null;
+      });
+      if (source === null) return;
       const { id } = await createMutation.mutateAsync(
         templateSaveInput("code", {
           name: htmlCopyName(name),
