@@ -57,7 +57,7 @@ doesn't send Resend's `contact.topics.updated`: subscribe to
 | `contact.unsubscribed` | The contact opted out of all marketing email. | |
 | `contact.resubscribed` | An explicit re-subscribe (`unsubscribed: false`). | |
 | `contact.topic_opt_in` / `contact.topic_opt_out` | The contact's effective subscription to a topic flipped. | `topic_id`, `topic_name` |
-| `suppression.added` / `suppression.removed` | An address joined or left the [suppression list](/concepts/suppressions). Bounce and complaint rows come from SES, with `source: null`; `source_id` is the email whose bounce or complaint created the entry, otherwise `null`. | `data` is `{ id, email, origin, source, source_id, created_at }` |
+| `suppression.added` / `suppression.removed` | An address joined or left the [suppression list](/concepts/suppressions). Bounce and complaint rows come from SES, with `source: null`; `source_id` is the email whose bounce or complaint created the entry, otherwise `null`. When a bounce or complaint replaces an unsubscribe entry, `suppression.added` fires again with the same `id` and the new `origin`. | `data` is `{ id, email, origin, source, source_id, created_at }` |
 
 ### Scheduled, failed and suppressed email
 

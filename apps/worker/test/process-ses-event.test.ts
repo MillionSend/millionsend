@@ -1,4 +1,4 @@
-import { DAY_MS, hashRecipient } from "@millionsend/core";
+import { DAY_MS, findSuppressed, hashRecipient } from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import type { SerializedSesEvent } from "@millionsend/queue";
@@ -759,6 +759,76 @@ it("duplicate suppression events collapse to one row", async () => {
     .from(schema.suppressions)
     .where(eq(schema.suppressions.emailHash, hashRecipient("dupe@example.com")));
   expect(rows).toHaveLength(1);
+});
+
+it.each([
+  ["complaint", "opted-out-complaint@example.com"],
+  ["hard_bounce", "opted-out-bounce@example.com"],
+] as const)(
+  "a %s takes over the address's opt-out, so transactional mail stops too",
+  async (reason, address) => {
+    const blocked = async () =>
+      (await findSuppressed(db, teamId, [address], { transactional: true })).has(address);
+    const optedOutAt = new Date("2026-01-05T00:00:00Z");
+    const [optOut] = await db
+      .insert(schema.suppressions)
+      .values({
+        teamId,
+        email: address,
+        emailHash: hashRecipient(address),
+        reason: "one_click_unsubscribe",
+        createdAt: optedOutAt,
+      })
+      .returning();
+    expect(await blocked()).toBe(false);
+
+    const sesMessageId = `mid-${reason}-optout`;
+    const emailId = await insertSentEmail(sesMessageId, [address]);
+    await processSesEvent(
+      db,
+      reason === "complaint"
+        ? makeEvent({
+            eventType: "Complaint",
+            sesMessageId,
+            complaint: { recipients: [address], complaintFeedbackType: "abuse" },
+          })
+        : makeEvent({
+            eventType: "Bounce",
+            sesMessageId,
+            bounce: { bounceType: "Permanent", bounceSubType: "General", recipients: [address] },
+          }),
+    );
+    const rows = await db
+      .select()
+      .from(schema.suppressions)
+      .where(eq(schema.suppressions.emailHash, hashRecipient(address)));
+    expect(rows).toEqual([
+      expect.objectContaining({ id: optOut?.id, reason, sourceEmailId: emailId }),
+    ]);
+    expect(rows[0]?.createdAt.getTime()).toBeGreaterThan(optedOutAt.getTime());
+    expect(await blocked()).toBe(true);
+  },
+);
+
+it("a bounce leaves a row that already blocks every send as it is", async () => {
+  const address = "blocked-by-hand@example.com";
+  await db
+    .insert(schema.suppressions)
+    .values({ teamId, email: address, emailHash: hashRecipient(address), reason: "manual" });
+  await insertSentEmail("mid-blocked", [address]);
+  await processSesEvent(
+    db,
+    makeEvent({
+      eventType: "Bounce",
+      sesMessageId: "mid-blocked",
+      bounce: { bounceType: "Permanent", bounceSubType: "General", recipients: [address] },
+    }),
+  );
+  const [row] = await db
+    .select()
+    .from(schema.suppressions)
+    .where(eq(schema.suppressions.emailHash, hashRecipient(address)));
+  expect(row).toMatchObject({ reason: "manual", sourceEmailId: null });
 });
 
 it("a redelivered SNS MessageId is fully idempotent — counters included", async () => {
