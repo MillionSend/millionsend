@@ -15,7 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.5",
+    "@hono/node-server": "^2.1.13",
     "@hono/zod-openapi": "^1.6.3",
     "@millionsend/config": "workspace:*",
     "@millionsend/core": "workspace:*",
@@ -24,7 +24,7 @@
     "@millionsend/ses": "workspace:*",
     "@modelcontextprotocol/server": "2.3.1",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.13",
+    "hono": "^4.13.28",
     "jose": "6.2.13",
     "tsx": "^4.23.15"
   },

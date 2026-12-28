@@ -190,6 +190,23 @@ describe("parseReceivedMetadata", () => {
     expect(metadata.messageId).toBe("<id @sender.example>");
   });
 
+  // mailparser 3.15.8 on (nodemailer 11) reads no address out of these, which
+  // stores the mail under its bounce address: the pinned version is on purpose.
+  it.each([
+    "Shop @ Service <notify@service.example>",
+    "ana@customer.example <notify@service.example>",
+    "Notify@Service.example <notify@service.example>",
+    '"notify@service.example"',
+  ])("reads the address of a sender whose name holds one: %s", async (from) => {
+    const raw = Buffer.from(
+      `From: ${from}\r\nTo: Bob@Example.com <bob@example.com>\r\nReply-To: ${from}\r\nSubject: x\r\n\r\nhi\r\n`,
+    );
+    const metadata = await parseReceivedMetadata(raw);
+    expect(metadata.from).toBe("notify@service.example");
+    expect(metadata.replyTo).toEqual(["notify@service.example"]);
+    expect(metadata.to).toEqual(["bob@example.com"]);
+  });
+
   it("never takes the From address out of an encoded word", async () => {
     const b64 = (s: string) => Buffer.from(s).toString("base64");
     const read = async (from: string) => {
