@@ -181,7 +181,8 @@ or the Secret, except the ones the chart sets itself (`WORKER_REPLICAS`,
 The AWS step of `npx @millionsend/setup` creates everything MillionSend needs in
 AWS — IAM policy + user + access key, the SNS event topic, the SQS events queue
 the worker long-polls, and the SES configuration set. The policy also carries the
-`ses:*Tenant*` actions and `ses:UpdateReputationEntityCustomerManagedStatus`
+`ses:*Tenant*` actions, `ses:GetReputationEntity` and
+`ses:UpdateReputationEntityCustomerManagedStatus`
 behind `SES_TENANTS` (one SES tenant per team, disabled while the team is
 suspended); a deployment set up before those existed re-runs the wizard, or
 updates the `millionsend-ses` policy, before enabling the flag. It also

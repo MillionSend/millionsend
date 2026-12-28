@@ -13,6 +13,7 @@ import {
 } from "./deliverability.js";
 import { clearNotifications } from "./notifications.js";
 import { freePoolOwner } from "./plans.js";
+import { sesTenantPauses } from "./ses-tenant.js";
 import { windowStartDay } from "./utc-day.js";
 
 export interface PauseLiftStanding {
@@ -80,6 +81,7 @@ export async function pauseLiftStanding(
     refusal: pauseLiftRefusal({
       suspended: team.suspendedAt !== null,
       freePool: freePoolOwner(team, now) !== null,
+      sesStopped: (await sesTenantPauses(db, teamId)).length > 0,
       reasons: health.reasons,
       openFlag: openFlag ?? null,
       monitorRisk: riskAt(monitor, now),

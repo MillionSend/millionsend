@@ -14,6 +14,8 @@ export const sesTenantPauses = pgTable(
       .references(() => teams.id, { onDelete: "cascade" }),
     region: text("region").notNull(),
     pausedAt: timestamp("paused_at", { withTimezone: true }).notNull().defaultNow(),
+    // When the operator's mail about it went out; null until one does.
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.teamId, t.region] })],
 );

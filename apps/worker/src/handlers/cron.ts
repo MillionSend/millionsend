@@ -1,4 +1,5 @@
 import {
+  allSesTenantPauses,
   broadcastSendSpacingMs,
   buildAccountMail,
   checkWarmups,
@@ -232,7 +233,7 @@ interface DrainRun {
   now: Date;
   /** Park reasons the run releases nothing of: the operator's, and the Free fuse's while it is tripped. */
   heldReasons: (typeof schema.emailParkReasonEnum.enumValues)[number][];
-  /** Teams found at their cap leave every later page query. */
+  /** Teams SES stopped, and those found at their cap, leave every later page query. */
   heldTeams: Set<string>;
   /** Teams already asked whether the deliverability pause holds them. */
   checkedTeams: Set<string>;
@@ -295,7 +296,8 @@ export async function drainQuotaParked(db: Db, deps: DrainDeps): Promise<DrainRe
     heldReasons: (await freeFuseTripped(db))
       ? [...OPERATOR_PARK_REASONS, "fuse"]
       : [...OPERATOR_PARK_REASONS],
-    heldTeams: new Set(),
+    // SES refuses all the mail of a team it stopped, account mail included.
+    heldTeams: new Set((await allSesTenantPauses(db)).map((p) => p.teamId)),
     checkedTeams: new Set(),
     pausedTeams: new Set(),
     warmups: new Map(),

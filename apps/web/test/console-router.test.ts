@@ -1402,10 +1402,12 @@ describe("suspend / reinstate and the team's SES tenant", () => {
     setConsoleTeamsDeps({
       tenantClient: (region) => ({
         async send(command) {
-          if (command.constructor.name === "GetTenantCommand") {
+          const name = command.constructor.name;
+          if (name === "GetTenantCommand") return { Tenant: { TenantArn: `arn:${region}` } };
+          if (name === "GetReputationEntityCommand") {
             // AWS keeps us-east-1 disabled whatever the update sets.
-            const SendingStatus = region === "us-east-1" ? "DISABLED" : "REINSTATED";
-            return { Tenant: { TenantArn: `arn:${region}`, SendingStatus } };
+            const SendingStatusAggregate = region === "us-east-1" ? "DISABLED" : "REINSTATED";
+            return { ReputationEntity: { SendingStatusAggregate } };
           }
           set.push([region, (command as unknown as { input: Record<string, unknown> }).input]);
           return {};
@@ -1437,6 +1439,16 @@ describe("suspend / reinstate and the team's SES tenant", () => {
       target: `team:${team}`,
       data: { regions: "sa-east-1", held: "us-east-1", reason: "list cleaned" },
     });
+
+    // Lifted by the worker's recheck in the meantime: nothing to do, nothing to audit.
+    await db.delete(schema.sesTenantPauses).where(eq(schema.sesTenantPauses.teamId, team));
+    const before = (await auditRows("team.ses_tenant_update_failed")).length;
+    expect(await operator().console.teams.resumeSes({ id: team, reason: "late" })).toEqual({
+      resumed: [],
+      held: [],
+      failed: [],
+    });
+    expect(await auditRows("team.ses_tenant_update_failed")).toHaveLength(before);
 
     await db
       .update(schema.teams)

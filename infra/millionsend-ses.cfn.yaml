@@ -63,6 +63,7 @@ Resources:
               - ses:DeleteTenant
               - ses:CreateTenantResourceAssociation
               - ses:DeleteTenantResourceAssociation
+              - ses:GetReputationEntity
               - ses:UpdateReputationEntityCustomerManagedStatus
             Resource: "*"
           # A team removing an address from its suppression list clears SES's

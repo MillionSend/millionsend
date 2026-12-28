@@ -1,5 +1,5 @@
 {
-  "id": "6f1bf450-37cf-4d0a-9f04-c832e5647163",
+  "id": "3739e543-0d21-49da-9ab6-e004a2034ed6",
   "prevId": "822634a5-b097-4c0e-b560-629bcda1a7da",
   "version": "7",
   "dialect": "postgresql",
@@ -8670,6 +8670,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "notified_at": {
+          "name": "notified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},

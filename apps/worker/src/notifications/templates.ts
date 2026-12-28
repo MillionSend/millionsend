@@ -208,7 +208,7 @@ export function sesTenantResumedMail(input: {
   return layout({
     subject: `SES takes a team's mail again in ${input.region}: ${inertText(input.team)}`,
     paragraphs: [
-      `Amazon SES reports ${inertText(input.team)} as sending again in ${input.region}. Its queued email goes out over the next minutes and new sends are accepted.`,
+      `Amazon SES reports ${inertText(input.team)} as sending again in ${input.region}. Its queued email goes out over the next minutes and new sends are accepted, unless a pause of our own, such as its bounce rate, still holds it.`,
     ],
     button: { label: "Open team review", url: input.url },
     footnote: "Sent to the instance operator when SES lifts its pause of a team's tenant.",

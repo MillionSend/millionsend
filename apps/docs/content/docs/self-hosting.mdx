@@ -166,7 +166,7 @@ deployments — see [Billing](/billing); a self-hosted instance has no plan limi
 | `SNS_TOPIC_ARNS` | Comma-separated SNS topic ARNs allowed to deliver SES events. Unset disables event ingestion entirely. |
 | `SQS_QUEUE_URL` | SQS queue the worker long-polls for SES events. Setup always creates it; keep it set even when SNS also pushes to `https://<your-host>/ses/events` (the app dedupes the two). |
 | `SES_CONFIGURATION_SET` | SES configuration set applied to sends that have no per-domain configuration set. Unset sends without one (and without delivery events). |
-| `SES_TENANTS` | One SES tenant per team, so SES tracks bounce/complaint reputation per customer and can pause one sender without the rest; suspending a team disables its tenant. Defaults to `IS_CLOUD`; needs the `ses:*Tenant*` and `ses:UpdateReputationEntityCustomerManagedStatus` IAM actions. |
+| `SES_TENANTS` | One SES tenant per team, so SES tracks bounce/complaint reputation per customer and can pause one sender without the rest; suspending a team disables its tenant. Defaults to `IS_CLOUD`; needs the `ses:*Tenant*`, `ses:GetReputationEntity` and `ses:UpdateReputationEntityCustomerManagedStatus` IAM actions. |
 
 ### Optional
 
@@ -421,12 +421,13 @@ Suspending a team from the console sets its tenant's sending status to
 `DISABLED` in every region the team has a domain or a shared-domain
 association in, and reinstating sets it
 back to `ENABLED` (never `REINSTATED`, so SES's own reputation findings still
-apply). A failed AWS call never holds the suspension back: the console warns,
+apply), except in a region where SES itself stopped the team. A failed AWS call never holds the suspension back: the console warns,
 the audit log records it, and the worker retries with backoff. The IAM
 policy the wizard and the CloudFormation template install includes the
 `ses:CreateTenant`, `ses:GetTenant`, `ses:DeleteTenant`,
-`ses:CreateTenantResourceAssociation`, `ses:DeleteTenantResourceAssociation`
-and `ses:UpdateReputationEntityCustomerManagedStatus` actions; an existing
+`ses:CreateTenantResourceAssociation`, `ses:DeleteTenantResourceAssociation`,
+`ses:GetReputationEntity` and
+`ses:UpdateReputationEntityCustomerManagedStatus` actions; an existing
 deployment re-runs the wizard (or updates the `millionsend-ses` policy)
 before turning the flag on.
 

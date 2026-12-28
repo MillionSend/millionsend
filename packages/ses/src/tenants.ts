@@ -4,6 +4,8 @@ import {
   CreateTenantResourceAssociationCommand,
   DeleteTenantCommand,
   DeleteTenantResourceAssociationCommand,
+  GetReputationEntityCommand,
+  type GetReputationEntityCommandOutput,
   GetTenantCommand,
   type GetTenantCommandOutput,
   UpdateReputationEntityCustomerManagedStatusCommand,
@@ -25,6 +27,7 @@ import type { TenantSendingStatus } from "@millionsend/core";
 export type TenantCommand =
   | CreateTenantCommand
   | GetTenantCommand
+  | GetReputationEntityCommand
   | DeleteTenantCommand
   | CreateTenantResourceAssociationCommand
   | DeleteTenantResourceAssociationCommand
@@ -173,7 +176,9 @@ export async function setTenantSendingStatus(
 /**
  * Whether SES takes the tenant's mail, the customer-managed status and SES's
  * own combined. A tenant AWS Trust & Safety stopped stays DISABLED whatever
- * setTenantSendingStatus sets, and that call still succeeds: read this after it.
+ * setTenantSendingStatus sets, and that call still succeeds: read this after
+ * it. An IAM policy from before ses:GetReputationEntity was asked for falls
+ * back to the tenant's own status, which AWS does not say includes both.
  */
 export async function tenantSends(
   client: SesTenantClient,
@@ -182,5 +187,18 @@ export async function tenantSends(
   const out = (await client.send(
     new GetTenantCommand({ TenantName: params.tenantName }),
   )) as GetTenantCommandOutput;
+  const arn = out.Tenant?.TenantArn;
+  try {
+    const entity = (await client.send(
+      new GetReputationEntityCommand({
+        ReputationEntityType: "RESOURCE",
+        ReputationEntityReference: arn,
+      }),
+    )) as GetReputationEntityCommandOutput;
+    const status = entity.ReputationEntity?.SendingStatusAggregate;
+    if (status) return status !== "DISABLED";
+  } catch (error) {
+    if (errorName(error) !== "AccessDeniedException") throw error;
+  }
   return out.Tenant?.SendingStatus !== "DISABLED";
 }

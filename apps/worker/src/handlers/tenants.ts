@@ -4,6 +4,7 @@ import {
   clearSesTenantPause,
   findInstanceOperator,
   isTeamSuspended,
+  markSesTenantPauseNotified,
   recordSesTenantPause,
   recordTenantAudit,
   recordTenantStatus,
@@ -172,14 +173,9 @@ export interface TenantPauseDeps {
   appBaseUrl?: string | undefined;
 }
 
-/** The audit row and the operator's mail for a tenant SES stopped, or let send again. A failed mail is logged. */
-async function tellOperator(
-  db: Db,
-  deps: TenantPauseDeps,
-  params: { teamId: string; region: string; paused: boolean },
-): Promise<void> {
-  const { teamId, region, paused } = params;
-  const kind = paused ? "team.ses_paused" : "team.ses_resumed";
+type TenantPause = { teamId: string; region: string };
+
+async function auditPause(db: Db, { teamId, region }: TenantPause, paused: boolean) {
   console.warn(`ses tenant: SES ${paused ? "stopped" : "resumed"} team ${teamId} in ${region}`);
   await recordTenantAudit(db, {
     teamId,
@@ -187,21 +183,39 @@ async function tellOperator(
     action: paused ? "team.ses_tenant_paused" : "team.ses_tenant_resumed",
     metadata: { regions: region },
   });
+}
+
+/** Mails the operator that SES stopped the team, or takes its mail again; false when that failed. */
+async function mailOperator(
+  db: Db,
+  deps: TenantPauseDeps,
+  { teamId, region }: TenantPause,
+  paused: boolean,
+): Promise<boolean> {
   try {
     const operator = await findInstanceOperator(db);
-    if (!operator) return;
+    if (!operator) return true;
     const [team] = await db
-      .select({ name: schema.teams.name })
+      .select({ name: schema.teams.name, plan: schema.teams.plan })
       .from(schema.teams)
       .where(eq(schema.teams.id, teamId));
+    if (paused && team?.plan === "system") {
+      // Its own mail goes through the tenant that stopped: this line is what gets out.
+      console.error(
+        `ses tenant: SES stopped the instance's own team in ${region}; account mail, this notice included, waits until it is resumed from /console/safety/${teamId}`,
+      );
+    }
     const content = (paused ? sesTenantPausedMail : sesTenantResumedMail)({
       team: team?.name ?? teamId,
       region,
       url: `${deps.appBaseUrl ?? ""}/console/safety/${teamId}`,
     });
+    const kind = paused ? "team.ses_paused" : "team.ses_resumed";
     await deps.mailer.send(operator.email, { ...content, kind });
+    return true;
   } catch (err) {
     console.error(`ses tenant: operator mail about team ${teamId} failed`, err);
+    return false;
   }
 }
 
@@ -214,7 +228,7 @@ async function tellOperator(
 export async function noteTenantStopped(
   db: Db,
   deps: TenantPauseDeps,
-  pause: { teamId: string; region: string },
+  pause: TenantPause,
 ): Promise<void> {
   if (!(await recordSesTenantPause(db, pause))) return;
   const sends = await tenantSends(deps.clientForRegion(pause.region), {
@@ -224,26 +238,35 @@ export async function noteTenantStopped(
     await clearSesTenantPause(db, pause);
     return;
   }
-  await tellOperator(db, deps, { ...pause, paused: true });
+  await auditPause(db, pause, true);
+  if (await mailOperator(db, deps, pause, true)) await markSesTenantPauseNotified(db, pause);
 }
 
 /**
  * Asks SES about every tenant it stopped and forgets the pauses it lifted,
- * whoever lifted them. A failed read leaves the pause as it is. Returns how
- * many were lifted, for the caller to drain their queues.
+ * whoever lifted them; one still standing whose operator mail never went out
+ * is mailed again. A failed read leaves the pause as it is. Returns how many
+ * were lifted, for the caller to drain their queues.
  */
 export async function recheckTenantPauses(db: Db, deps: TenantPauseDeps): Promise<number> {
   let lifted = 0;
-  for (const pause of await allSesTenantPauses(db)) {
+  for (const { notifiedAt, ...pause } of await allSesTenantPauses(db)) {
     const sends = await tenantSends(deps.clientForRegion(pause.region), {
       tenantName: pause.teamId,
     }).catch((err: unknown) => {
       console.warn(`ses tenant: status unreadable for team ${pause.teamId}`, err);
       return false;
     });
-    if (!sends || !(await clearSesTenantPause(db, pause))) continue;
+    if (!sends) {
+      if (!notifiedAt && (await mailOperator(db, deps, pause, true))) {
+        await markSesTenantPauseNotified(db, pause);
+      }
+      continue;
+    }
+    if (!(await clearSesTenantPause(db, pause))) continue;
     lifted += 1;
-    await tellOperator(db, deps, { ...pause, paused: false });
+    await auditPause(db, pause, false);
+    await mailOperator(db, deps, pause, false);
   }
   return lifted;
 }

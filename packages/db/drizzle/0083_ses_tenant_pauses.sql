@@ -2,6 +2,7 @@ CREATE TABLE "ses_tenant_pauses" (
 	"team_id" uuid NOT NULL,
 	"region" text NOT NULL,
 	"paused_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"notified_at" timestamp with time zone,
 	CONSTRAINT "ses_tenant_pauses_team_id_region_pk" PRIMARY KEY("team_id","region")
 );
 --> statement-breakpoint

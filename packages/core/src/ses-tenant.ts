@@ -75,7 +75,9 @@ export interface TenantStatusOutcome {
  * Sets the team's SES tenant to DISABLED while the team is suspended and to
  * ENABLED otherwise, in every region the team has a domain in and in the one
  * its shared-domain mail was associated in (each is what creates the tenant
- * there). The team is read at call time, so a late retry applies the
+ * there). ENABLED skips a region SES itself stopped the team in: SES stops a
+ * tenant through the same field, and lifting that is the operator's call
+ * (console.teams.resumeSes). The team is read at call time, so a late retry applies the
  * operator's latest decision. The SES call is injected (core does not depend
  * on the SES package) and one region's failure never stops the others. Null
  * when there is nothing to update.
@@ -99,11 +101,16 @@ export async function syncTenantSendingStatus(
     .select({ region: schema.sharedInboxDomains.sesTenantRegion })
     .from(schema.sharedInboxDomains)
     .where(eq(schema.sharedInboxDomains.teamId, params.teamId));
+  if (!team) return null;
+  const status: TenantSendingStatus = team.suspendedAt ? "DISABLED" : "ENABLED";
+  const stopped =
+    status === "ENABLED" ? (await sesTenantPauses(db, params.teamId)).map((p) => p.region) : [];
   const regions = [
     ...new Set([...domains.map((d) => d.region), ...(shared?.region ? [shared.region] : [])]),
-  ].sort();
-  if (!team || regions.length === 0) return null;
-  const status: TenantSendingStatus = team.suspendedAt ? "DISABLED" : "ENABLED";
+  ]
+    .filter((region) => !stopped.includes(region))
+    .sort();
+  if (regions.length === 0) return null;
   const results = await Promise.all(
     regions.map(async (region) => {
       try {
@@ -202,9 +209,23 @@ export async function sesTenantPauses(
 }
 
 /** Every tenant SES holds, for the sweep that asks SES whether it still does. */
-export async function allSesTenantPauses(db: Db): Promise<{ teamId: string; region: string }[]> {
+export async function allSesTenantPauses(
+  db: Db,
+): Promise<{ teamId: string; region: string; notifiedAt: Date | null }[]> {
   const p = schema.sesTenantPauses;
-  return db.select({ teamId: p.teamId, region: p.region }).from(p);
+  return db.select({ teamId: p.teamId, region: p.region, notifiedAt: p.notifiedAt }).from(p);
+}
+
+/** The operator's mail about the pause went out. */
+export async function markSesTenantPauseNotified(
+  db: Db,
+  params: { teamId: string; region: string },
+): Promise<void> {
+  const p = schema.sesTenantPauses;
+  await db
+    .update(p)
+    .set({ notifiedAt: new Date() })
+    .where(and(eq(p.teamId, params.teamId), eq(p.region, params.region)));
 }
 
 /** Records SES's pause; true for the one caller that found it first. */

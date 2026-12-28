@@ -835,7 +835,10 @@ export const consoleTeamsRouter = router({
       const resumed: string[] = [];
       const held: string[] = [];
       const failed: string[] = [];
-      for (const { region } of await sesTenantPauses(ctx.db, team.id)) {
+      const pauses = await sesTenantPauses(ctx.db, team.id);
+      // The worker's recheck got there first.
+      if (pauses.length === 0) return { resumed, held, failed };
+      for (const { region } of pauses) {
         const client = deps.tenantClient(region);
         try {
           await setTenantSendingStatus(client, { tenantName: team.id, status: "REINSTATED" });
@@ -845,7 +848,8 @@ export const consoleTeamsRouter = router({
           } else held.push(region);
         } catch (error) {
           console.warn(`ses tenant: resume failed for team ${team.id} in ${region}`, error);
-          failed.push(region);
+          // The name only: an AWS message carries ARNs and the account id.
+          failed.push(`${region} (${(error as { name?: string } | null)?.name ?? "Error"})`);
         }
       }
       await recordTenantAudit(ctx.db, {

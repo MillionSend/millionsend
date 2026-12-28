@@ -909,6 +909,7 @@ export {
   associateDomainTenant,
   clearSesTenantPause,
   markDomainTenantAssociated,
+  markSesTenantPauseNotified,
   recordSesTenantPause,
   recordTenantAudit,
   recordTenantStatus,

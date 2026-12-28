@@ -346,7 +346,7 @@ export async function fetchDeliverabilityHealth(
   };
 }
 
-export type PauseLiftRefusal = "suspended" | "free" | "not_paused" | "flagged" | "monitor";
+export type PauseLiftRefusal = "suspended" | "free" | "not_paused" | "ses" | "flagged" | "monitor";
 
 /**
  * Why an operator may not lift the team's deliverability pause now, or null
@@ -355,6 +355,8 @@ export type PauseLiftRefusal = "suspended" | "free" | "not_paused" | "flagged" |
 export function pauseLiftRefusal(f: {
   suspended: boolean;
   freePool: boolean;
+  /** SES itself stopped the team's tenant (ses-tenant.ts sesTenantPauses). */
+  sesStopped?: boolean;
   reasons: readonly DeliverabilityReason[];
   openFlag: { reason: string; openedBy: string | null } | null;
   monitorRisk: number | null;
@@ -366,6 +368,8 @@ export function pauseLiftRefusal(f: {
   if (f.freePool) return "free";
   const paused = f.reasons.filter((r) => r.tier === "paused");
   if (paused.length === 0) return "not_paused";
+  // A lift tells the owners their mail goes out again, which SES would still refuse.
+  if (f.sesStopped) return "ses";
   // The cron's own guardrail flag is the pause itself; any other open flag waits on a decision.
   if (f.openFlag && (f.openFlag.reason !== "guardrail" || f.openFlag.openedBy !== null)) {
     return "flagged";

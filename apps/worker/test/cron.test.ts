@@ -1410,6 +1410,17 @@ it("drain releases the account mail of a team past the pause line, off the Syste
   expect(enqueued).toEqual([first, last]);
 });
 
+it("drain releases nothing of a team SES stopped, its account mail included", async () => {
+  const account = { tags: { [SYSTEM_MAIL_TAG]: "password_reset" } };
+  await insertParked(new Date("2026-08-13T00:00:00Z"), "reset", account);
+  await insertParked(new Date("2026-08-13T01:00:00Z"));
+  await db.insert(schema.sesTenantPauses).values({ teamId, region: "sa-east-1" });
+  const deps = { isCloud: false, enqueueSends: async () => {} };
+  expect(await drainQuotaParked(db, deps)).toEqual({ drained: 0, stillParked: 2 });
+  await db.delete(schema.sesTenantPauses);
+  expect(await drainQuotaParked(db, deps)).toEqual({ drained: 2, stillParked: 0 });
+});
+
 it("drain holds a paused team's broadcast rows and releases its transactional ones", async () => {
   const [bc] = await db
     .insert(schema.broadcasts)

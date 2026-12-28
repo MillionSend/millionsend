@@ -1,4 +1,9 @@
-import { deliverabilityHold, sendRefusal, sendRefusalError } from "@millionsend/core";
+import {
+  deliverabilityHold,
+  sendRefusal,
+  sendRefusalError,
+  syncTenantSendingStatus,
+} from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import type { SesIdentityClient, SesTenantClient } from "@millionsend/ses";
@@ -428,17 +433,22 @@ it("tells a stopped tenant from every other refusal", () => {
 describe("a tenant SES stopped", () => {
   const region = "sa-east-1";
   let status: string | Error;
+  let mailFails: boolean;
   let mails: { to: string; subject: string; text: string; kind: string }[];
   let teamId: string;
   const deps = () => ({
     clientForRegion: (): SesTenantClient => ({
-      async send() {
+      async send(command) {
         if (status instanceof Error) throw status;
-        return { Tenant: { SendingStatus: status } };
+        // As AWS documents it: only the entity's aggregate counts both statuses.
+        return command.constructor.name === "GetTenantCommand"
+          ? { Tenant: { TenantArn: "arn:tenant", SendingStatus: "ENABLED" } }
+          : { ReputationEntity: { SendingStatusAggregate: status } };
       },
     }),
     mailer: {
       send: async (to: string, m: { subject: string; text: string; kind: string }) => {
+        if (mailFails) throw new Error("smtp down");
         mails.push({ to, subject: m.subject, text: m.text, kind: m.kind });
       },
     },
@@ -450,6 +460,7 @@ describe("a tenant SES stopped", () => {
   beforeEach(async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     status = "DISABLED";
+    mailFails = false;
     mails = [];
     await db.insert(schema.user).values({ id: "op", name: "Op", email: "op@example.com" });
     teamId = await createTeam(db, "Acme");
@@ -503,9 +514,53 @@ describe("a tenant SES stopped", () => {
     expect(await db.select().from(schema.sesTenantPauses)).toEqual([]);
   });
 
+  it("mails the operator again on the next check while the first mail failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mailFails = true;
+    await noteTenantStopped(db, deps(), { teamId, region });
+    expect(await recheckTenantPauses(db, deps())).toBe(0);
+    mailFails = false;
+    await recheckTenantPauses(db, deps());
+    await recheckTenantPauses(db, deps());
+    expect(mails.map((m) => m.kind)).toEqual(["team.ses_paused"]);
+  });
+
+  it("falls back to the tenant's own status under an IAM policy without GetReputationEntity", async () => {
+    const old = (sendingStatus: string): SesTenantClient => ({
+      async send(command) {
+        if (command.constructor.name === "GetTenantCommand") {
+          return { Tenant: { TenantArn: "arn:tenant", SendingStatus: sendingStatus } };
+        }
+        throw Object.assign(new Error("denied"), { name: "AccessDeniedException" });
+      },
+    });
+    await noteTenantStopped(
+      db,
+      { ...deps(), clientForRegion: () => old("DISABLED") },
+      { teamId, region },
+    );
+    expect(await sendRefusal(db, teamId)).toMatchObject({ pause: "ses" });
+    expect(
+      await recheckTenantPauses(db, { ...deps(), clientForRegion: () => old("REINSTATED") }),
+    ).toBe(1);
+  });
+
+  it("is not lifted by reinstating a team we suspended meanwhile", async () => {
+    await insertDomain(teamId, "acme.dev");
+    await insertDomain(teamId, "acme.com", "us-east-1");
+    await noteTenantStopped(db, deps(), { teamId, region });
+    const set: string[] = [];
+    const setStatus = async (at: string, to: string) => void set.push(`${at} ${to}`);
+    await syncTenantSendingStatus(db, { teamId, setStatus });
+    expect(set).toEqual(["us-east-1 ENABLED"]);
+  });
+
   it("holds the instance's own team too: SES refuses its mail like any other", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await db.update(schema.teams).set({ plan: "system" }).where(eq(schema.teams.id, teamId));
     await noteTenantStopped(db, deps(), { teamId, region });
     expect(await deliverabilityHold(db, teamId)).toBe(true);
+    // The mail about it waits with the rest, so the log has to say it.
+    expect(String(error.mock.calls[0]?.[0])).toContain("stopped the instance's own team");
   });
 });
