@@ -478,6 +478,7 @@
       "suspended": "{team} suspensa · {reason}",
       "reinstated": "{team} reativada",
       "suspendedTenantFailed": "{team} suspensa · o SES não desativou o tenant em {regions}; nova tentativa em segundo plano",
+      "reinstatedSesStopped": "{team} reativada, mas o próprio SES ainda para os e-mails dela em {regions}. Retome no SES pela página da equipe.",
       "reinstatedTenantFailed": "{team} reativada · o SES não reativou o tenant em {regions}; nova tentativa em segundo plano",
       "limits": "Limites salvos para {team}",
       "plan": "{team} · {from} → {to}",

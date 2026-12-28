@@ -777,7 +777,9 @@ export const consoleTeamsRouter = router({
         target: { type: "team", id: team.id },
         metadata: { name: team.name, reason: team.suspensionReason },
       });
-      if (team.suspendedAt && !isSilentlySuspended(team)) {
+      // The mail says sends go out again, which waits on SES where it stopped the team itself.
+      const sesStopped = (await sesTenantPauses(ctx.db, team.id)).map((p) => p.region);
+      if (team.suspendedAt && !isSilentlySuspended(team) && sesStopped.length === 0) {
         await mailTeamOwners(ctx.db, team, "team.reinstated", "/emails", () => ({}));
       }
       if (team.suspensionReason === "review") {
@@ -813,7 +815,7 @@ export const consoleTeamsRouter = router({
       // Before the drain: SES refuses a disabled tenant's sends.
       const tenant = await syncTenant(ctx, team.id);
       await kickQuotaDrain();
-      return { tenant };
+      return { tenant, sesStopped };
     }),
 
   /**
@@ -842,7 +844,8 @@ export const consoleTeamsRouter = router({
         const client = deps.tenantClient(region);
         try {
           await setTenantSendingStatus(client, { tenantName: team.id, status: "REINSTATED" });
-          if (await tenantSends(client, { tenantName: team.id })) {
+          // Unreadable counts as resumed: SES took the change, and a refusal would record it again.
+          if (await tenantSends(client, { tenantName: team.id }).catch(() => true)) {
             await clearSesTenantPause(ctx.db, { teamId: team.id, region });
             resumed.push(region);
           } else held.push(region);

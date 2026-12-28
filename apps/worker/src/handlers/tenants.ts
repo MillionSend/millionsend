@@ -1,8 +1,10 @@
+import { notificationsEmailFrom } from "@millionsend/config";
 import {
   allSesTenantPauses,
   associateDomainTenant,
   clearSesTenantPause,
   findInstanceOperator,
+  findSenderDomainOwner,
   isTeamSuspended,
   markSesTenantPauseNotified,
   recordSesTenantPause,
@@ -196,13 +198,14 @@ async function mailOperator(
     const operator = await findInstanceOperator(db);
     if (!operator) return true;
     const [team] = await db
-      .select({ name: schema.teams.name, plan: schema.teams.plan })
+      .select({ name: schema.teams.name })
       .from(schema.teams)
       .where(eq(schema.teams.id, teamId));
-    if (paused && team?.plan === "system") {
-      // Its own mail goes through the tenant that stopped: this line is what gets out.
+    const from = notificationsEmailFrom();
+    if (paused && from && (await findSenderDomainOwner(db, from))?.teamId === teamId) {
+      // Our own mail goes through the tenant that stopped: this line is what gets out.
       console.error(
-        `ses tenant: SES stopped the instance's own team in ${region}; account mail, this notice included, waits until it is resumed from /console/safety/${teamId}`,
+        `ses tenant: SES stopped the team that sends this instance's own mail in ${region}; account mail, this notice included, waits until it is resumed from /console/safety/${teamId}`,
       );
     }
     const content = (paused ? sesTenantPausedMail : sesTenantResumedMail)({

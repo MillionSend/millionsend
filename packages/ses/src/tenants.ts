@@ -198,7 +198,11 @@ export async function tenantSends(
     const status = entity.ReputationEntity?.SendingStatusAggregate;
     if (status) return status !== "DISABLED";
   } catch (error) {
-    if (errorName(error) !== "AccessDeniedException") throw error;
+    const name = errorName(error);
+    if (name !== "AccessDeniedException" && name !== "NotFoundException") throw error;
+    console.warn(
+      `ses tenant: ses:GetReputationEntity answered ${name}; reading the tenant's own status, which may leave out a hold AWS made`,
+    );
   }
   return out.Tenant?.SendingStatus !== "DISABLED";
 }

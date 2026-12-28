@@ -555,12 +555,38 @@ describe("a tenant SES stopped", () => {
     expect(set).toEqual(["us-east-1 ENABLED"]);
   });
 
+  it("does not keep the retry from lifting our own DISABLED, recorded while it was still outstanding", async () => {
+    await insertDomain(teamId, "acme.dev");
+    await db.insert(schema.auditLog).values({
+      teamId,
+      actorId: "user:op",
+      action: "team.reinstated",
+      target: `team:${teamId}`,
+      createdAt: new Date(Date.now() - 60_000),
+    });
+    // Reinstated, but the ENABLED call failed: SES still refuses, and it reads as SES's doing.
+    await noteTenantStopped(db, deps(), { teamId, region });
+    const set: string[] = [];
+    const setStatus = async (at: string, to: string) => void set.push(`${at} ${to}`);
+    await syncTenantSendingStatus(db, { teamId, setStatus });
+    expect(set).toEqual(["sa-east-1 ENABLED"]);
+  });
+
   it("holds the instance's own team too: SES refuses its mail like any other", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("NOTIFICATIONS_EMAIL_FROM", "Ops <ops@acme.dev>");
+    const domainId = await insertDomain(teamId, "acme.dev");
+    await db
+      .update(schema.domains)
+      .set({ status: "verified", verifiedAt: new Date() })
+      .where(eq(schema.domains.id, domainId));
     await db.update(schema.teams).set({ plan: "system" }).where(eq(schema.teams.id, teamId));
     await noteTenantStopped(db, deps(), { teamId, region });
     expect(await deliverabilityHold(db, teamId)).toBe(true);
     // The mail about it waits with the rest, so the log has to say it.
-    expect(String(error.mock.calls[0]?.[0])).toContain("stopped the instance's own team");
+    expect(String(error.mock.calls[0]?.[0])).toContain(
+      "the team that sends this instance's own mail",
+    );
+    vi.unstubAllEnvs();
   });
 });

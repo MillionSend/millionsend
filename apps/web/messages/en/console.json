@@ -478,6 +478,7 @@
       "suspended": "{team} suspended · {reason}",
       "reinstated": "{team} reinstated",
       "suspendedTenantFailed": "{team} suspended · SES did not disable its tenant in {regions}; retrying in the background",
+      "reinstatedSesStopped": "{team} reinstated, but SES itself still stops its mail in {regions}. Resume it at SES on its review page.",
       "reinstatedTenantFailed": "{team} reinstated · SES did not re-enable its tenant in {regions}; retrying in the background",
       "limits": "Limits saved for {team}",
       "plan": "{team} · {from} → {to}",

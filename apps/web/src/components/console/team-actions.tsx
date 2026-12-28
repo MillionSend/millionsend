@@ -275,14 +275,17 @@ export function useTeamActions(onChanged: () => void): TeamActions {
             reinstate.mutate(
               { id: team.id },
               {
-                onSuccess: ({ tenant }) => {
+                onSuccess: ({ tenant, sesStopped }) => {
                   const regions = tenant?.failed.map((f) => f.region).join(", ");
+                  const stopped = sesStopped.join(", ");
                   done(
-                    regions
-                      ? t("toast.reinstatedTenantFailed", { team: team.name, regions })
-                      : t("toast.reinstated", { team: team.name }),
+                    stopped
+                      ? t("toast.reinstatedSesStopped", { team: team.name, regions: stopped })
+                      : regions
+                        ? t("toast.reinstatedTenantFailed", { team: team.name, regions })
+                        : t("toast.reinstated", { team: team.name }),
                     team.id,
-                    regions ? "warn" : undefined,
+                    stopped || regions ? "warn" : undefined,
                   );
                 },
               },
