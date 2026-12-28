@@ -1059,6 +1059,19 @@
           "confirm": "Bypass"
         }
       },
+      "sesPause": {
+        "title": "Stopped by Amazon SES",
+        "since": "SES refuses this team's mail in {region} since {date}. Queued email waits and new sends are refused.",
+        "action": "Resume at SES",
+        "toast": "{team} · sending again at SES",
+        "held": "AWS itself still holds the team in {regions}. Answer the AWS support case; sending resumes on its own once AWS lifts it.",
+        "failed": "SES didn't accept the change in {regions}. Try again.",
+        "dialog": {
+          "title": "Resume {team} at SES",
+          "lead": "SES stopped this team because of its hard bounces or complaints. Resuming tells SES to ignore those findings until they clear, so make sure the cause is dealt with: the team's rates still count toward the account every team shares.",
+          "confirm": "Resume"
+        }
+      },
       "bouncePause": {
         "title": "Bounce pause line",
         "atDefault": "Sending pauses at a {line} hard-bounce rate over two days, the default.",

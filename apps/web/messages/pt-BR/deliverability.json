@@ -13,6 +13,7 @@
   "sendGuard": {
     "bounce": "As transmissões estão pausadas: sua taxa de bounce permanente é {rate} nos últimos {days} dias, acima do limite de {limit}. Resolva antes de enviar.",
     "complaint": "As transmissões estão pausadas: sua taxa de reclamação é {rate} nos e-mails enviados nos últimos {days} dias, acima do limite de {limit}. Resolva antes de enviar.",
+    "sesPaused": "O envio está pausado: a Amazon SES parou os e-mails desta equipe. Os e-mails já aceitos esperam e saem quando a SES liberar.",
     "suspended": "Esta equipe está suspensa pelo operador da instância. O envio fica desativado até a reativação.",
     "pendingReview": "O envio está pausado aguardando revisão. Não é possível enviar transmissões até o fim da revisão.",
     "operatorPaused": "As transmissões desta equipe estão pausadas pelo operador da instância. E-mails transacionais não são afetados.",

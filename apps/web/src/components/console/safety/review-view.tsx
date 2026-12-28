@@ -40,6 +40,7 @@ import {
   usePlanLabel,
 } from "./parts";
 import { RevealCell, type RevealTeam, useContentReveal } from "./reveal";
+import { SesPauseCard } from "./ses-pause-card";
 import { WaitingList } from "./waiting-list";
 
 const TILE: React.CSSProperties = { padding: "16px 20px" };
@@ -530,6 +531,7 @@ export function ReviewView({ teamId }: { teamId: string }) {
           </div>
         </div>
       ) : null}
+      {team.sesPauses.length > 0 ? <SesPauseCard team={team} onChanged={refetch} /> : null}
       <BouncePauseCard team={team} onChanged={refetch} />
 
       <div className="ms-card" style={{ padding: 20, marginBottom: 16 }}>

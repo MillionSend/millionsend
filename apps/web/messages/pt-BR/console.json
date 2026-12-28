@@ -1059,6 +1059,19 @@
           "confirm": "Dispensar"
         }
       },
+      "sesPause": {
+        "title": "Parada pela Amazon SES",
+        "since": "A SES recusa os e-mails desta equipe em {region} desde {date}. Os e-mails na fila esperam e novos envios são recusados.",
+        "action": "Retomar na SES",
+        "toast": "{team} · enviando de novo na SES",
+        "held": "A própria AWS ainda segura a equipe em {regions}. Responda ao caso de suporte da AWS; o envio volta sozinho quando a AWS liberar.",
+        "failed": "A SES não aceitou a mudança em {regions}. Tente de novo.",
+        "dialog": {
+          "title": "Retomar {team} na SES",
+          "lead": "A SES parou esta equipe por causa dos hard bounces ou das reclamações dela. Retomar diz à SES para ignorar essas constatações até elas passarem, então confirme que a causa foi resolvida: as taxas da equipe continuam contando para a conta que todas as equipes dividem.",
+          "confirm": "Retomar"
+        }
+      },
       "bouncePause": {
         "title": "Linha de pausa por bounces",
         "atDefault": "O envio pausa com taxa de hard bounce de {line} em dois dias, o padrão.",

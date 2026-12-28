@@ -1194,7 +1194,9 @@ content insights (never email bodies), and an instance-wide audit log.
   every region it has a domain or a shared-domain association in, and
   reinstating enables it again; an AWS failure never holds
   the suspension back: the console warns, the audit log records it, and the
-  worker retries.
+  worker retries. When SES stops a tenant by itself, the team's queued email
+  waits, its new sends answer `403 sending_paused`, the operator is emailed,
+  and the team's page offers to resume it at SES.
 - **Sign-up records:** every sign-up's IP and browser are kept in a record
   only the console reads, apart from the sessions, which expire. The hourly
   retention sweep deletes it 90 days after the account is deleted, or 12

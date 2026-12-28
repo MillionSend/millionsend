@@ -16,9 +16,10 @@ import type { TenantSendingStatus } from "@millionsend/core";
  * tenant only succeeds when its identity AND configuration set are
  * associated with it, so association is a precondition, not a nicety.
  *
- * Reputation policies are not attached here: SES-managed defaults apply to
- * each identity. UpdateReputationEntityPolicy on the identity ARN is the
- * follow-up if a stricter per-customer policy is wanted.
+ * Reputation policies are not set here: SES gives every new tenant its
+ * Standard policy, which stops the tenant by itself on a high-severity
+ * finding (hard bounces around 15%, measured over as little as a few hundred
+ * emails).
  */
 
 export type TenantCommand =
@@ -147,12 +148,13 @@ export async function deleteTenant(
 /**
  * Sets the tenant's customer-managed sending status. The reputation entity is
  * addressed by the ARN GetTenant returns, which carries an id SES assigns.
- * Lifting a hold sends ENABLED, never REINSTATED: REINSTATED would also
- * override SES's own reputation findings until they resolve.
+ * Lifting our own hold sends ENABLED, never REINSTATED: REINSTATED also
+ * overrides SES's reputation findings until they resolve, which is for an
+ * operator who chose to lift SES's pause.
  */
 export async function setTenantSendingStatus(
   client: SesTenantClient,
-  params: { tenantName: string; status: TenantSendingStatus },
+  params: { tenantName: string; status: TenantSendingStatus | "REINSTATED" },
 ): Promise<void> {
   const out = (await client.send(
     new GetTenantCommand({ TenantName: params.tenantName }),
@@ -166,4 +168,19 @@ export async function setTenantSendingStatus(
       SendingStatus: params.status,
     }),
   );
+}
+
+/**
+ * Whether SES takes the tenant's mail, the customer-managed status and SES's
+ * own combined. A tenant AWS Trust & Safety stopped stays DISABLED whatever
+ * setTenantSendingStatus sets, and that call still succeeds: read this after it.
+ */
+export async function tenantSends(
+  client: SesTenantClient,
+  params: { tenantName: string },
+): Promise<boolean> {
+  const out = (await client.send(
+    new GetTenantCommand({ TenantName: params.tenantName }),
+  )) as GetTenantCommandOutput;
+  return out.Tenant?.SendingStatus !== "DISABLED";
 }

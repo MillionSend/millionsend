@@ -7,6 +7,7 @@ import {
 import { env, isCloudDeployment, sesTenantsEnabled, supportViewEnabled } from "@millionsend/config";
 import {
   accountMailPhrase,
+  clearSesTenantPause,
   fetchAccountScore,
   fetchDeliverabilityHealth,
   forgetAbuseRecords,
@@ -24,12 +25,14 @@ import {
   parentDomain,
   raisesQuota,
   recordPhishingFingerprints,
+  recordTenantAudit,
   recordTenantStatus,
   resumeMonitorPause,
   SILENT_SUSPENSIONS,
   SUPPORT_VIEW_REASONS,
   SUPPORT_VIEW_SIGN_IN_MINUTES,
   SUSPENSION_REASONS,
+  sesTenantPauses,
   startSupportView,
   suspendTeam,
   syncTenantSendingStatus,
@@ -37,7 +40,12 @@ import {
   teamQuota,
 } from "@millionsend/core";
 import { schema } from "@millionsend/db";
-import { createSesv2Client, type SesTenantClient, setTenantSendingStatus } from "@millionsend/ses";
+import {
+  createSesv2Client,
+  type SesTenantClient,
+  setTenantSendingStatus,
+  tenantSends,
+} from "@millionsend/ses";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, ilike, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -806,5 +814,53 @@ export const consoleTeamsRouter = router({
       const tenant = await syncTenant(ctx, team.id);
       await kickQuotaDrain();
       return { tenant };
+    }),
+
+  /**
+   * Lifts SES's own pause of the team in every region it stopped it in.
+   * SES keeps a tenant that AWS Trust & Safety stopped DISABLED while still
+   * accepting the update, so the status is read back: those regions come
+   * back as `held`, and the worker's recheck clears them once AWS lets go.
+   */
+  resumeSes: operatorProcedure
+    .input(z.object({ id: z.uuid(), reason: z.string().trim().min(1).max(500) }))
+    .mutation(async ({ ctx, input }) => {
+      const team = await loadTeam(ctx.db, input.id);
+      if (team.suspendedAt) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "This team is suspended: reinstate it first.",
+        });
+      }
+      const resumed: string[] = [];
+      const held: string[] = [];
+      const failed: string[] = [];
+      for (const { region } of await sesTenantPauses(ctx.db, team.id)) {
+        const client = deps.tenantClient(region);
+        try {
+          await setTenantSendingStatus(client, { tenantName: team.id, status: "REINSTATED" });
+          if (await tenantSends(client, { tenantName: team.id })) {
+            await clearSesTenantPause(ctx.db, { teamId: team.id, region });
+            resumed.push(region);
+          } else held.push(region);
+        } catch (error) {
+          console.warn(`ses tenant: resume failed for team ${team.id} in ${region}`, error);
+          failed.push(region);
+        }
+      }
+      await recordTenantAudit(ctx.db, {
+        teamId: team.id,
+        actor: { userId: ctx.operator.id },
+        action: resumed.length > 0 ? "team.ses_tenant_resumed" : "team.ses_tenant_update_failed",
+        metadata: {
+          status: "REINSTATED",
+          regions: resumed.join(", "),
+          ...(held.length > 0 ? { held: held.join(", ") } : {}),
+          ...(failed.length > 0 ? { failed: failed.join(", ") } : {}),
+          reason: input.reason,
+        },
+      });
+      if (resumed.length > 0) await kickQuotaDrain();
+      return { resumed, held, failed };
     }),
 });

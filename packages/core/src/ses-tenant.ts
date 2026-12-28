@@ -133,7 +133,11 @@ export async function recordTenantAudit(
   params: {
     teamId: string;
     actor: AuditActor;
-    action: "team.ses_tenant_updated" | "team.ses_tenant_update_failed";
+    action:
+      | "team.ses_tenant_updated"
+      | "team.ses_tenant_update_failed"
+      | "team.ses_tenant_paused"
+      | "team.ses_tenant_resumed";
     metadata: Record<string, unknown>;
   },
 ): Promise<void> {
@@ -177,4 +181,54 @@ export function recordTenantStatus(
         : {}),
     },
   });
+}
+
+/**
+ * The regions where SES itself stopped the team's tenant.
+ * ponytail: one region stops the team's mail in all of them, since a send is
+ * admitted before its domain is known; key the hold by the domain's region if
+ * a team that sends from two ever needs one to go on.
+ */
+export async function sesTenantPauses(
+  db: Db,
+  teamId: string,
+): Promise<{ region: string; pausedAt: Date }[]> {
+  const p = schema.sesTenantPauses;
+  return db
+    .select({ region: p.region, pausedAt: p.pausedAt })
+    .from(p)
+    .where(eq(p.teamId, teamId))
+    .orderBy(p.region);
+}
+
+/** Every tenant SES holds, for the sweep that asks SES whether it still does. */
+export async function allSesTenantPauses(db: Db): Promise<{ teamId: string; region: string }[]> {
+  const p = schema.sesTenantPauses;
+  return db.select({ teamId: p.teamId, region: p.region }).from(p);
+}
+
+/** Records SES's pause; true for the one caller that found it first. */
+export async function recordSesTenantPause(
+  db: Db,
+  params: { teamId: string; region: string },
+): Promise<boolean> {
+  const rows = await db
+    .insert(schema.sesTenantPauses)
+    .values(params)
+    .onConflictDoNothing()
+    .returning({ region: schema.sesTenantPauses.region });
+  return rows.length > 0;
+}
+
+/** Forgets SES's pause; true when there was one. */
+export async function clearSesTenantPause(
+  db: Db,
+  params: { teamId: string; region: string },
+): Promise<boolean> {
+  const p = schema.sesTenantPauses;
+  const rows = await db
+    .delete(p)
+    .where(and(eq(p.teamId, params.teamId), eq(p.region, params.region)))
+    .returning({ region: p.region });
+  return rows.length > 0;
 }

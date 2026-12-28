@@ -83,7 +83,8 @@ async function sendGuardTranslator() {
 
 /**
  * PRECONDITION_FAILED while the team may not send (core sendRefusal: an
- * operator suspension, or trailing rates past SES's pause line) or the
+ * operator suspension, SES's own pause of the team, or trailing rates past
+ * SES's pause line) or the
  * operator paused its broadcasts; read per call so the action bites at once.
  * The message is in the caller's locale.
  */
@@ -97,11 +98,13 @@ async function sendGuard(ctx: { db: Db; teamId: string }): Promise<TRPCError | n
     ? t("sendGuard.operatorPaused")
     : refusal.reason === "team_suspended"
       ? t(refusal.suspension === "review" ? "sendGuard.pendingReview" : "sendGuard.suspended")
-      : t(`sendGuard.${refusal.pause.metric}`, {
-          rate: pct.format(refusal.pause.rate),
-          limit: pct.format(refusal.pause.limit),
-          days: refusal.pause.windowDays,
-        });
+      : refusal.pause === "ses"
+        ? t("sendGuard.sesPaused")
+        : t(`sendGuard.${refusal.pause.metric}`, {
+            rate: pct.format(refusal.pause.rate),
+            limit: pct.format(refusal.pause.limit),
+            days: refusal.pause.windowDays,
+          });
   return new TRPCError({ code: "PRECONDITION_FAILED", message });
 }
 

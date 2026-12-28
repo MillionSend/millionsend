@@ -24,6 +24,7 @@ export * from "./received-emails.js";
 export * from "./reference-data.js";
 export * from "./region-breakers.js";
 export * from "./segments.js";
+export * from "./ses-tenant-pauses.js";
 export * from "./stripe-events.js";
 export * from "./support-view.js";
 export * from "./suppressions.js";

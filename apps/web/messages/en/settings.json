@@ -468,6 +468,8 @@
       "team_reinstated": "Reinstated team",
       "team_sending_pause_lifted": "Lifted sending pause",
       "team_held_for_review": "Sending paused pending review",
+      "team_ses_tenant_paused": "SES stopped the team",
+      "team_ses_tenant_resumed": "SES resumed the team",
       "team_ses_tenant_updated": "Updated SES tenant status",
       "team_ses_tenant_update_failed": "SES tenant status update failed",
       "team_fraud_refunded": "Canceled subscription and refunded as fraud",

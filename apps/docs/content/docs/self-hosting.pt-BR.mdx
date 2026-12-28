@@ -446,6 +446,16 @@ instalam inclui as ações `ses:CreateTenant`, `ses:GetTenant`,
 roda o assistente de novo (ou atualiza a política `millionsend-ses`) antes de
 ligar a flag.
 
+O SES também pode parar um tenant por conta própria, quando os hard bounces ou
+as reclamações dele estão altos (a política padrão age perto de 15% de hard
+bounces) ou por decisão da AWS. O primeiro envio recusado põe a equipe em
+espera: os e-mails na fila esperam em vez de falhar, novos envios respondem
+`403 sending_paused` e o operador recebe um e-mail. A página da equipe em
+Confiança e segurança passa a oferecer **Retomar na SES**, que define
+`REINSTATED`. Uma pausa feita pela AWS Trust & Safety só é retirada pelo caso
+de suporte da AWS. A cada 15 minutos o worker pergunta ao SES sobre as equipes
+em espera e libera as que ele voltou a aceitar.
+
 Com o `SHARED_INBOX_TENANTS` também ligado (veja
 [Domínio compartilhado das caixas](#domínio-compartilhado-das-caixas)), os
 e-mails dos endereços compartilhados de uma equipe também nomeiam o tenant

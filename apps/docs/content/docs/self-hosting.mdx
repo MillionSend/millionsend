@@ -430,6 +430,15 @@ and `ses:UpdateReputationEntityCustomerManagedStatus` actions; an existing
 deployment re-runs the wizard (or updates the `millionsend-ses` policy)
 before turning the flag on.
 
+SES can also stop a tenant by itself, when its hard bounces or complaints are
+high (its standard policy acts at around 15% hard bounces) or on a decision by
+AWS. The first send it refuses puts the team on hold: its queued email waits
+instead of failing, new sends answer `403 sending_paused`, and the operator is
+emailed. The team's page under Trust & safety then offers **Resume at SES**,
+which sets `REINSTATED`. A pause AWS Trust & Safety made lifts only through
+the AWS support case. Every 15 minutes the worker asks SES about the teams on
+hold and releases those it takes mail from again.
+
 With `SHARED_INBOX_TENANTS` on too (see
 [Shared inbox domain](#shared-inbox-domain)), mail from a team's shared
 addresses names its tenant as well. The team's first shared send associates
