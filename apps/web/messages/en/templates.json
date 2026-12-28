@@ -1,4 +1,5 @@
 {
+  "renderTooSlow": "This email takes too long to render. Shorten or simplify its HTML blocks.",
   "list": {
     "title": "Templates",
     "new": "New template",

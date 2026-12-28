@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { mailyDocumentSchema } from "@/lib/email-doc";
-import { renderEmailDocument } from "@/lib/email-render";
+import { renderTeamDocument } from "../email-content";
 import { router, teamProcedure } from "../trpc";
 
 export const emailRouter = router({
@@ -9,5 +9,5 @@ export const emailRouter = router({
    * same render, ahead of persistence, so the preview matches the eventual send. */
   render: teamProcedure
     .input(z.object({ document: mailyDocumentSchema }))
-    .query(({ input }) => renderEmailDocument(input.document)),
+    .query(({ ctx, input }) => renderTeamDocument(ctx.teamId, input.document)),
 });

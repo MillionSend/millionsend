@@ -86,7 +86,7 @@ export const templatesRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const saved = await resolveEditorSave(input);
+      const saved = await resolveEditorSave(ctx.teamId, input);
       const t = schema.templates;
       const [row] = await ctx.db
         .insert(t)
@@ -116,7 +116,7 @@ export const templatesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       await getOwnTemplate(ctx, input.id);
-      const saved = await resolveEditorSave(input);
+      const saved = await resolveEditorSave(ctx.teamId, input);
       const t = schema.templates;
       await ctx.db
         .update(t)

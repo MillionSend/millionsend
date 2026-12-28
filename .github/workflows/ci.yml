@@ -88,6 +88,20 @@ jobs:
           done
           docker logs app
           exit 1
+      # The web process starts this thread on the first editor render, from
+      # source: nothing above loads it.
+      - name: Email render thread runs in the image
+        run: |
+          timeout 60 docker exec -w /app/apps/web app node -e '
+            const { Worker } = require("node:worker_threads");
+            const thread = new Worker("./src/server/email-render-thread.ts", { execArgv: ["--import", "tsx"] });
+            thread.on("message", (m) => {
+              if (m === "ready") return thread.postMessage({ type: "doc", content: [] });
+              console.log(m);
+              process.exit(m.ok ? 0 : 1);
+            });
+            thread.on("error", (error) => { console.error(error); process.exit(1); });
+            thread.on("exit", () => process.exit(1));'
 
   # Whole-history secret scan with the pinned gitleaks image (the GitHub
   # action needs a license key for organization repos; the CLI does not).
