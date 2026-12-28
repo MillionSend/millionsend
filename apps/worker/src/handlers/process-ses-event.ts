@@ -323,7 +323,14 @@ export async function processSesEvent(
           reason: s.reason,
           sourceEmailId: email.id,
         })
-        .onConflictDoNothing()
+        // One row per address, and an opt-out's leaves transactional mail
+        // through: a bounce or complaint takes that row over, or the address
+        // would keep getting it. Any other reason already blocks every send.
+        .onConflictDoUpdate({
+          target: [schema.suppressions.teamId, schema.suppressions.emailHash],
+          set: { reason: s.reason, sourceEmailId: email.id },
+          setWhere: eq(schema.suppressions.reason, "one_click_unsubscribe"),
+        })
         .returning({
           id: schema.suppressions.id,
           email: schema.suppressions.email,

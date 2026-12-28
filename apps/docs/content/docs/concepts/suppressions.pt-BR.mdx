@@ -23,7 +23,10 @@ teve hard bounce ou marcou você como spam.
 - **Manual** — você adicionou o endereço, no painel ou pela API.
 
 Bounces e reclamações chegam como eventos do SES e suprimem o endereço
-automaticamente. Supressões são por equipe.
+automaticamente. Supressões são por equipe. Cada endereço tem uma única
+entrada: um hard bounce ou uma reclamação de quem já tinha se descadastrado
+substitui a entrada de descadastro, e os e-mails transacionais para esse
+endereço também param.
 
 Quando o servidor de destino responde que uma caixa está inativa, o endereço
 é suprimido na hora. Quando responde duas vezes que a caixa de um contato

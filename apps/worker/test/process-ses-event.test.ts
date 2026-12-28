@@ -1,4 +1,4 @@
-import { DAY_MS, hashRecipient } from "@millionsend/core";
+import { DAY_MS, findSuppressed, hashRecipient } from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import type { SerializedSesEvent } from "@millionsend/queue";
@@ -759,6 +759,55 @@ it("duplicate suppression events collapse to one row", async () => {
     .from(schema.suppressions)
     .where(eq(schema.suppressions.emailHash, hashRecipient("dupe@example.com")));
   expect(rows).toHaveLength(1);
+});
+
+it("a complaint or hard bounce takes over the address's opt-out, so transactional mail stops too", async () => {
+  const optOut = async (email: string, reason: "one_click_unsubscribe" | "manual") =>
+    db
+      .insert(schema.suppressions)
+      .values({ teamId, email, emailHash: hashRecipient(email), reason });
+  const rowOf = async (email: string) =>
+    (
+      await db
+        .select()
+        .from(schema.suppressions)
+        .where(eq(schema.suppressions.emailHash, hashRecipient(email)))
+    ).map((r) => ({ reason: r.reason, sourceEmailId: r.sourceEmailId }));
+  const blocked = async (email: string) =>
+    (await findSuppressed(db, teamId, [email], { transactional: true })).has(email);
+
+  await optOut("left@example.com", "one_click_unsubscribe");
+  expect(await blocked("left@example.com")).toBe(false);
+  const complained = await insertSentEmail("mid-left", ["left@example.com"]);
+  await processSesEvent(
+    db,
+    makeEvent({
+      eventType: "Complaint",
+      sesMessageId: "mid-left",
+      complaint: { recipients: ["left@example.com"], complaintFeedbackType: "abuse" },
+    }),
+  );
+  expect(await rowOf("left@example.com")).toEqual([
+    { reason: "complaint", sourceEmailId: complained },
+  ]);
+  expect(await blocked("left@example.com")).toBe(true);
+
+  // A row that already blocks every send keeps its reason.
+  await optOut("blocked@example.com", "manual");
+  await insertSentEmail("mid-blocked", ["blocked@example.com"]);
+  await processSesEvent(
+    db,
+    makeEvent({
+      eventType: "Bounce",
+      sesMessageId: "mid-blocked",
+      bounce: {
+        bounceType: "Permanent",
+        bounceSubType: "General",
+        recipients: ["blocked@example.com"],
+      },
+    }),
+  );
+  expect(await rowOf("blocked@example.com")).toEqual([{ reason: "manual", sourceEmailId: null }]);
 });
 
 it("a redelivered SNS MessageId is fully idempotent — counters included", async () => {
