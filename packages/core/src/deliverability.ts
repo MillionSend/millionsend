@@ -32,10 +32,12 @@ export const PAUSE_COMPLAINT_RATE = 0.001;
 /**
  * The hard-bounce pause lines an operator may give one team instead of
  * PAUSE_BOUNCE_RATE (teams.bounce_pause_rate, whose CHECK mirrors the range).
- * The top stays clear of SES's 10% account pause line: every team in the
- * region shares that account's rate.
+ * Every team in the region shares the SES account's rate, which SES reviews at
+ * 5% and may pause at 10%: the lines from 10% up are for a team whose mail is a
+ * small part of its region's. An SES tenant's Standard reputation policy also
+ * pauses that one team by itself at about 15%.
  */
-export const TEAM_PAUSE_BOUNCE_RATES = [0.06, 0.07, 0.08] as const;
+export const TEAM_PAUSE_BOUNCE_RATES = [0.06, 0.07, 0.08, 0.1, 0.12, 0.15] as const;
 
 /**
  * Below this many sends in a window no tier fires regardless of rate: a
