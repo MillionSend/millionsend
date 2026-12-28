@@ -15,6 +15,10 @@ updates:
       # RESTRICT violations and inherits the host time zone. Lift with the DB.
       - dependency-name: "@electric-sql/pglite"
         versions: [">=0.4.0"]
+      # From 3.15.8 (nodemailer 11) it reads no address out of an unquoted
+      # sender name that holds one; receiving-message.test.ts covers those.
+      - dependency-name: mailparser
+        versions: [">=3.15.8"]
     groups:
       production-dependencies:
         dependency-type: production

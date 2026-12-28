@@ -246,7 +246,7 @@ function walk(raw: Buffer, captureIndex?: number | "all", assess = false): Promi
         ) {
           entry.risky = true;
         }
-        data.release();
+        data.release?.();
       });
     });
     parser.once("error", (err) => {

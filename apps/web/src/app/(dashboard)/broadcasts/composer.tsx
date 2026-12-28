@@ -21,6 +21,7 @@ import { buildMergeOptions } from "@/lib/merge-fields";
 import { statusGlow } from "@/lib/status-glow";
 import { bodyEditorMode, followingText } from "@/lib/template-mode";
 import { useTRPC } from "@/lib/trpc";
+import { guardMessage } from "@/lib/trpc-error";
 import { useLocalDraft } from "@/lib/use-local-draft";
 import { useUnsavedChangesWarning } from "@/lib/use-unsaved-warning";
 import {
@@ -547,8 +548,8 @@ export function BroadcastComposer({ initial }: { initial?: ComposerInitial }) {
       const source = await renderCurrent();
       setSwitchOpen(false);
       enterCode(source);
-    } catch {
-      setSwitchError(tTemplates("html.switchError"));
+    } catch (error) {
+      setSwitchError(guardMessage(error, tTemplates("html.switchError")));
     } finally {
       setSwitching(null);
     }
@@ -576,17 +577,20 @@ export function BroadcastComposer({ initial }: { initial?: ComposerInitial }) {
   // Source beside preview needs the room; every other body stays at reading width.
   const wideBody = mode === "code" && tab === "edit";
 
-  const saveError = createMutation.isError || updateMutation.isError;
+  // A refused render says what to change; any other failure gets the generic copy.
+  const saveFailure = createMutation.error ?? updateMutation.error;
+  const saveError = saveFailure ? guardMessage(saveFailure, t("composer.saveError")) : null;
   // Server guards (deliverability pause, region breaker, unverified sender)
   // already carry a localized, specific message; only unknown failures get
   // the generic copy.
-  const sendErrorMessage = sendMutation.isError
-    ? sendMutation.error.message.includes("APP_BASE_URL")
-      ? t("guard.appBaseUrl")
-      : sendMutation.error.data?.code === "PRECONDITION_FAILED"
-        ? sendMutation.error.message
-        : t("guard.sendError")
-    : null;
+  // The dialog saves before it sends, so a failed save is the later news.
+  const sendErrorMessage =
+    saveError ??
+    (sendMutation.isError
+      ? sendMutation.error.message.includes("APP_BASE_URL")
+        ? t("guard.appBaseUrl")
+        : guardMessage(sendMutation.error, t("guard.sendError"))
+      : null);
 
   return (
     <>
@@ -627,6 +631,8 @@ export function BroadcastComposer({ initial }: { initial?: ComposerInitial }) {
               disabled={!complete}
               onClick={() => {
                 sendMutation.reset();
+                createMutation.reset();
+                updateMutation.reset();
                 setPace("warmup");
                 setSkipInactive(undefined);
                 setGuardOpen(true);
@@ -1029,7 +1035,7 @@ export function BroadcastComposer({ initial }: { initial?: ComposerInitial }) {
 
               {saveError && !guardOpen ? (
                 <p className="ms-field-error" style={{ margin: 0 }}>
-                  {t("composer.saveError")}
+                  {saveError}
                 </p>
               ) : null}
             </div>

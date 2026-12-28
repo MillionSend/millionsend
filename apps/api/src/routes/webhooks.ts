@@ -227,7 +227,7 @@ export function registerWebhookRoutes(app: OpenAPIHono<Env>, db: Db, keyring: Ke
         {
           ...wire(row),
           object: "webhook" as const,
-          signing_secret: secret,
+          ...(secret !== undefined ? { signing_secret: secret } : {}),
           previous_secret_expires_at:
             row.prevSecretExpiresAt && row.prevSecretExpiresAt > new Date()
               ? row.prevSecretExpiresAt.toISOString()

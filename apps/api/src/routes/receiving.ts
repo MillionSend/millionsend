@@ -93,7 +93,8 @@ interface HeldBody {
  * HeldBody streams out of the slot, which frees once the body has been read
  * or the client left, so decrypted messages in memory never outnumber the
  * slots. Its Content-Length keeps the request log from reading a large body
- * back, which would drain the stream ahead of the client.
+ * back, which would drain the stream ahead of the client. A HEAD request is
+ * served by the GET handler and nobody reads its body, so it gets headers only.
  */
 function inContentSlot(
   c: Context<Env>,
@@ -103,14 +104,14 @@ function inContentSlot(
     contentSlot(async () => {
       const out = await load();
       if (out instanceof Response) return resolve(out);
+      const headers = { ...out.headers, "content-length": String(out.bytes.byteLength) };
+      if (c.req.method === "HEAD") return resolve(c.body(null, 200, headers));
       await new Promise<void>((release) => {
         const body = releasingStream(out.bytes, release, {
           signal: c.req.raw.signal,
           maxHoldMs: CONTENT_HOLD_MAX_MS,
         });
-        resolve(
-          c.body(body, 200, { ...out.headers, "content-length": String(out.bytes.byteLength) }),
-        );
+        resolve(c.body(body, 200, headers));
       });
     }).catch(reject);
   });
