@@ -5,8 +5,11 @@
     "15": "Last 15 days",
     "30": "Last 30 days"
   },
+  "view": {
+    "sent": "Sent",
+    "received": "Received"
+  },
   "kpi": {
-    "emails": "Emails",
     "deliverability": "Deliverability rate",
     "allTimeDelivered": "Emails delivered — all-time"
   },
@@ -95,5 +98,16 @@
   "emptyHint": "Metrics appear after your first send — <code>POST /emails</code>.",
   "guardrail": {
     "window": "last {days} days"
+  },
+  "received": {
+    "held": "Held for review",
+    "allTime": "Emails received — all-time",
+    "heldNote": "of received",
+    "heldRow": "Held",
+    "noneHeld": "Nothing was held in this period.",
+    "released": "Released after review",
+    "ofReceived": "{count} of {received} received",
+    "top": "Top inboxes",
+    "all": "See all received mail"
   }
 }

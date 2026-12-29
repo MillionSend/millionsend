@@ -1,4 +1,5 @@
-import { utcDay as coreUtcDay, DAY_MS } from "@millionsend/core";
+import { randomUUID } from "node:crypto";
+import { utcDay as coreUtcDay, DAY_MS, defaultSafety, type InboxKind } from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { createTeam, createTestDb } from "@millionsend/test-utils";
@@ -39,6 +40,7 @@ type Counts = Partial<{
   opened: number;
   clicked: number;
   prefetched: number;
+  received: number;
 }>;
 
 /** A day's counters as the writers leave them: the daily row plus one hourly row at noon UTC. */
@@ -73,6 +75,7 @@ describe("metrics.window", () => {
       opened: 0,
       clicked: 0,
       prefetched: 0,
+      received: 0,
     });
     // Days without a counter row come back as zeros.
     expect(result.days[13]).toEqual({
@@ -86,6 +89,7 @@ describe("metrics.window", () => {
       opened: 0,
       clicked: 0,
       prefetched: 0,
+      received: 0,
     });
     expect(result.totals).toEqual({
       accepted: 15,
@@ -97,6 +101,7 @@ describe("metrics.window", () => {
       opened: 0,
       clicked: 0,
       prefetched: 0,
+      received: 0,
     });
   });
 
@@ -216,6 +221,7 @@ describe("metrics.window", () => {
       opened: 0,
       clicked: 0,
       prefetched: 0,
+      received: 0,
     });
     expect(result.allTimeDelivered).toBe(2);
   });
@@ -296,6 +302,237 @@ describe("metrics.window lifted hard bounces", () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+});
+
+describe("metrics.window received mail", () => {
+  beforeEach(() => vi.stubEnv("RECEIVING_MX_HOST", "mx.example.net"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("counts received mail on the viewer's days, and all of it ever, for the caller's team", async () => {
+    const teamId = await createTeam(db, "acme");
+    const other = await createTeam(db, "other");
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-07T15:00:00Z"));
+    try {
+      // 00:30 UTC on the 7th is still the 6th in São Paulo.
+      await insertHour(teamId, "2026-09-07T00:00:00Z", { received: 4 });
+      await insertHour(teamId, "2026-09-07T12:00:00Z", { received: 2 });
+      await db.insert(schema.usageCounters).values([
+        { teamId, day: "2026-09-07", received: 6 },
+        { teamId, day: "2026-01-02", received: 2_000_000_000 },
+        { teamId, day: "2026-01-03", received: 2_000_000_000 },
+      ]);
+      await insertCounter(other, "2026-09-07", { received: 50 });
+
+      const result = await callerFor(teamId).metrics.window({ days: 7, tz: "America/Sao_Paulo" });
+
+      expect(result.days.slice(-2).map((d) => [d.day, d.received])).toEqual([
+        ["2026-09-06", 4],
+        ["2026-09-07", 2],
+      ]);
+      expect(result.totals.received).toBe(6);
+      expect(result.allTimeReceived).toBe(4_000_000_006);
+      expect(result.allTimeSent).toBe(0);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("reads zero all-time where the instance takes no mail, so no Received tab shows", async () => {
+    vi.stubEnv("RECEIVING_MX_HOST", "");
+    const teamId = await createTeam(db, "acme");
+    await insertCounter(teamId, utcDay(0), { received: 3 });
+    expect((await callerFor(teamId).metrics.window()).allTimeReceived).toBe(0);
+  });
+});
+
+describe("metrics.received", () => {
+  async function insertInbox(teamId: string, name: string, kind: InboxKind): Promise<string> {
+    const [domain] = await db
+      .insert(schema.domains)
+      .values({ teamId, name: `${name}.example.com`, region: "us-east-1", status: "verified" })
+      .returning({ id: schema.domains.id });
+    if (!domain) throw new Error("no domain");
+    const [inbox] = await db
+      .insert(schema.inboxes)
+      .values({
+        teamId,
+        kind,
+        emailAddress: `${name}@in.example.com`,
+        localPart: name,
+        domainId: domain.id,
+        name,
+        safety: defaultSafety(kind, false),
+      })
+      .returning({ id: schema.inboxes.id });
+    if (!inbox) throw new Error("no inbox");
+    return inbox.id;
+  }
+
+  /** A stored email's membership in `inboxId`, as a hold at `heldAt` left it. */
+  async function insertHeld(
+    teamId: string,
+    inboxId: string,
+    heldAt: string,
+    deliveredAt?: string,
+  ): Promise<string> {
+    const [email] = await db
+      .insert(schema.receivedEmails)
+      .values({
+        teamId,
+        domainIds: [],
+        rawSha256: randomUUID(),
+        messageId: `<${randomUUID()}@sender.example.com>`,
+        from: "ana@sender.example.com",
+        receivedFor: ["orders@in.example.com"],
+        envelope: { mailFrom: "", clientIp: "192.0.2.1", helo: "h", tls: null },
+        authentication: { spf: "pass", dkim: "pass", dmarc: "pass", arc: "none" },
+        sizeBytes: 100,
+      })
+      .returning({ id: schema.receivedEmails.id });
+    const [thread] = await db
+      .insert(schema.inboxThreads)
+      .values({ teamId, inboxId })
+      .returning({ id: schema.inboxThreads.id });
+    if (!email || !thread) throw new Error("no email");
+    await db.insert(schema.receivedEmailInboxes).values({
+      receivedEmailId: email.id,
+      inboxId,
+      teamId,
+      threadId: thread.id,
+      address: "orders@in.example.com",
+      senderTrust: "unauthenticated",
+      verdict: deliveredAt ? "clean" : "quarantined",
+      quarantinedAt: new Date(heldAt),
+      deliveredAt: deliveredAt ? new Date(deliveredAt) : null,
+    });
+    return email.id;
+  }
+
+  /** One inbox_activity row about `emailId`: a hold with its reason, or a release. */
+  async function record(
+    teamId: string,
+    inboxId: string,
+    emailId: string,
+    at: string,
+    reason: string | null,
+  ): Promise<void> {
+    await db.insert(schema.inboxActivity).values({
+      teamId,
+      inboxId,
+      actor: "system",
+      action: reason === null ? "email.released" : "email.quarantined",
+      emailId,
+      decision:
+        reason === null
+          ? { result: "released", reasons: [] }
+          : { result: "quarantined", reasons: [reason] },
+      createdAt: new Date(at),
+    });
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("counts a held email once, on its first local day with its newest reason, and its release", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-07T15:00:00Z"));
+    const teamId = await createTeam(db, "acme");
+    const other = await createTeam(db, "other");
+    const agent = await insertInbox(teamId, "orders", "agent");
+    const second = await insertInbox(teamId, "billing", "agent");
+    const theirs = await insertInbox(other, "theirs", "agent");
+
+    // Held on the 5th in São Paulo, screened again two days later, held in a second inbox too.
+    const twice = randomUUID();
+    await record(teamId, agent, twice, "2026-09-06T01:00:00Z", "unscreened");
+    await record(teamId, second, twice, "2026-09-06T01:00:05Z", "unscreened");
+    await record(teamId, agent, twice, "2026-09-07T10:00:00Z", "phishing");
+    await record(teamId, agent, twice, "2026-09-07T11:00:00Z", null);
+    await record(teamId, agent, randomUUID(), "2026-09-07T09:00:00Z", "phishing");
+    await record(teamId, agent, randomUUID(), "2026-09-07T09:30:00Z", "injection");
+    // First held before the window: it belongs to that day, whatever came later.
+    const earlier = await insertHeld(teamId, agent, "2026-09-01T12:00:00Z");
+    await record(teamId, agent, earlier, "2026-09-01T12:00:00Z", "unscreened");
+    await record(teamId, agent, earlier, "2026-09-06T12:00:00Z", "phishing");
+    await record(teamId, agent, earlier, "2026-09-06T13:00:00Z", null);
+    // A later screening found this one clean: delivered, and no row says so.
+    const cleared = await insertHeld(teamId, agent, "2026-09-07T12:00:00Z", "2026-09-07T12:01:00Z");
+    await record(teamId, agent, cleared, "2026-09-07T12:00:00Z", "unscreened");
+    await record(other, theirs, randomUUID(), "2026-09-07T09:00:00Z", "virus");
+
+    const result = await callerFor(teamId).metrics.received({ days: 3, tz: "America/Sao_Paulo" });
+
+    expect(result.heldByDay).toEqual({ "2026-09-05": 1, "2026-09-07": 3 });
+    expect(result).toMatchObject({ held: 4, released: 2, heldApplies: true });
+    expect(result.reasons).toEqual([
+      { reason: "phishing", count: 2 },
+      { reason: "injection", count: 1 },
+      { reason: "unscreened", count: 1 },
+    ]);
+  });
+
+  it("ranks the team's five busiest inboxes over the window's UTC days", async () => {
+    const teamId = await createTeam(db, "acme");
+    const other = await createTeam(db, "other");
+    const ids: string[] = [];
+    for (const [i, name] of ["a", "b", "c", "d", "e", "f"].entries()) {
+      const inboxId = await insertInbox(teamId, name, "human");
+      ids.push(inboxId);
+      await db.insert(schema.inboxUsageDaily).values([
+        { inboxId, day: utcDay(0), received: i + 1 },
+        { inboxId, day: utcDay(6), received: 10 },
+        { inboxId, day: utcDay(7), received: 1_000 - i },
+      ]);
+    }
+    // An inbox that only sent took nothing in.
+    const quiet = await insertInbox(teamId, "quiet", "human");
+    await db
+      .insert(schema.inboxUsageDaily)
+      .values({ inboxId: quiet, day: utcDay(0), recipients: 9 });
+    const theirs = await insertInbox(other, "theirs", "human");
+    await db
+      .insert(schema.inboxUsageDaily)
+      .values({ inboxId: theirs, day: utcDay(0), received: 500 });
+
+    const { topInboxes } = await callerFor(teamId).metrics.received({ days: 7 });
+
+    expect(topInboxes).toEqual(
+      [5, 4, 3, 2, 1].map((i) => ({
+        id: ids[i],
+        address: `${"abcdef"[i]}@in.example.com`,
+        received: i + 11,
+      })),
+    );
+  });
+
+  it("ranks inboxes by the first UTC day of a viewer whose evening is already tomorrow's", async () => {
+    // 21:30 on the 7th in São Paulo, where the window opens on the 1st.
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-08T00:30:00Z"));
+    const teamId = await createTeam(db, "acme");
+    const inboxId = await insertInbox(teamId, "orders", "human");
+    await db.insert(schema.inboxUsageDaily).values([
+      { inboxId, day: "2026-08-31", received: 7 },
+      { inboxId, day: "2026-09-01", received: 100 },
+    ]);
+    const { topInboxes } = await callerFor(teamId).metrics.received({
+      days: 7,
+      tz: "America/Sao_Paulo",
+    });
+    expect(topInboxes).toMatchObject([{ id: inboxId, received: 100 }]);
+  });
+
+  it("says holding applies once the team has an agent inbox or held mail", async () => {
+    const teamId = await createTeam(db, "acme");
+    const other = await createTeam(db, "other");
+    const person = await insertInbox(teamId, "ana", "human");
+    await insertInbox(other, "bot", "agent");
+    const applies = async () => (await callerFor(teamId).metrics.received()).heldApplies;
+
+    expect(await applies()).toBe(false);
+    await record(teamId, person, randomUUID(), new Date().toISOString(), "virus");
+    expect(await applies()).toBe(true);
+    await db.delete(schema.inboxActivity);
+    await insertInbox(teamId, "orders", "agent");
+    expect(await applies()).toBe(true);
   });
 });
 
