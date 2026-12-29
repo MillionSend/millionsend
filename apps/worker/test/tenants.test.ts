@@ -531,6 +531,44 @@ describe("a tenant SES stopped", () => {
     await recheckTenantPauses(db, deps());
     await recheckTenantPauses(db, deps());
     expect(mails.map((m) => m.kind)).toEqual(["team.ses_paused"]);
+    // On record from the first refusal, whatever became of the mail.
+    expect(await audited()).toEqual([[null, "team.ses_tenant_paused", `team:${teamId}`]]);
+  });
+
+  it("remembers a stop SES made on a team we then suspended, and says so after the reinstatement", async () => {
+    await insertDomain(teamId, "acme.dev");
+    const byPolicy = async () => true;
+    await db
+      .update(schema.teams)
+      .set({ suspendedAt: new Date(), suspensionReason: "manual" })
+      .where(eq(schema.teams.id, teamId));
+    await syncTenantSendingStatus(db, { teamId, setStatus: byPolicy });
+    // Our DISABLED wrote over the policy's cause: SES now reads as if the hold were ours.
+    cause = "Status manually updated.";
+    await recheckTenantPauses(db, deps());
+    expect(mails).toEqual([]);
+
+    await db.update(schema.teams).set({ suspendedAt: null, suspensionReason: null });
+    const set: string[] = [];
+    const setStatus = async (at: string, to: string) => set.push(`${at} ${to}`) < 1;
+    expect(await syncTenantSendingStatus(db, { teamId, setStatus })).toBeNull();
+    expect(set).toEqual([]);
+    await db.update(schema.sesTenantPauses).set({ pausedAt: new Date(Date.now() - 16 * 60_000) });
+    await recheckTenantPauses(db, deps());
+    expect(mails.map((m) => m.kind)).toEqual(["team.ses_paused"]);
+  });
+
+  it("does not call a region SES's policy holds re-enabled", async () => {
+    await insertDomain(teamId, "acme.dev");
+    await insertDomain(teamId, "acme.com", "us-east-1");
+    const setStatus = async (at: string) => at === "us-east-1";
+    expect(await syncTenantSendingStatus(db, { teamId, setStatus })).toEqual({
+      status: "ENABLED",
+      updated: ["sa-east-1"],
+      held: ["us-east-1"],
+      failed: [],
+    });
+    expect(await db.select().from(schema.sesTenantPauses)).toMatchObject([{ region: "us-east-1" }]);
   });
 
   it("falls back to the tenant's own status under an IAM policy without GetReputationEntity", async () => {
@@ -558,7 +596,7 @@ describe("a tenant SES stopped", () => {
     await insertDomain(teamId, "acme.com", "us-east-1");
     await noteTenantStopped(db, deps(), { teamId, region });
     const set: string[] = [];
-    const setStatus = async (at: string, to: string) => void set.push(`${at} ${to}`);
+    const setStatus = async (at: string, to: string) => set.push(`${at} ${to}`) < 1;
     await syncTenantSendingStatus(db, { teamId, setStatus });
     expect(set).toEqual(["us-east-1 ENABLED"]);
   });
@@ -575,7 +613,7 @@ describe("a tenant SES stopped", () => {
     // Reinstated, but the ENABLED call failed: SES still refuses, and it reads as SES's doing.
     await noteTenantStopped(db, deps(), { teamId, region });
     const set: string[] = [];
-    const setStatus = async (at: string, to: string) => void set.push(`${at} ${to}`);
+    const setStatus = async (at: string, to: string) => set.push(`${at} ${to}`) < 1;
     await syncTenantSendingStatus(db, { teamId, setStatus });
     expect(set).toEqual(["sa-east-1 ENABLED"]);
   });
@@ -597,7 +635,7 @@ describe("a tenant SES stopped", () => {
       createdAt: new Date(Date.now() + 1000),
     });
     const set: string[] = [];
-    const setStatus = async (at: string, to: string) => void set.push(`${at} ${to}`);
+    const setStatus = async (at: string, to: string) => set.push(`${at} ${to}`) < 1;
     await syncTenantSendingStatus(db, { teamId, setStatus });
     expect(set).toEqual(["sa-east-1 ENABLED"]);
     const rows = await audited();
@@ -628,6 +666,8 @@ describe("a tenant SES stopped", () => {
     status = Object.assign(new Error("throttled"), { name: "TooManyRequestsException" });
     await noteTenantStopped(db, deps(), { teamId, region });
     expect(await deliverabilityHold(db, teamId)).toBe(true);
+    // The check right after ENABLED lands may meet the same throttle.
+    await recheckTenantPauses(db, deps(), teamId);
     expect(mails).toEqual([]);
     status = "DISABLED";
     await recheckTenantPauses(db, deps());

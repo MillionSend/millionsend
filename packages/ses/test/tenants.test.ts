@@ -134,7 +134,7 @@ describe("setTenantSendingStatus", () => {
       GetTenantCommand: { Tenant: { TenantArn: tenantArn } },
     });
     await setTenantSendingStatus(client, { tenantName: "team-1", status: "DISABLED" });
-    expect(calls).toEqual([
+    expect(calls.filter((c) => c.name !== "GetReputationEntityCommand")).toEqual([
       { name: "GetTenantCommand", input: { TenantName: "team-1" } },
       {
         name: "UpdateReputationEntityCustomerManagedStatusCommand",
@@ -176,15 +176,29 @@ it.each([
   ["SES's reputation policy", { Status: "DISABLED", Cause: BY_POLICY }, false],
   ["an operator's REINSTATED", { Status: "REINSTATED", Cause: BY_HAND }, false],
 ])("ENABLED over %s", async (_what, CustomerManagedStatus, updates) => {
+  const byPolicy = CustomerManagedStatus.Cause === BY_POLICY;
   const { client, calls } = entityClient({ CustomerManagedStatus });
-  await setTenantSendingStatus(client, { tenantName: "team-1", status: "ENABLED" });
+  const params = { tenantName: "team-1", status: "ENABLED" } as const;
+  expect(await setTenantSendingStatus(client, params)).toBe(byPolicy);
   expect(calls.some((c) => c.name.startsWith("Update"))).toBe(updates);
-  // The operator's own choices are never second-guessed.
+  // The operator's own choices are never second-guessed, and DISABLED says what it wrote over.
   for (const status of ["DISABLED", "REINSTATED"] as const) {
     const direct = entityClient({ CustomerManagedStatus });
-    await setTenantSendingStatus(direct.client, { tenantName: "team-1", status });
+    expect(await setTenantSendingStatus(direct.client, { ...params, status })).toBe(
+      byPolicy && status === "DISABLED",
+    );
     expect(direct.calls.at(-1)?.input).toMatchObject({ SendingStatus: status });
   }
+});
+
+it("an unreadable reputation never holds back a suspension, and makes ENABLED try again", async () => {
+  const throttled = () => entityClient(named("TooManyRequestsException"));
+  const { client, calls } = throttled();
+  await setTenantSendingStatus(client, { tenantName: "team-1", status: "DISABLED" });
+  expect(calls.at(-1)?.input).toMatchObject({ SendingStatus: "DISABLED" });
+  await expect(
+    setTenantSendingStatus(throttled().client, { tenantName: "team-1", status: "ENABLED" }),
+  ).rejects.toMatchObject({ name: "TooManyRequestsException" });
 });
 
 it.each([

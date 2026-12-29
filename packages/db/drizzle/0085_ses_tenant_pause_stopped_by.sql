@@ -1,0 +1,1 @@
+ALTER TABLE "ses_tenant_pauses" ADD COLUMN "stopped_by" text;

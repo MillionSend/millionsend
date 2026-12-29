@@ -910,7 +910,6 @@ export {
   associateDomainTenant,
   clearSesTenantPause,
   markDomainTenantAssociated,
-  markSesTenantPauseNotified,
   recordSesTenantPause,
   recordTenantAudit,
   recordTenantStatus,
@@ -918,6 +917,7 @@ export {
   syncTenantSendingStatus,
   type TenantSendingStatus,
   type TenantStatusOutcome,
+  updateSesTenantPause,
 } from "./ses-tenant.js";
 export {
   type FetchedImage,

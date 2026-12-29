@@ -198,18 +198,26 @@ async function readReputation(
  * that, and one SES's reputation policy stopped stays stopped, so a retry
  * that comes back to a region already settled never undoes either. Lifting
  * SES's pause takes REINSTATED, which overrides its reputation findings
- * until they resolve and is for an operator to choose.
+ * until they resolve and is for an operator to choose. True when the policy
+ * has the tenant stopped: DISABLED writes over its cause, so the caller has
+ * to remember it.
  */
 export async function setTenantSendingStatus(
   client: SesTenantClient,
   params: { tenantName: string; status: TenantSendingStatus | "REINSTATED" },
-): Promise<void> {
+): Promise<boolean> {
   const arn = (await readTenant(client, params.tenantName))?.TenantArn;
   if (!arn) throw new Error("SES tenant response carried no ARN");
-  if (params.status === "ENABLED") {
-    const held = (await readReputation(client, arn))?.CustomerManagedStatus;
-    const byPolicy = held?.Status === "DISABLED" && SET_BY_POLICY.test(held.Cause ?? "");
-    if (held?.Status === "REINSTATED" || byPolicy) return;
+  let byPolicy = false;
+  if (params.status !== "REINSTATED") {
+    const entity = await readReputation(client, arn).catch((error: unknown) => {
+      // A suspension never waits on a read.
+      if (params.status === "DISABLED") return undefined;
+      throw error;
+    });
+    const held = entity?.CustomerManagedStatus;
+    byPolicy = held?.Status === "DISABLED" && SET_BY_POLICY.test(held.Cause ?? "");
+    if (params.status === "ENABLED" && (byPolicy || held?.Status === "REINSTATED")) return byPolicy;
   }
   await client.send(
     new UpdateReputationEntityCustomerManagedStatusCommand({
@@ -218,6 +226,7 @@ export async function setTenantSendingStatus(
       SendingStatus: params.status,
     }),
   );
+  return byPolicy;
 }
 
 /**

@@ -1378,6 +1378,7 @@ describe("suspend / reinstate and the team's SES tenant", () => {
     expect(suspended.tenant).toEqual({
       status: "DISABLED",
       updated: ["sa-east-1", "us-east-1"],
+      held: [],
       failed: [],
     });
     expect((await auditRows("team.ses_tenant_updated"))[0]).toMatchObject({
@@ -1416,8 +1417,8 @@ describe("suspend / reinstate and the team's SES tenant", () => {
       return { sesStopped, text: h.sent[0]?.text, regions: ses.updates().length };
     };
 
-    // SES's own pause, as the operator was told: ENABLED leaves that region alone.
-    await db.insert(schema.sesTenantPauses).values({ ...pause, notifiedAt: new Date() });
+    // SES's own pause: ENABLED leaves that region alone.
+    await db.insert(schema.sesTenantPauses).values({ ...pause, stoppedBy: "ses" });
     expect(await reinstate()).toEqual({
       sesStopped: ["sa-east-1"],
       text: expect.stringContaining("Amazon SES, which delivers its mail, still has it stopped"),
@@ -1425,8 +1426,8 @@ describe("suspend / reinstate and the team's SES tenant", () => {
     });
     expect(ses.retried).toEqual([]);
 
-    // Never told: a send refused while our own hold still stood.
-    await db.update(schema.sesTenantPauses).set({ notifiedAt: null });
+    // A send refused while our own hold still stood.
+    await db.update(schema.sesTenantPauses).set({ stoppedBy: "ours" });
     expect(await reinstate()).toEqual({
       sesStopped: [],
       text: expect.stringContaining("Sends go out again"),
@@ -1515,6 +1516,7 @@ describe("suspend / reinstate and the team's SES tenant", () => {
     expect(tenant).toEqual({
       status: "DISABLED",
       updated: ["sa-east-1"],
+      held: [],
       failed: [{ region: "us-east-1", error: "AccessDeniedException" }],
     });
     expect(ses.retried).toEqual([tenantTeam]);
