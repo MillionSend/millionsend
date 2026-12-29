@@ -47,6 +47,7 @@ const core = vi.hoisted(() => ({
   sendDraft: vi.fn(),
   rejectDraft: vi.fn(),
   updateDraft: vi.fn(),
+  forwardInThread: vi.fn(),
   replyInThread: vi.fn(),
   sendNewFromInbox: vi.fn(),
   listQuarantined: vi.fn(),
@@ -220,9 +221,13 @@ describe("where the instance takes no mail", () => {
 
 describe("the sidebar's unread count", () => {
   it("counts the session's team, for any member and under a support view", async () => {
-    core.teamUnreadThreads.mockResolvedValue(7);
-    expect(await caller(acme, "member").inboxes.unread()).toBe(7);
-    expect(await caller(acme, "viewer", view()).inboxes.unread()).toBe(7);
+    core.teamUnreadThreads.mockResolvedValue({ count: 7, newest: null });
+    const unread = { count: 7, newest: null, at: expect.any(Date) };
+    expect(await caller(acme, "member").inboxes.unread()).toEqual({ ...unread, teamId: acme });
+    expect(await caller(acme, "viewer", view()).inboxes.unread()).toEqual({
+      ...unread,
+      teamId: null,
+    });
     expect(core.teamUnreadThreads.mock.calls.map((call) => call[1])).toEqual([acme, acme]);
   });
 });
@@ -358,9 +363,101 @@ describe("tiers", () => {
         threadId,
         emailId,
         body: { html, text: "Thanks, Ana.", reply_all: true },
-        fromName: "teammate",
+        personal: { fromName: "teammate", sign: true },
       }),
     );
+  });
+
+  it("forwards with copies, a subject and a time, as the person", async () => {
+    core.forwardInThread.mockResolvedValue({
+      kind: "sent",
+      email: { email_id: "email-5" },
+      threadId,
+      inboxId,
+    });
+    const emailId = randomUUID();
+    const scheduledAt = new Date(Date.now() + 3_600_000);
+    const send = {
+      inboxId,
+      threadId,
+      emailId,
+      to: ["leo@example.com"],
+      cc: ["ops@example.com"],
+      subject: "Fwd: Order",
+      html: "<p>FYI</p>",
+      text: "FYI",
+      mode: "attachment" as const,
+      scheduledAt,
+    };
+    await caller(acme, "member").inboxes.forward(send);
+    expect(core.forwardInThread).toHaveBeenCalledWith(
+      db,
+      expect.anything(),
+      expect.objectContaining({
+        teamId: acme,
+        actor: user,
+        emailId,
+        body: {
+          to: ["leo@example.com"],
+          cc: ["ops@example.com"],
+          subject: "Fwd: Order",
+          html: "<p>FYI</p>",
+          text: "FYI",
+          mode: "attachment",
+        },
+        personal: { scheduledAt, sign: true },
+      }),
+    );
+    for (const days of [31, -1]) {
+      const at = new Date(Date.now() + days * 86_400_000);
+      await expect(
+        caller(acme).inboxes.forward({ ...send, scheduledAt: at }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+  });
+
+  it("cancels a send still waiting for its time, of the inbox's own only", async () => {
+    const waiting = async (over: Partial<typeof schema.emails.$inferInsert> = {}) => {
+      const [row] = await db
+        .insert(schema.emails)
+        .values({
+          teamId: acme,
+          inboxId,
+          threadId,
+          from: "orders@in.acme.test",
+          to: ["ana@example.com"],
+          subject: "Later",
+          scheduledAt: new Date(Date.now() + 3_600_000),
+          ...over,
+        })
+        .returning({ id: schema.emails.id });
+      return row?.id as string;
+    };
+    const emailId = await waiting();
+    const member = caller(acme, "member").inboxes;
+    expect(await member.cancelScheduled({ inboxId, emailId })).toEqual({ id: emailId });
+    await expect(member.cancelScheduled({ inboxId, emailId })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "already_sent",
+    });
+    for (const other of [
+      await waiting({ inboxId: null }),
+      await waiting({ teamId: beta, inboxId: null, threadId: null }),
+    ]) {
+      await expect(member.cancelScheduled({ inboxId, emailId: other })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+    }
+  });
+
+  it("suggests teammates, then whom the inbox had mail with, latest first", async () => {
+    await db.insert(schema.inboxCorrespondents).values([
+      { inboxId, address: "old@example.com", lastSeenAt: new Date("2026-01-01") },
+      { inboxId, address: "new@example.com", lastSeenAt: new Date("2026-02-01") },
+    ]);
+    const list = await caller(acme, "member").inboxes.addresses({ id: inboxId });
+    expect(list).toEqual(["mo@acme.test", "owner@acme.test", "new@example.com", "old@example.com"]);
+    expect(await caller(beta).inboxes.addresses({ id: inboxId })).not.toContain("new@example.com");
   });
 });
 
@@ -494,15 +591,17 @@ describe("support view", () => {
   });
 
   it("reads thread messages and drafts as their envelope only", async () => {
+    const emailId = randomUUID();
     core.listThreadEmails.mockResolvedValue({
       data: [
         {
-          id: "m1",
+          id: emailId,
           direction: "inbound",
           subject: "Order",
           html: "<p>secret</p>",
           text: "secret",
           extracted_text: "secret",
+          attachments: [{ id: "a1", filename: "order.pdf", size: 9 }],
           screening: { verdict: "clean" },
         },
       ],
@@ -522,12 +621,15 @@ describe("support view", () => {
     );
     expect(page.items).toEqual([
       {
-        id: "m1",
+        id: emailId,
         direction: "inbound",
         subject: "Order",
         html: null,
         text: null,
         extracted_text: null,
+        attachments: [{ id: "a1", filename: "order.pdf", size: 9, download_url: null }],
+        raw_url: null,
+        quotable: true,
         screening: { verdict: "clean", released_by: null, released_at: null },
       },
     ]);
@@ -555,11 +657,15 @@ describe("support view", () => {
       },
     ]);
 
-    // The owner reads the same message whole.
+    // The owner reads the same message whole, its file and source a click away.
     expect(
       (await caller(acme).inboxes.threads.emails({ inboxId, threadId })).items[0],
     ).toMatchObject({
       text: "secret",
+      raw_url: expect.stringContaining(`/receiving/raw/${emailId}?`),
+      attachments: [
+        { download_url: expect.stringContaining(`/receiving/attachments/${emailId}/a1?`) },
+      ],
     });
   });
 });
@@ -676,9 +782,9 @@ describe("releasing held mail", () => {
     ).rejects.toMatchObject({ code: "CONFLICT", message: "not_quarantined" });
   });
 
-  it("says who released a message in the thread, and when", async () => {
+  it("says who released a message in the thread, and what a sent one passed on", async () => {
     const releasedId = await received(acme);
-    const keptId = await received(acme);
+    const keptId = await received(acme, { extractedKinds: ["code"] });
     const at = new Date("2026-10-17T09:30:00Z");
     await db.insert(schema.receivedEmailInboxes).values([
       {
@@ -706,19 +812,39 @@ describe("releasing held mail", () => {
         deliveredAt: at,
       },
     ]);
+    const later = new Date(Date.now() + 3_600_000);
+    const [forward] = await db
+      .insert(schema.emails)
+      .values({
+        teamId: acme,
+        inboxId,
+        threadId,
+        from: "orders@in.acme.test",
+        to: ["leo@example.com"],
+        subject: "Fwd: Order",
+        forwardOf: keptId,
+        scheduledAt: later,
+      })
+      .returning({ id: schema.emails.id });
+    const forwardId = forward?.id as string;
+    const wire = { direction: "inbound", virus_verdict: "fail", attachments: [] };
+    const out = { id: forwardId, direction: "outbound", attachments: [] };
     core.listThreadEmails.mockResolvedValue({
       data: [
-        { id: releasedId, direction: "inbound", screening: { verdict: "released" } },
-        { id: keptId, direction: "inbound", screening: { verdict: "clean" } },
-        { id: "sent-1", direction: "outbound" },
+        { ...wire, id: releasedId, screening: { verdict: "released" } },
+        { ...wire, id: keptId, screening: { verdict: "clean" } },
+        { ...out, status: "queued" },
+        { ...out, status: "canceled" },
       ],
       hasMore: false,
     });
     const page = await caller(acme, "member").inboxes.threads.emails({ inboxId, threadId });
+    // Mail carrying malware gets no link.
+    const blocked = { ...wire, raw_url: null, quotable: true };
     expect(page.items).toEqual([
       {
+        ...blocked,
         id: releasedId,
-        direction: "inbound",
         screening: {
           verdict: "released",
           released_by: OWNER.name,
@@ -726,11 +852,20 @@ describe("releasing held mail", () => {
         },
       },
       {
+        ...blocked,
+        // It carries a code.
+        quotable: false,
         id: keptId,
-        direction: "inbound",
         screening: { verdict: "clean", released_by: null, released_at: null },
       },
-      { id: "sent-1", direction: "outbound" },
+      {
+        ...out,
+        status: "queued",
+        forward_of: keptId,
+        quotable: false,
+        scheduled_at: later.toISOString(),
+      },
+      { ...out, status: "canceled", forward_of: keptId, quotable: false, scheduled_at: null },
     ]);
   });
 });

@@ -3,17 +3,20 @@
 import { FROM_NAME_MAX } from "@millionsend/core/inbox-username";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
+import { DraftBanner } from "@/components/draft-banner";
 import { MessageEditor } from "@/components/maily-editor/lazy";
 import { Modal } from "@/components/modal";
 import { ConfirmKeycap, ModalFooter } from "@/components/modal-footer";
 import { BtnSpinner } from "@/components/spinner";
 import { StatusDot } from "@/components/status-badge";
 import { TONE_COLOR } from "@/components/status-tile";
-import { toast } from "@/components/toast";
+import { badAddresses } from "@/lib/email-input";
 import { htmlToText } from "@/lib/html";
 import { firstRecipientDomain, type SendCheck, sendChecks } from "@/lib/send-checks";
 import { useTRPC } from "@/lib/trpc";
+import { useLocalDraft } from "@/lib/use-local-draft";
+import { AddressField, CopyFields, CopyLink } from "../address-field";
 import {
   AttachmentPicker,
   FromLine,
@@ -21,11 +24,22 @@ import {
   nameReviewError,
   pickedFromName,
   type ReplyFromMode,
+  SignatureNote,
   useAttachedFiles,
+  useSending,
+  useSentToast,
 } from "../parts";
+import { SendLater } from "../send-later";
 
-/** How long the To field rests before its first address's domain is asked about. */
-const RECIPIENT_DEBOUNCE_MS = 400;
+/** What a new email holds before it is sent, and what its local draft keeps. */
+interface NewMail {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  html: string;
+}
+const EMPTY_MAIL: NewMail = { to: [], cc: [], bcc: [], subject: "", html: "" };
 
 /** A new conversation from the inbox; the inbox's send rules may hold it as a draft. */
 export function SendDialog({
@@ -35,29 +49,43 @@ export function SendDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  inbox: Pick<InboxDetail, "id" | "name" | "from_name" | "email_address" | "reply_from">;
+  inbox: Pick<
+    InboxDetail,
+    "id" | "name" | "from_name" | "email_address" | "reply_from" | "shared" | "signature"
+  >;
 }) {
   const t = useTranslations("inboxes");
   const common = useTranslations("common");
+  const sentToast = useSentToast();
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const inboxId = inbox.id;
-  const [to, setTo] = useState("");
-  const [subject, setSubject] = useState("");
-  // The editor seeds from it on mount: the Modal unmounts it on close, so a
-  // reopen shows what was typed and a send leaves it empty.
-  const [html, setHtml] = useState("");
+  const [mail, setMail] = useState(EMPTY_MAIL);
+  const edit = (patch: Partial<NewMail>) => setMail((current) => ({ ...current, ...patch }));
+  const { to, cc, bcc, subject, html } = mail;
+  const [copies, setCopies] = useState(false);
+  // The editor seeds from html on mount: the Modal unmounts it on close, so a
+  // reopen shows what was typed and a send leaves it empty. A new seed remounts
+  // it in place, focused.
+  const [seed, setSeed] = useState(0);
+  const draft = useLocalDraft({
+    storageKey: `ms-draft:inbox-send:${inboxId}`,
+    state: mail,
+    initialState: EMPTY_MAIL,
+  });
   const [pick, setPick] = useState<ReplyFromMode | null>(null);
   const attached = useAttachedFiles();
   const [unreadable, setUnreadable] = useState(false);
   const send = useMutation(
     trpc.inboxes.send.mutationOptions({
-      onSuccess: (result) => {
-        toast(result.kind === "sent" ? t("compose.sent") : t("compose.drafted"));
+      onSuccess: (result, { scheduledAt }) => {
+        sentToast(result.kind, scheduledAt, t("compose.sent"));
         void queryClient.invalidateQueries({ queryKey: trpc.inboxes.pathKey() });
-        setTo("");
-        setSubject("");
-        setHtml("");
+        // An older draft still on offer is another email: this one was never stored over it.
+        if (!draft.recovered) draft.markSaved(EMPTY_MAIL);
+        setMail(EMPTY_MAIL);
+        setCopies(false);
+        setSeed(0);
         setPick(null);
         attached.clear();
         onClose();
@@ -80,49 +108,54 @@ export function SendDialog({
     if (fromName.trim() === "" || rename.isPending) return;
     rename.mutate({ id: inboxId, fromName: fromName.trim() });
   };
-  const { reset } = send;
-  const { reset: resetRename } = rename;
-  const close = useCallback(() => {
-    reset();
-    resetRename();
-    setNaming(false);
-    setPick(null);
-    onClose();
-  }, [reset, resetRename, onClose]);
-  const recipients = to
-    .split(/[,\s]+/)
-    .map((value) => value.trim())
-    .filter(Boolean);
   const text = htmlToText(html);
-  const ready = recipients.length > 0 && subject.trim() !== "" && text !== "";
   const pending = send.isPending || attached.reading;
-  const submit = () => {
-    if (!ready || pending) return;
+  // To may be empty: its address can still be typed, and joins it as Send is pressed.
+  const sendable =
+    !pending &&
+    badAddresses([...to, ...cc, ...bcc]).length === 0 &&
+    subject.trim() !== "" &&
+    text !== "";
+  const submit = (scheduledAt?: Date) => {
+    if (!sendable) return;
+    if (to.length === 0) {
+      document.getElementById("send-to")?.focus();
+      return;
+    }
     setUnreadable(false);
     attached.read().then(
       (attachments) =>
         send.mutate({
           inboxId,
-          to: recipients,
+          to,
+          cc,
+          bcc,
           subject: subject.trim(),
           html,
           text,
           ...(attachments ? { attachments } : {}),
           ...(pick ? { fromName: pick } : {}),
+          ...(scheduledAt ? { scheduledAt } : {}),
         }),
       () => setUnreadable(true),
     );
+  };
+  const { button, sendFrom } = useSending(submit);
+  const confirm = () => sendFrom(button.current);
+  const close = () => {
+    // A send under way goes on: forgotten, the dialog would offer the same email to send again.
+    if (!send.isPending) send.reset();
+    rename.reset();
+    setNaming(false);
+    setSeed(0);
+    setPick(null);
+    onClose();
   };
 
   const context = useQuery(
     trpc.inboxes.sendContext.queryOptions({ id: inboxId }, { enabled: open }),
   );
-  const typedDomain = firstRecipientDomain(to);
-  const [recipientDomain, setRecipientDomain] = useState<string | null>(null);
-  useEffect(() => {
-    const id = setTimeout(() => setRecipientDomain(typedDomain), RECIPIENT_DEBOUNCE_MS);
-    return () => clearTimeout(id);
-  }, [typedDomain]);
+  const recipientDomain = firstRecipientDomain(to.join(" "));
   const history = useQuery(
     trpc.inboxes.contactHistory.queryOptions(
       { id: inboxId, domain: recipientDomain ?? "" },
@@ -131,7 +164,8 @@ export function SendDialog({
   );
   const checks = sendChecks({
     subject,
-    text,
+    // The signature signs the message off, as it does in the mail that goes out.
+    text: text && inbox.signature ? `${text}\n${inbox.signature}` : text,
     fromName: pickedFromName(inbox, pick),
     address: inbox.email_address,
     domain: context.data?.domain ? { ...context.data.domain, shared: context.data.shared } : null,
@@ -161,12 +195,12 @@ export function SendDialog({
         }));
 
   return (
-    <Modal open={open} onClose={close} onConfirm={submit} title={t("sendEmail")}>
+    <Modal open={open} onClose={close} onConfirm={confirm} title={t("sendEmail")}>
       <form
         style={{ display: "grid", gap: 14, marginTop: 12 }}
         onSubmit={(event) => {
           event.preventDefault();
-          submit();
+          confirm();
         }}
       >
         <div style={{ display: "grid", gap: 8 }}>
@@ -238,19 +272,28 @@ export function SendDialog({
             </div>
           ) : null}
         </div>
-        <div className="ms-field">
-          <label htmlFor="send-to">{t("compose.to")}</label>
-          <input
-            id="send-to"
-            className="ms-input mono"
-            style={{ width: "100%" }}
-            value={to}
+        <AddressField
+          id="send-to"
+          name="to"
+          inboxId={inboxId}
+          value={to}
+          onChange={(value) => edit({ to: value })}
+          disabled={send.isPending}
+          action={
+            copies ? null : <CopyLink onClick={() => setCopies(true)} disabled={send.isPending} />
+          }
+        />
+        {copies ? (
+          <CopyFields
+            idPrefix="send"
+            inboxId={inboxId}
+            cc={cc}
+            bcc={bcc}
+            onCc={(value) => edit({ cc: value })}
+            onBcc={(value) => edit({ bcc: value })}
             disabled={send.isPending}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => setTo(event.target.value)}
           />
-        </div>
+        ) : null}
         <div className="ms-field">
           <label htmlFor="send-subject">{t("compose.subject")}</label>
           <input
@@ -260,22 +303,44 @@ export function SendDialog({
             value={subject}
             maxLength={2000}
             disabled={send.isPending}
-            onChange={(event) => setSubject(event.target.value)}
+            onChange={(event) => edit({ subject: event.target.value })}
           />
         </div>
         <div className="ms-field">
           {/* biome-ignore lint/a11y/noLabelWithoutControl: a caption; the editor below carries the same name, and a contenteditable can't be a label's control */}
           <label>{t("compose.message")}</label>
           <MessageEditor
+            key={seed}
             value={{ document: null, html }}
             compact={{
               placeholder: t("compose.messagePlaceholder"),
               ariaLabel: t("compose.message"),
               onSubmit: submit,
+              autoFocus: seed > 0,
+              disabled: send.isPending,
             }}
-            onChange={(change) => setHtml(change.html ?? "")}
+            onChange={(change) => edit({ html: change.html ?? "" })}
           />
+          {draft.recovered ? (
+            // Either answer takes the banner away, so focus goes on to the editor.
+            <DraftBanner
+              savedAt={draft.recovered.savedAt}
+              onRestore={() => {
+                const saved = draft.recovered?.data;
+                if (!saved) return;
+                setMail(saved);
+                setCopies(saved.cc.length + saved.bcc.length > 0);
+                setSeed((n) => n + 1);
+                draft.acceptRecovered();
+              }}
+              onDiscard={() => {
+                draft.discardRecovered();
+                setSeed((n) => n + 1);
+              }}
+            />
+          ) : null}
         </div>
+        <SignatureNote signature={inbox.signature} />
         <AttachmentPicker attached={attached} disabled={pending} />
         <div
           style={{
@@ -328,10 +393,25 @@ export function SendDialog({
           <button type="button" className="ms-btn ms-btn-secondary" onClick={close}>
             {common("cancel")} <span className="ms-keycap">Esc</span>
           </button>
-          <button type="submit" className="ms-btn ms-btn-primary" disabled={!ready || pending}>
-            <BtnSpinner on={pending} />
-            {t("compose.send")} <ConfirmKeycap />
-          </button>
+          {/* One item, so on a phone the pair shares the row and only Send grows in it. */}
+          <span style={{ display: "flex", gap: 10 }}>
+            {inbox.shared ? null : (
+              <SendLater disabled={!sendable || to.length === 0} onPick={submit} />
+            )}
+            <button
+              ref={button}
+              type="submit"
+              className="ms-btn ms-btn-primary"
+              style={{ flexGrow: 1 }}
+              disabled={!sendable}
+              // Focus moves on the click, not before it: a recipient joining as the
+              // button goes down resizes the dialog and moves the button away.
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <BtnSpinner on={pending} />
+              {t("compose.send")} <ConfirmKeycap />
+            </button>
+          </span>
         </ModalFooter>
       </form>
     </Modal>

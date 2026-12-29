@@ -14,6 +14,8 @@ import { Skeleton } from "@/components/skeleton";
 import { toast } from "@/components/toast";
 import { Tooltip } from "@/components/tooltip";
 import { formatTimeLeft } from "@/lib/format";
+import { canNotify, setInboxNotify, useInboxNotify } from "@/lib/inbox-notify";
+import { isReadOnly } from "@/lib/read-only";
 import { sharedModeKey } from "@/lib/shared-mode";
 import { useTRPC } from "@/lib/trpc";
 import { oneOf, useUrlState } from "@/lib/url-state";
@@ -46,6 +48,21 @@ export function InboxView() {
   const closeSend = useCallback(() => setSending(false), []);
   const [editing, setEditing] = useState(false);
   const closeEdit = useCallback(() => setEditing(false), []);
+  const notify = useInboxNotify();
+  const [notifiable] = useState(canNotify);
+  const toggleNotify = async () => {
+    if (notify) {
+      setInboxNotify(false);
+      toast(t("notify.disabled"));
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    if (permission === "denied") toast(t("notify.blocked"), "danger");
+    // Anything else is the browser's question closed unanswered.
+    if (permission !== "granted") return;
+    setInboxNotify(true);
+    toast(t("notify.enabled"));
+  };
   const query = useQuery(trpc.inboxes.get.queryOptions({ id }, { retry: false }));
   const remove = useMutation(
     trpc.inboxes.delete.mutationOptions({
@@ -69,7 +86,7 @@ export function InboxView() {
       </div>
     );
   }
-  if (query.isError || !query.data) {
+  if (!query.data) {
     return (
       <LoadError
         error={query.error}
@@ -135,6 +152,15 @@ export function InboxView() {
             ariaLabel={t("more")}
             items={[
               { label: t("edit.title"), disabled: inbox.expired, onSelect: () => setEditing(true) },
+              // Only people inboxes are in the unread count that notifies.
+              ...(inbox.kind === "human" && notifiable && !isReadOnly()
+                ? [
+                    {
+                      label: t(notify ? "notify.off" : "notify.on"),
+                      onSelect: () => void toggleNotify(),
+                    },
+                  ]
+                : []),
               ...(admin
                 ? [
                     null,

@@ -1,6 +1,13 @@
+const MODAL = '[role="dialog"][aria-modal="true"]';
+
 /** Whether a modal dialog covers the page, so a page-level shortcut would act behind it. */
 export function modalOpen(): boolean {
-  return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+  return document.querySelector(MODAL) !== null;
+}
+
+/** Whether no modal dialog is open over this one, so a key belongs to it. Each opens at the end of <body>. */
+export function isTopModal(dialog: Element | null): boolean {
+  return [...document.querySelectorAll(MODAL)].at(-1) === dialog;
 }
 
 /**

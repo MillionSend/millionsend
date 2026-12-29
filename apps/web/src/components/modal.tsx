@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { FOCUSABLE } from "@/lib/keyboard";
+import { FOCUSABLE, isTopModal } from "@/lib/keyboard";
 import { refusedAsReadOnly } from "@/lib/read-only";
 import { useScrollLock } from "@/lib/use-scroll-lock";
 import { DotParts } from "./dot-parts";
@@ -63,9 +63,16 @@ export function Modal({
   }, [open]);
   useScrollLock(open);
 
+  const handlers = useRef({ onClose, onConfirm });
+  handlers.current = { onClose, onConfirm };
+  // One listener for as long as the dialog is open, reading the handlers
+  // through a ref: open dialogs then hear a key in the order they opened, so a
+  // lower one still finds the upper one there and leaves the key to it.
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTopModal(ref.current)) return;
+      const { onClose, onConfirm } = handlers.current;
       if (event.key === "Escape") {
         onClose();
         return;
@@ -97,7 +104,7 @@ export function Modal({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose, onConfirm]);
+  }, [open]);
 
   if (!open) return null;
 

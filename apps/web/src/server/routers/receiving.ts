@@ -1,13 +1,11 @@
-import { clamavHost, env, receivingMxHost, sharedInboxDomain } from "@millionsend/config";
+import { clamavHost, receivingMxHost, sharedInboxDomain } from "@millionsend/config";
 import {
   deleteReceivedEmail,
-  deriveReceivedDownloadKey,
   forwardReceivedEmail,
   hiddenTextRemoved,
   MAX_RECEIVED_MESSAGE_BYTES,
   openReceivedExtracted,
   RECEIVED_EMAIL_META_COLUMNS,
-  REPLY_FROM_NAMES,
   type ReceivedEmailDetail,
   type ReceivedExtracted,
   receivedEmailDetail,
@@ -21,13 +19,15 @@ import { schema } from "@millionsend/db";
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, gte, inArray, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
-import { apiBaseUrl } from "@/lib/api-base-url";
 import { escapeLike } from "@/lib/sql";
 import { fetchQuotaRow } from "../billing";
 import {
   actorNames,
   attachmentsInput,
+  downloadSigning,
   inboxSendDeps,
+  personalInput,
+  personalSend,
   releaseDeps,
   releaseResult,
   releaser,
@@ -210,10 +210,7 @@ export const receivingRouter = router({
           .from(r)
           .where(where);
     if (sealed) {
-      const downloads = {
-        key: deriveReceivedDownloadKey(Buffer.from(env.MASTER_ENCRYPTION_KEY ?? "", "base64")),
-        baseUrl: apiBaseUrl(),
-      };
+      const downloads = downloadSigning();
       try {
         detail = await receivedEmailDetail({ ...row, ...sealed }, getKeyring(), {
           htmlFormat: "data_uri",
@@ -403,7 +400,8 @@ export const receivingRouter = router({
         replyAll: z.boolean().optional(),
         attachments: attachmentsInput.optional(),
         inboxId: z.uuid().optional(),
-        fromName: z.enum(REPLY_FROM_NAMES).optional(),
+        quote: z.boolean().optional(),
+        ...personalInput,
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -420,7 +418,7 @@ export const receivingRouter = router({
             attachments: input.attachments,
             inbox_id: input.inboxId,
           },
-          fromName: input.fromName,
+          personal: personalSend(input),
         }),
       ),
     ),
@@ -434,7 +432,7 @@ export const receivingRouter = router({
         text: z.string().max(1_000_000).optional(),
         mode: z.enum(["inline", "attachment"]).default("inline"),
         inboxId: z.uuid().optional(),
-        fromName: z.enum(REPLY_FROM_NAMES).optional(),
+        ...personalInput,
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -451,7 +449,7 @@ export const receivingRouter = router({
             mode: input.mode,
             inbox_id: input.inboxId,
           },
-          fromName: input.fromName,
+          personal: personalSend(input),
         }),
       ),
     ),

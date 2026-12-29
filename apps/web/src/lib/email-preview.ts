@@ -341,6 +341,16 @@ export function isForwardSubject(subject: string | null): boolean {
 }
 
 /**
+ * The subject a forward starts from. Mirrors core's forwardSubject
+ * (packages/core/src/inboxes/compose.ts), which client code can't import;
+ * test/inboxes-screens.test.ts pins the two equal.
+ */
+export function forwardSubject(subject: string | null): string {
+  const text = (subject ?? "").trim();
+  return /^fwd?:/i.test(text) ? text : `Fwd: ${text}`.trim();
+}
+
+/**
  * A plain-text body without the quoted history that ends it, read by the
  * same rules as the agents' read; null when there is none, when the quote is
  * all there is, or when answers sit between quoted lines.

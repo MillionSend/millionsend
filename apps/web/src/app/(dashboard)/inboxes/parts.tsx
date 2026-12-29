@@ -5,15 +5,34 @@ import type { InboxSafety } from "@millionsend/db/schema";
 import type { inferRouterOutputs } from "@trpc/server";
 import { useLocale, useTranslations } from "next-intl";
 import { type ReactNode, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { EnvelopeGlyph } from "@/components/email-status-icon";
-import { PaperclipIcon } from "@/components/icons/mail-icons";
+import {
+  ArchiveIcon,
+  DownloadIcon,
+  InboxIcon,
+  PaperclipIcon,
+  SpamIcon,
+  TrashIcon,
+} from "@/components/icons/mail-icons";
+import { MailFrame, MailText } from "@/components/mail-frame";
 import { Select } from "@/components/select";
 import type { BadgeTone } from "@/components/status-badge";
 import { StatusTile, TONE_COLOR } from "@/components/status-tile";
+import { toast } from "@/components/toast";
 import { Tooltip } from "@/components/tooltip";
 import { filesToAttachments, MAX_ATTACHMENT_BYTES, totalFileBytes } from "@/lib/attachments";
-import { addrSpec, capitalize, formatBytes, formatRelative } from "@/lib/format";
+import { authenticatedSender } from "@/lib/auth-result";
+import {
+  addrSpec,
+  capitalize,
+  formatBytes,
+  formatDayTime,
+  formatRelative,
+  mailDomain,
+  senderName,
+} from "@/lib/format";
 import { trpcErrorCode } from "@/lib/trpc-error";
 import type { AppRouter } from "@/server/routers";
 
@@ -225,16 +244,58 @@ export function messageHref(message: Pick<ThreadMessage, "id" | "direction">): s
 }
 
 /**
- * The message a thread's reply answers: the newest the inbox sent or let in.
- * Held mail (still screening, or quarantined) may carry a forged Reply-To, so
- * it is answered only from its own page, by choice.
+ * How often an open page of received mail reads it again: its download links
+ * are signed for an hour, and a click on a lapsed one leaves the page.
+ */
+export const LINKS_REFETCH_MS = 30 * 60_000;
+
+/**
+ * What a message offers: held mail waits for its release (its Reply-To may be
+ * forged, so it is answered only from its own page, by choice), malware is
+ * never passed on, and a send that is canceled or still waits has reached no
+ * one to write to again.
+ */
+export function offersOf(message: ThreadMessage): { reply: boolean; forward: boolean } {
+  if (message.direction === "outbound") {
+    return { reply: message.scheduled_at === null && message.status !== "canceled", forward: true };
+  }
+  const { verdict } = message.screening;
+  const held = verdict === "pending" || verdict === "quarantined";
+  return { reply: !held, forward: !held && message.virus_verdict !== "fail" };
+}
+
+/**
+ * The message a thread's reply answers: the newest that offers one. A forward
+ * went to someone outside the conversation, so it is answered only when picked.
  */
 export function replyTarget(messages: readonly ThreadMessage[]): ThreadMessage | undefined {
   return messages.findLast(
     (message) =>
-      message.direction === "outbound" ||
-      (message.screening.verdict !== "pending" && message.screening.verdict !== "quarantined"),
+      offersOf(message).reply && (message.direction === "inbound" || message.forward_of === null),
   );
+}
+
+/** The bare addresses of a list of mailboxes, each once, without the ones in `taken`. */
+function bareAddresses(mailboxes: readonly string[], taken: readonly string[] = []): string[] {
+  const key = (mailbox: string) => addrSpec(mailbox).toLowerCase();
+  const seen = new Set(taken.map(key));
+  return mailboxes.flatMap((mailbox) => {
+    const address = key(mailbox);
+    if (seen.has(address)) return [];
+    seen.add(address);
+    return [addrSpec(mailbox)];
+  });
+}
+
+/**
+ * Whom a reply to `message` goes to, as core's replyRecipients picks them:
+ * its Reply-To, else its sender; for a send of the inbox's, its recipients.
+ */
+export function replyGoesTo(
+  message: Pick<ThreadMessage, "direction" | "from" | "to" | "reply_to">,
+): string[] {
+  if (message.direction === "outbound") return bareAddresses(message.to);
+  return bareAddresses(message.reply_to.length > 0 ? message.reply_to : [message.from]);
 }
 
 /**
@@ -246,24 +307,11 @@ export function replyAllAdds(
   message: Pick<ThreadMessage, "direction" | "from" | "to" | "cc" | "reply_to">,
   inbox: Pick<InboxDetail, "email_address" | "receiving_address">,
 ): string[] {
-  const inbound = message.direction === "inbound";
-  const replyTo = inbound
-    ? message.reply_to.length > 0
-      ? message.reply_to
-      : [message.from]
-    : message.to;
-  const copied = inbound ? [...message.to, ...message.cc] : message.cc;
-  const key = (mailbox: string) => addrSpec(mailbox).toLowerCase();
+  const copied = message.direction === "inbound" ? [...message.to, ...message.cc] : message.cc;
   const own = inbox.receiving_address
     ? [inbox.email_address, inbox.receiving_address]
     : [inbox.email_address];
-  const seen = new Set([...own, ...replyTo].map(key));
-  return copied.flatMap((mailbox) => {
-    const address = key(mailbox);
-    if (seen.has(address)) return [];
-    seen.add(address);
-    return [addrSpec(mailbox)];
-  });
+  return bareAddresses(copied, [...own, ...replyGoesTo(message)]);
 }
 
 /** The inbox's kind as its tab names it. */
@@ -413,6 +461,144 @@ export function FromLine({
       )}
     </p>
   );
+}
+
+/**
+ * A thread message's body: its HTML in the sandboxed frame, else its text.
+ * `foldQuote` tucks the quoted history away; `textOnly` leaves the HTML out.
+ */
+export function MessageBody({
+  message,
+  foldQuote,
+  textOnly = false,
+}: {
+  message: ThreadMessage;
+  foldQuote: boolean;
+  textOnly?: boolean;
+}) {
+  const t = useTranslations("inboxes");
+  if (message.html && !textOnly) {
+    return (
+      <MailFrame
+        html={message.html}
+        title={t("mail.title", { name: senderName(message.from) })}
+        domain={mailDomain(addrSpec(message.from))}
+        authenticated={
+          message.direction === "inbound" && authenticatedSender(message.screening.sender_trust)
+        }
+        foldQuote={foldQuote}
+      />
+    );
+  }
+  return message.text ? <MailText text={message.text} foldQuote={foldQuote} /> : null;
+}
+
+/** A message's files as chips: one with a link downloads, one without is its name and size. */
+export function AttachmentList({
+  attachments,
+}: {
+  attachments: readonly {
+    id: string;
+    filename: string | null;
+    size: number | null;
+    download_url?: string | null;
+  }[];
+}) {
+  const t = useTranslations("inboxes");
+  if (attachments.length === 0) return null;
+  return (
+    <ul className="ms-files">
+      {attachments.map(({ id, filename, size, download_url: url }) => {
+        const name = filename ?? t("detail.unnamed");
+        const file = (
+          <>
+            <PaperclipIcon size={12} strokeWidth={2} />
+            <span className="ms-file-name">{name}</span>
+            {size === null ? null : <span>{formatBytes(size)}</span>}
+          </>
+        );
+        return (
+          <li key={id}>
+            {url ? (
+              <a href={url} className="ms-chip" aria-label={t("message.downloadFile", { name })}>
+                {file}
+                <DownloadIcon size={12} strokeWidth={2} />
+              </a>
+            ) : (
+              <span className="ms-chip">{file}</span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Where a thread can be moved. Sent is assigned, never chosen: nothing moves there, nor back there. */
+export const MOVE_TO = ["inbox", "archive", "spam", "trash"] as const;
+export type MoveFolder = (typeof MOVE_TO)[number];
+export const FOLDER_ICONS: Record<MoveFolder, ReactNode> = {
+  inbox: <InboxIcon />,
+  archive: <ArchiveIcon />,
+  spam: <SpamIcon />,
+  trash: <TrashIcon />,
+};
+
+/** The signature the server closes the mail with, shown where it will go. */
+export function SignatureNote({ signature }: { signature: string | null | undefined }) {
+  const t = useTranslations("inboxes");
+  if (!signature) return null;
+  return (
+    <div style={{ fontSize: "var(--ms-fs-label)", color: "var(--ms-muted)" }}>
+      {t("compose.signature")}
+      <div style={{ marginTop: 6, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        {signature}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Runs `send` from a button, or from ⌘↵ in one of the composer's inputs, with
+ * every recipient in place: a recipient field adds what is still typed in it
+ * as focus leaves it, so focus moves to `button` first and the `send` of the
+ * render after that one runs. The button prevents its own mousedown: focus
+ * moving then would add the recipient, resize the composer and let the click
+ * land beside the button.
+ */
+export function useSending<A extends unknown[]>(send: (...args: A) => void) {
+  const latest = useRef(send);
+  latest.current = send;
+  const button = useRef<HTMLButtonElement>(null);
+  const sendFrom = (from: HTMLElement | null, ...args: A) => {
+    flushSync(() => from?.focus());
+    latest.current(...args);
+  };
+  const onKeyDown =
+    (...args: A) =>
+    (event: React.KeyboardEvent) => {
+      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+      if (!(event.target instanceof HTMLInputElement)) return;
+      // React bubbles a key pressed in the time picker up here through its portal.
+      if (!event.currentTarget.contains(event.target)) return;
+      event.preventDefault();
+      sendFrom(button.current, ...args);
+    };
+  return { button, sendFrom, onKeyDown };
+}
+
+/** What the toast says once a send went through: held for approval, scheduled, or `sent`. */
+export function useSentToast() {
+  const t = useTranslations("inboxes");
+  const locale = useLocale();
+  return (kind: "sent" | "draft", scheduledAt: Date | undefined, sent: string) =>
+    toast(
+      kind === "draft"
+        ? t("compose.drafted")
+        : scheduledAt
+          ? t("compose.scheduled", { time: formatDayTime(scheduledAt, locale) })
+          : sent,
+    );
 }
 
 const fileKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;

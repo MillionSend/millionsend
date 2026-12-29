@@ -8,7 +8,9 @@ import {
 import {
   createSharedNameReview,
   type DeliveryDeps,
+  type DownloadSigning,
   deriveInboxKeys,
+  deriveReceivedDownloadKey,
   fetchEffectivePlan,
   hasHeaderControlChar,
   type InboxActor,
@@ -16,8 +18,10 @@ import {
   type InboxError,
   type InboxSendDeps,
   liveInbox,
+  type PersonalSend,
   PLAN_INBOX_LIMIT,
   parseInboxActor,
+  REPLY_FROM_NAMES,
   type ReleaseRefusal,
   type ReleaseResult,
   releaseScreen,
@@ -32,6 +36,8 @@ import { type Db, schema } from "@millionsend/db";
 import { TRPCError } from "@trpc/server";
 import { and, count, desc, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
 import { z } from "zod";
+import { apiBaseUrl } from "@/lib/api-base-url";
+import { latestLater } from "@/lib/send-later";
 import { getKeyring } from "./keyring";
 import type { SessionRole } from "./membership";
 import { enqueueInboxForward, enqueueSharedSubdomain } from "./queue";
@@ -62,13 +68,47 @@ export const attachmentsInput = z.array(
   }),
 );
 
+const SCHEDULE_SLACK_MS = 5 * 60_000;
+
+/**
+ * What a person adds to a send from an inbox: their pick of From name and a
+ * time to send it at. `personalSend` maps it to core, signed with the
+ * inbox's signature.
+ */
+export const personalInput = {
+  fromName: z.enum(REPLY_FROM_NAMES).optional(),
+  scheduledAt: z
+    .date()
+    .refine((at) => at <= latestLater(new Date()), "schedule_too_far")
+    // A past time would send at once; a few minutes of clock drift are no such ask.
+    .refine((at) => at.getTime() > Date.now() - SCHEDULE_SLACK_MS, "schedule_in_past")
+    .optional(),
+};
+
+export function personalSend(input: {
+  fromName?: PersonalSend["fromName"];
+  scheduledAt?: Date | undefined;
+  quote?: boolean | undefined;
+}): PersonalSend {
+  const { fromName, scheduledAt, quote } = input;
+  return { fromName, scheduledAt, quote, sign: true };
+}
+
+/** What received mail's download links are signed with, and the host that serves them. */
+export function downloadSigning(): DownloadSigning {
+  return {
+    key: deriveReceivedDownloadKey(Buffer.from(env.MASTER_ENCRYPTION_KEY ?? "", "base64")),
+    baseUrl: apiBaseUrl(),
+  };
+}
+
 /** The dashboard acts as the signed-in person, who may approve held sends and release quarantine. */
 export function userActor(ctx: { session: { user: { id: string } } }): InboxActor {
   return { kind: "user", userId: ctx.session.user.id };
 }
 
 interface Enqueues {
-  enqueueEmailSend?: ((emailId: string) => Promise<void>) | undefined;
+  enqueueEmailSend?: ((emailId: string, opts?: { startAfter?: Date }) => Promise<void>) | undefined;
   enqueueWebhookDeliveries?: WebhookEnqueue | undefined;
 }
 

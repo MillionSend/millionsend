@@ -5,6 +5,7 @@ import { createTestDb, createWebhookEndpoint } from "@millionsend/test-utils";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { acceptEmail, QUOTA_BACKLOG_DAYS } from "../src/accept-email.js";
+import { cancelScheduledEmail } from "../src/cancel-email.js";
 import { warmupCap } from "../src/domain-warmup.js";
 import type { InboxActor } from "../src/inboxes/activity.js";
 import { FORWARD_WARNINGS, msgIds } from "../src/inboxes/compose.js";
@@ -20,6 +21,7 @@ import {
   forwardInThread,
   forwardReceivedEmail,
   forwardToForwardTargets,
+  type PersonalSend,
   refundInboxAccept,
   replyInThread,
   replyToReceivedEmail,
@@ -27,6 +29,8 @@ import {
   sendNewFromInbox,
 } from "../src/inboxes/send.js";
 import { monthlyCapacity, teamQuota } from "../src/plans.js";
+import { sealReceivedExtracted } from "../src/receiving/message.js";
+import { splitTextQuotes } from "../src/receiving/quotes.js";
 import { DAY_MS, nextUtcDayStart, utcDay } from "../src/utc-day.js";
 import {
   addInbox,
@@ -445,6 +449,7 @@ describe("forwardInThread", () => {
     const row = await emailRow(out.email.id);
     expect(row.headers?.["In-Reply-To"]).toBeUndefined();
     expect(row.attachments).not.toBeNull();
+    expect(row.forwardOf).toBe(t.id);
   });
 
   it("an agent's forward to a stranger waits for a person; to the allowlist it goes out marked automatic", async () => {
@@ -487,6 +492,58 @@ describe("forwardInThread", () => {
         sent(await forward(inbox, { threadId, id: code.id }, { to }, TEAM_KEY)).email.to,
       ).toEqual([to]);
     }
+  });
+
+  it("takes copies, a subject and the original as a file", async () => {
+    const inbox = await addInbox(w, { local: "fwd-full" });
+    const t = await thread(inbox);
+    const out = sent(
+      await forward(inbox, t, {
+        to: "boss@example.org",
+        cc: ["ops@example.org"],
+        bcc: ["log@example.org"],
+        subject: "Please read",
+        html: "<p>FYI</p>",
+        text: "FYI",
+        mode: "attachment",
+      }),
+    );
+    expect(out.email).toMatchObject({
+      subject: "Please read",
+      cc: ["ops@example.org"],
+      bcc: ["log@example.org"],
+      html: "<p>FYI</p>",
+      attachments: [{ filename: "forwarded_message.eml" }],
+    });
+  });
+
+  it("waits for a release: held mail is forwarded by no one, a person included", async () => {
+    const inbox = await addInbox(w, { local: "fwd-held", kind: "human" });
+    const threadId = await addThread(w, inbox.id);
+    for (const verdict of ["quarantined", "pending"] as const) {
+      const held = await receive(w, { inbox, threadId, verdict });
+      const refusal = { kind: "refused", error: { status: 403, name: "email_quarantined" } };
+      expect(
+        await forward(inbox, { threadId, id: held.id }, { to: "boss@example.org" }),
+      ).toMatchObject(refusal);
+      // Nor from another of the team's addresses, which answers outside the inbox.
+      const other = `other@${w.domain}`;
+      for (const body of [{ inbox_id: inbox.id }, { from: other }]) {
+        for (const actor of [USER, TEAM_KEY]) {
+          expect(
+            await forwardReceivedEmail(db, w.deps, {
+              teamId: w.teamId,
+              billing: await billing(w),
+              actor,
+              receivedEmailId: held.id,
+              body: { to: "boss@example.org", ...body },
+            }),
+          ).toMatchObject(refusal);
+        }
+      }
+    }
+    const released = await receive(w, { inbox, threadId, verdict: "released" });
+    sent(await forward(inbox, { threadId, id: released.id }, { to: "boss@example.org" }));
   });
 
   it("refuses files past 10 MiB and files no send may carry", () => {
@@ -807,6 +864,7 @@ describe("the forward_to pass", () => {
     expect(verifyForwardMarker(w.keys, row.headers?.["X-MillionSend-Forwarded"] ?? "")).toBe(true);
     expect(row.headers?.["X-MillionSend-Forwarded"]).toMatch(new RegExp(`^${inbox.id}\\.`));
     expect(row.headers?.["Auto-Submitted"]).toBe("auto-generated");
+    expect(row.forwardOf).toBe(t.id);
     const rows = await activity(inbox.id);
     expect(rows.map((a) => [a.action, a.emailId]).sort()).toEqual([
       ["email.forwarded", t.id],
@@ -942,6 +1000,144 @@ describe("the forward_to pass", () => {
   });
 });
 
+describe("what a person's send adds", () => {
+  const SIGNATURE = "Ada\nAcme & Co";
+  const signedInbox = async (local: string, shared = false) => {
+    const inbox = await addInbox(w, { local, kind: "human", shared });
+    await db
+      .update(schema.inboxes)
+      .set({ signature: SIGNATURE })
+      .where(eq(schema.inboxes.id, inbox.id));
+    return inbox;
+  };
+  /** A received message whose sanitized read is stored, as ingest stores it. */
+  const readable = async (inbox: InboxRow, opts: Partial<Parameters<typeof receive>[1]> = {}) => {
+    const threadId = await addThread(w, inbox.id);
+    const { id } = await receive(w, { inbox, threadId, ...opts });
+    await db
+      .update(schema.receivedEmails)
+      .set({
+        extracted: await sealReceivedExtracted(
+          {
+            text: "Where is <my> order?\nThanks",
+            truncated: false,
+            quoted: "",
+            signature: "",
+            code: null,
+            link: null,
+            flags: [],
+          },
+          w.deps.keyring,
+          { teamId: w.teamId, rowId: id },
+        ),
+      })
+      .where(eq(schema.receivedEmails.id, id));
+    return { threadId, id };
+  };
+  const answer = async (
+    inbox: InboxRow,
+    t: { threadId: string; id: string },
+    personal: PersonalSend,
+  ) =>
+    replyInThread(db, w.deps, {
+      teamId: w.teamId,
+      billing: await billing(w),
+      actor: USER,
+      inboxId: inbox.id,
+      threadId: t.threadId,
+      emailId: t.id,
+      body: { html: "<p>On its way.</p>", text: "On its way.", cc: ["ops@example.org"] },
+      personal,
+    });
+
+  it("signs a reply and quotes what it answers, folded by every reader", async () => {
+    const inbox = await signedInbox("signed");
+    const t = await readable(inbox);
+    const { email } = sent(await answer(inbox, t, { sign: true, quote: true }));
+    expect(email.cc).toEqual(["ops@example.org"]);
+    expect(email.text).toMatch(
+      /^On its way\.\n\n-- \nAda\nAcme & Co\n\nOn .+, ada@sender\.example wrote:\n> Where is <my> order\?\n> Thanks$/,
+    );
+    expect(splitTextQuotes(email.text ?? "")).toMatchObject({
+      reply: "On its way.",
+      signature: SIGNATURE,
+    });
+    expect(email.html).toContain("Ada<br>Acme &amp; Co");
+    expect(email.html).toContain("Where is &lt;my&gt; order?<br>Thanks</blockquote>");
+
+    // A follow-up on that send quotes its message alone, not the history and signature under it.
+    const next = sent(
+      await answer(inbox, { threadId: t.threadId, id: email.id }, { quote: true }),
+    ).email;
+    expect(next.text).toMatch(/ wrote:\n> On its way\.$/);
+  });
+
+  it("adds nothing unasked, and never quotes a code, a warning or held mail", async () => {
+    const inbox = await signedInbox("unsigned");
+    const plain = sent(await answer(inbox, await readable(inbox), {})).email;
+    expect(plain).toMatchObject({ html: "<p>On its way.</p>", text: "On its way." });
+    for (const opts of [
+      { extractedKinds: ["code" as const] },
+      { verdict: "suspicious" as const },
+      { verdict: "quarantined" as const },
+    ]) {
+      const t = await readable(inbox, opts);
+      expect(sent(await answer(inbox, t, { quote: true })).email.text).toBe("On its way.");
+    }
+
+    // Nor the forward that carried one on.
+    const code = await readable(inbox, { extractedKinds: ["code"] });
+    const forward = sent(
+      await forwardInThread(db, w.deps, {
+        teamId: w.teamId,
+        billing: await billing(w),
+        actor: USER,
+        inboxId: inbox.id,
+        threadId: code.threadId,
+        emailId: code.id,
+        body: { to: "boss@example.org", text: "FYI" },
+      }),
+    ).email;
+    const onForward = { threadId: code.threadId, id: forward.id };
+    expect(sent(await answer(inbox, onForward, { quote: true })).email.text).toBe("On its way.");
+
+    // Nor catch-all mail held for malware.
+    const virus = await readable(inbox, { virusVerdict: "fail" });
+    await db
+      .delete(schema.receivedEmailInboxes)
+      .where(eq(schema.receivedEmailInboxes.receivedEmailId, virus.id));
+    await db
+      .update(schema.receivedEmails)
+      .set({ catchAll: true })
+      .where(eq(schema.receivedEmails.id, virus.id));
+    const fromCatchAll = await replyToReceivedEmail(db, w.deps, {
+      teamId: w.teamId,
+      billing: await billing(w),
+      actor: USER,
+      receivedEmailId: virus.id,
+      body: { text: "On its way." },
+      personal: { quote: true },
+    });
+    expect(sent(fromCatchAll).email.text).toBe("On its way.");
+  });
+
+  it("schedules a send, except from the shared domain", async () => {
+    const inbox = await signedInbox("later");
+    const scheduledAt = new Date(Date.now() + DAY_MS);
+    const { email } = sent(await answer(inbox, await readable(inbox), { scheduledAt }));
+    expect((await emailRow(email.id)).scheduledAt).toEqual(scheduledAt);
+    expect(await cancelScheduledEmail(db, { teamId: w.teamId, emailId: email.id })).toBe(true);
+    expect((await emailRow(email.id)).latestStatus).toBe("canceled");
+    expect(await cancelScheduledEmail(db, { teamId: w.teamId, emailId: email.id })).toBe(false);
+
+    const shared = await signedInbox("later-shared", true);
+    expect(await answer(shared, await readable(shared), { scheduledAt })).toMatchObject({
+      kind: "refused",
+      error: { status: 422 },
+    });
+  });
+});
+
 describe("the From name of a person's send", () => {
   const ADA: InboxActor = { kind: "user", userId: "send-ada" };
   const fromOf = (o: SendOutcome) => sent(o).email.from;
@@ -959,7 +1155,7 @@ describe("the From name of a person's send", () => {
       threadId: t.threadId,
       emailId: t.id,
       body: { text: "Hi" },
-      fromName,
+      personal: { fromName },
     });
   };
 
@@ -992,7 +1188,7 @@ describe("the From name of a person's send", () => {
       threadId: t.threadId,
       emailId: t.id,
       body: { to: "boss@example.org" },
-      fromName: "teammate",
+      personal: { fromName: "teammate" },
     });
     expect(fromOf(forwarded)).toBe(`Ada <${address}>`);
 
@@ -1003,7 +1199,7 @@ describe("the From name of a person's send", () => {
       actor: ADA,
       receivedEmailId: received.id,
       body: { text: "Hi", inbox_id: inbox.id },
-      fromName: "teammate",
+      personal: { fromName: "teammate" },
     });
     expect(fromOf(answered)).toBe(`Ada <${address}>`);
     const passedOn = await forwardReceivedEmail(db, w.deps, {

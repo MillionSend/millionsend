@@ -14,5 +14,8 @@ export const SHARED_USERNAME = /^(?!.*\.\.)[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])
  */
 export const INBOX_NAME_MAX = 320;
 
+/** The longest signature under a person's mail. */
+export const SIGNATURE_MAX = 1000;
+
 /** Resend's from_name limit. */
 export const FROM_NAME_MAX = 78;

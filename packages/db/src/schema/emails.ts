@@ -168,6 +168,9 @@ export const emails = pgTable(
     threadId: uuid("thread_id").references((): AnyPgColumn => inboxThreads.id, {
       onDelete: "set null",
     }),
+    // The message this one passed on, a received_emails.id or an emails.id in
+    // its thread, so no foreign key; null for mail that is no forward.
+    forwardOf: uuid("forward_of"),
     // An agent inbox's first mail to some recipient: the worker samples it for the content monitor.
     firstContact: boolean("first_contact").notNull().default(false),
     // A warm-up broadcast row's place in line: the newer the contact's last

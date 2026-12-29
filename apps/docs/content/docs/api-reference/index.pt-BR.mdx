@@ -439,7 +439,7 @@ respondem estes:
 | `429 inbox_send_cap_reached` | O limite diário de envios da caixa acabou, ou o limite diário da equipe para e-mails do domínio compartilhado; o `retry-after` conta até a meia-noite UTC. |
 | `503 name_review_unavailable` | Não deu para revisar agora um `username` escolhido ou um `from_name` no domínio compartilhado (`retry-after: 60`), ou o subdomínio da sua equipe no domínio compartilhado ainda espera a revisão de nomes e, até lá, nenhum endereço pode ser criado nele (`retry-after: 300`). |
 | `403 approval_required` | Um agente enviando um rascunho que espera aprovação. |
-| `403 email_quarantined` | Um agente lendo, respondendo ou encaminhando um e-mail retido, ou qualquer encaminhamento de e-mail infectado. |
+| `403 email_quarantined` | Um agente lendo ou respondendo um e-mail retido, ou qualquer encaminhamento de e-mail retido ou infectado. |
 | `409 held_by_screening` | Uma liberação em que a análise achou injeção de prompt ou phishing: o e-mail continua na quarentena. |
 | `403 trust_not_allowed` | `trust_sender` na liberação de qualquer coisa que não seja um e-mail retido como `not_allowlisted` de um remetente verificado. |
 | `503 screening_unavailable` | A liberação feita por um cliente MCP quando a análise não pode rodar: a instância não tem avaliador, o avaliador falhou ou demorou demais, ou o limite diário de análises acabou. `retry-after: 60`, ou até a meia-noite UTC quando o limite acabou. |

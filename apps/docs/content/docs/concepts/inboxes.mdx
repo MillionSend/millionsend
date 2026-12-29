@@ -126,7 +126,7 @@ The other calls:
 - `DELETE /inboxes/{id}` deletes the inbox with its threads, drafts and
   labels. Messages sent only to the inbox's address go with it; a message
   that also reached another inbox, or a catch-all address, stays there. The
-  inbox's API keys are revoked first.
+  inbox's API keys are revoked first, and what it had scheduled is canceled.
 
 With Resend's preview SDK:
 
@@ -336,10 +336,10 @@ belongs to the conversation, which can make its sender a
 
 **Folders.** A thread sits in one folder: `inbox`, `archive`, `spam`,
 `sent` (threads with only mail the inbox sent; set automatically) or
-`trash`. New mail moves an archived or sent thread back to `inbox`.
+`trash`. New mail moves an archived, sent or trashed thread back to `inbox`.
 `DELETE` moves a thread to `trash` (with `deleted: false` when it was there
-already), and a trashed thread is deleted after 30 days unless it is moved
-out first.
+already), and a trashed thread is deleted after 30 days unless it leaves
+the trash first.
 
 **Read state.** Every received message is read or unread. A `PATCH` with
 `read` marks the whole thread. A thread is read when all its messages are,
@@ -424,7 +424,8 @@ other outgoing file, and a reply held for approval keeps them on its draft.
 original under a `---------- Forwarded message ---------` line with its
 `From`, `Date`, `Subject` and `To`. The original's attachments go along, up
 to 10 MiB in all; past that, `422`. The subject defaults to `Fwd: ` and the
-thread's subject.
+thread's subject. Held mail can be forwarded only after its
+[release](#quarantine).
 
 Both take `requires_approval: true` to have a person approve the send, and
 answer:
@@ -434,9 +435,13 @@ answer:
 | `200` | Sent: the email, with `email_id`, `thread_id` and `inbox_id`. |
 | `202` | Held for a person: the [draft](#drafts-and-approval), with `status: "pending_approval"` and its `approval_reasons`. |
 | `403 inbox_send_policy` | The inbox's rules refuse the send outright, such as a shared address starting a conversation where it may only reply. |
-| `403 email_quarantined` | The email is held in quarantine, or carries a virus (forwarding). |
+| `403 email_quarantined` | On a forward: the email is held and not released yet, or it carries a virus. On a reply: an inbox-scoped key or an MCP client answering quarantined mail. |
 | `403 restricted_api_key` | An inbox-scoped key reaching another inbox. |
 | `429 inbox_send_cap_reached` | The inbox's daily cap is used, or your team's daily limit for the shared domain; `retry-after` counts to midnight UTC. |
+
+What a person sends from the dashboard may end with the inbox's signature
+(set under **Edit inbox**) and, in a reply, quote the email it answers. Mail
+sent through the API or MCP never gets either.
 
 To reply to any received email, in an inbox or not, use
 [`POST /emails/receiving/{id}/reply`](/concepts/receiving#reply-and-forward-from-the-server).

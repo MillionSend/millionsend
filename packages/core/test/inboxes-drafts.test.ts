@@ -469,7 +469,7 @@ describe("sendDraft's From name", () => {
       actor: person,
       inboxId: inbox.id,
       message: { to: ["d@example.org"], subject: "Hi", text: "x" },
-      fromName: "inbox",
+      personal: { fromName: "inbox" },
     });
     expect(fromOf(direct)).toBe(`Legal <${inbox.emailAddress}>`);
   });

@@ -332,7 +332,7 @@ export function registerInboxRoutes(
       path: "/inboxes/{inbox_id}",
       summary: "Delete an inbox",
       description:
-        "Its threads, drafts, labels and the messages only it received go with it, and its address stops receiving. Its inbox-scoped API keys are revoked. Owners and admins only.",
+        "Its threads, drafts, labels and the messages only it received go with it, and its address stops receiving. Its scheduled sends are canceled and its inbox-scoped API keys are revoked. Owners and admins only.",
       request: { params: inboxIdParam },
       responses: {
         200: json(removeInboxResponseSchema, "Inbox deleted"),

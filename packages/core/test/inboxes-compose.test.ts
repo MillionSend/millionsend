@@ -8,6 +8,7 @@ import {
   replyHeaders,
   replyRecipients,
   replySubject,
+  signedBody,
   withThreadToken,
 } from "../src/inboxes/compose.js";
 import { outgoingSecretValues } from "../src/receiving/codes.js";
@@ -78,6 +79,14 @@ describe("subjects and the forward quote", () => {
     const textOnly = forwardedMessage({ html: null, text: null }, { ...original, html: null });
     expect(textOnly.html).toBeNull();
     expect(textOnly.text.startsWith("---------- Forwarded message ---------")).toBe(true);
+  });
+});
+
+describe("signedBody", () => {
+  it("closes a message, and stands alone under a forward with no note", () => {
+    expect(signedBody({ html: null, text: "Hi" }, "Ana").text).toBe("Hi\n\n-- \nAna");
+    expect(signedBody({ html: null, text: null }, "Ana").text).toBe("-- \nAna");
+    expect(signedBody({ html: "<p>Hi</p>", text: null }, null).html).toBe("<p>Hi</p>");
   });
 });
 

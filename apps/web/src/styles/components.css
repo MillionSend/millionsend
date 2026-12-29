@@ -8,7 +8,7 @@
 :root {
   --ms-z-popover: 500;
   --ms-z-modal: 1000;
-  /* Portaled listboxes (Select) mount on body, outside the modal that may
+  /* Portaled menus and listboxes mount on body, outside the modal that may
      have opened them, so they need to clear it outright. */
   --ms-z-menu: 1100;
 }
@@ -560,8 +560,7 @@ table.ms-table {
 }
 .ms-thread-row {
   display: grid;
-  grid-template-columns: 8px minmax(0, 12rem) minmax(0, 1fr) auto;
-  /* The unread dot, the one child without an area, falls into the free "dot" cell. */
+  grid-template-columns: 16px minmax(0, 12rem) minmax(0, 1fr) auto;
   grid-template-areas: "dot from subject time";
   align-items: center;
   column-gap: 12px;
@@ -572,6 +571,43 @@ table.ms-table {
   font: 400 var(--ms-fs-label) / 1.4 var(--ms-font-sans);
   color: var(--ms-bone);
   cursor: pointer;
+}
+.ms-thread-row > .ms-tooltip-trigger,
+.ms-thread-row > .ms-checkbox {
+  grid-area: dot;
+  justify-self: center;
+}
+/* A click beside the 15px box would open the thread: its whole cell picks. */
+.ms-thread-row > .ms-checkbox {
+  position: relative;
+}
+.ms-thread-row > .ms-checkbox::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+/* The dot's cell turns into the row's checkbox on hover, on the box's keyboard
+   focus, and for every row while any is picked. */
+@media (hover: hover) {
+  .ms-thread-row > .ms-checkbox {
+    opacity: 0;
+  }
+  :is(.ms-thread-row:hover, .picking > .ms-thread-row) > .ms-checkbox,
+  .ms-thread-row > .ms-checkbox:focus-visible {
+    opacity: 1;
+  }
+  :is(.ms-thread-row:hover, .picking > .ms-thread-row) > .ms-checkbox + .ms-tooltip-trigger,
+  .ms-thread-row > .ms-checkbox:focus-visible + .ms-tooltip-trigger {
+    visibility: hidden;
+  }
+}
+.ms-thread-row.picked {
+  background: var(--ms-panel-raised);
+}
+/* The last rows, and the end of an open thread, scroll clear of the bulk bar,
+   which floats over them: three lines of it on a phone. */
+.ms-thread-split:has(.picking) > :is(div, section) {
+  padding-bottom: 168px;
 }
 /* The open thread's row: a full step above the ground and a bone edge, so it
    reads at a glance beside the pane. */
@@ -632,6 +668,9 @@ table.ms-table {
 }
 .ms-thread-time {
   grid-area: time;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   color: var(--ms-muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -646,7 +685,7 @@ table.ms-table {
 }
 @container (max-width: 559px) {
   .ms-thread-row {
-    grid-template-columns: 8px minmax(0, 1fr) auto;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
     grid-template-areas:
       "dot from time"
       ". subject subject";
@@ -658,6 +697,25 @@ table.ms-table {
     font-size: 10.5px;
     line-height: 1.3;
     padding: 1px 7px;
+  }
+}
+/* Touch: no hover reveals the checkbox, so it always shows, beside the dot or,
+   on two lines, above it. */
+@media (hover: none) {
+  .ms-thread-row > .ms-checkbox {
+    grid-area: check;
+  }
+  .ms-thread-row:has(> .ms-checkbox) {
+    grid-template-columns: 16px 8px minmax(0, 12rem) minmax(0, 1fr) auto;
+    grid-template-areas: "check dot from subject time";
+  }
+  @container (max-width: 559px) {
+    .ms-thread-row:has(> .ms-checkbox) {
+      grid-template-columns: 16px minmax(0, 1fr) auto;
+      grid-template-areas:
+        "check from time"
+        "dot subject subject";
+    }
   }
 }
 /* An open thread sits beside the list while the tab has room for both, and
@@ -848,6 +906,42 @@ table.ms-table {
   color: var(--ms-muted);
   max-width: 100%;
   box-sizing: border-box;
+}
+/* A message's files (inboxes/parts.tsx AttachmentList): a chip each, roomier
+   than a value's since a linked one is a button to press; a long name is cut. */
+.ms-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+article > .ms-files {
+  margin-top: 12px;
+}
+.ms-files > li {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.ms-files .ms-chip {
+  padding: 5px 10px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color var(--ms-dur-fast) var(--ms-ease);
+}
+.ms-files .ms-chip > svg {
+  flex: none;
+}
+.ms-files .ms-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ms-bone);
+}
+.ms-files a.ms-chip:hover {
+  border-color: color-mix(in srgb, var(--ms-bone) 25%, var(--ms-line-strong));
 }
 /* Segment condition pill: the chip box, holding the button that opens the
    condition's editor and the ✕ that removes it. */
@@ -1333,6 +1427,11 @@ table.ms-table {
   justify-content: center;
   z-index: var(--ms-z-menu);
   pointer-events: none;
+}
+/* Above the bulk bar, whose buttons it would cover; :where() leaves the phone
+   rule, which hangs toasts from the top, to win. */
+:where(body:has(.ms-bulk-bar)) .ms-toast-host {
+  bottom: 88px;
 }
 .ms-toast-host > :where(*) {
   pointer-events: auto;
@@ -2055,7 +2154,7 @@ summary:focus-visible,
   padding: 4px;
   min-width: 180px;
   box-sizing: border-box;
-  z-index: var(--ms-z-popover);
+  z-index: var(--ms-z-menu);
   animation: ms-fade var(--ms-dur-fast) var(--ms-ease);
 }
 .ms-menu-item {

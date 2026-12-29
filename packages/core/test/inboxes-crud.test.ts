@@ -1047,6 +1047,47 @@ describe("deleteInboxes and expireInboxes", () => {
     ).toBe(0);
   });
 
+  it("cancels what the inbox had scheduled, never a send already on its way or another inbox's", async () => {
+    const t = await team("delete-scheduled");
+    const gone = await created(t.teamId, { email_address: `gone@${t.receiving}` });
+    const kept = await created(t.teamId, { email_address: `kept@${t.receiving}` });
+    const at = new Date(Date.now() + DAY);
+    const send = (subject: string, over: Partial<typeof schema.emails.$inferInsert>) => ({
+      teamId: t.teamId,
+      inboxId: gone.id,
+      from: gone.email_address,
+      to: ["ada@example.com"],
+      subject,
+      ...over,
+    });
+    await db
+      .insert(schema.emails)
+      .values([
+        send("scheduled", { scheduledAt: at }),
+        send("parked", { scheduledAt: at, latestStatus: "queued_quota" }),
+        send("sent", { scheduledAt: new Date(), latestStatus: "sent", sentAt: new Date() }),
+        send("immediate", {}),
+        send("other inbox", { scheduledAt: at, inboxId: kept.id }),
+      ]);
+    await deleteInboxes(db, deps, {
+      teamId: t.teamId,
+      inboxIds: [gone.id],
+      actor: person,
+      reason: "deleted",
+    });
+    const rows = await db
+      .select({ subject: schema.emails.subject, status: schema.emails.latestStatus })
+      .from(schema.emails)
+      .where(eq(schema.emails.teamId, t.teamId));
+    expect(Object.fromEntries(rows.map((row) => [row.subject, row.status]))).toEqual({
+      scheduled: "canceled",
+      parked: "canceled",
+      sent: "sent",
+      immediate: "queued",
+      "other inbox": "queued",
+    });
+  });
+
   it("sweeps shared inboxes unused for 90 days as expired, whatever their expiry, and keeps any used since", async () => {
     const t = await team("idle-sweep");
     const hook = await createWebhookEndpoint(db, t.teamId, ["inbox.expired", "inbox.deleted"]);

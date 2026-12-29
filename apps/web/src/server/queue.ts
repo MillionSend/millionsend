@@ -18,13 +18,20 @@ export function getQueue(): Promise<Queue> {
   return instance;
 }
 
-/** Enqueue an email.send job from the web tier (the onboarding send); mirrors the API's seam. */
-export async function enqueueEmailSend(emailId: string): Promise<void> {
+/** Enqueue an email.send job from the web tier; mirrors the API's seam. */
+export async function enqueueEmailSend(
+  emailId: string,
+  opts?: { startAfter?: Date },
+): Promise<void> {
   const queue = await getQueue();
   await queue.send(
     "email.send",
     { emailId },
-    { dedupeKey: emailId, priority: EMAIL_SEND_PRIORITY.transactional },
+    {
+      dedupeKey: emailId,
+      priority: EMAIL_SEND_PRIORITY.transactional,
+      ...(opts?.startAfter ? { startAfter: opts.startAfter } : {}),
+    },
   );
 }
 

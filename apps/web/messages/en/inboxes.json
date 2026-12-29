@@ -71,7 +71,7 @@
   "openEmail": "Open email",
   "expired": "This inbox expired. It stays here, read-only, until it's removed within the hour.",
   "delete": "Delete inbox",
-  "deleteConfirm": "Delete {address}? Its threads, drafts and labels go with it, and its API keys stop working.",
+  "deleteConfirm": "Delete {address}? Its threads, drafts and labels go with it, its scheduled emails are canceled, and its API keys stop working.",
   "deleteError": "Couldn't delete this inbox.",
   "edit": {
     "title": "Edit inbox",
@@ -86,7 +86,10 @@
       "hint": "Uses each teammate's account name. Mail sent with an API key, by an agent or as an automatic forward keeps the sender name."
     },
     "save": "Save",
-    "saved": "Inbox saved."
+    "saved": "Inbox saved.",
+    "signature": "Signature",
+    "signatureHint": "Goes under mail your team sends from the dashboard. Mail sent by an agent or with an API key goes without it.",
+    "signaturePlaceholder": "Ana Souza\nAcme support"
   },
   "expiresIn": "expires in {time}",
   "sharedMode": {
@@ -232,7 +235,16 @@
   "message": {
     "screening": "Being screened…",
     "quarantined": "{kind, select, human {Held in quarantine: it shows up in the inbox once someone releases it.} other {Held in quarantine: your agent can't see it until someone releases it.}}",
-    "hiddenText": "Hidden text removed"
+    "hiddenText": "Hidden text removed",
+    "to": "to {name}",
+    "actions": "Email actions",
+    "forwardFile": "Forward as .eml file",
+    "forwarded": "Forwarded",
+    "downloadFile": "Download {name}",
+    "scheduled": "Goes out {time}",
+    "cancelScheduled": "Cancel sending",
+    "canceled": "Canceled. It won't be sent.",
+    "alreadySent": "Too late to cancel: it already went out."
   },
   "mail": {
     "title": "Message from {name}",
@@ -252,7 +264,11 @@
     "edit": "Edit",
     "save": "Save draft",
     "removeFiles": "Remove files",
-    "approve": "Approve and send"
+    "approve": "Approve and send",
+    "closeEditing": "Your changes to this draft aren't saved. Close anyway?",
+    "to": "To {addresses}",
+    "cc": "Cc {addresses}",
+    "bcc": "Bcc {addresses}"
   },
   "reason": {
     "approval_required": "the agent asked for a person",
@@ -560,7 +576,31 @@
         "label": "First mail from this address to {domain}.",
         "hint": "New pairs start with no history: a reply back is what builds it."
       }
-    }
+    },
+    "cc": "Cc",
+    "bcc": "Bcc",
+    "ccBcc": "Cc / Bcc",
+    "addAddress": "Add an address…",
+    "removeAddress": "Remove {address}",
+    "badAddress": "{address} isn't an email address.",
+    "quote": "Quote the original email",
+    "signature": "Signature",
+    "backToReply": "Back to reply",
+    "forwardOf": "{name}, {time}",
+    "original": "Original email",
+    "showOriginal": "Show original",
+    "hideOriginal": "Hide original",
+    "date": "Date",
+    "forwarded": "Forwarded.",
+    "later": "Send later",
+    "tomorrow": "Tomorrow morning",
+    "monday": "Monday morning",
+    "pickTime": "Pick a date and time",
+    "laterAt": "Send at",
+    "schedule": "Schedule",
+    "scheduled": "Scheduled for {time}.",
+    "pastTime": "Pick a time in the future.",
+    "tooFar": "Pick a time within the next 30 days."
   },
   "safety": {
     "whoCanWrite": "Who can write in",
@@ -702,5 +742,26 @@
     "limit": "{n, plural, one {# inbox} other {# inboxes}}",
     "unlimited": "Unlimited inboxes",
     "used": "{used} of {limit} inboxes"
+  },
+  "searchAll": "Searching every folder.",
+  "movedCount": "{count, plural, one {# thread moved} other {# threads moved}} to {folder, select, inbox {Inbox} archive {Archive} spam {Spam} other {Trash}}.",
+  "undo": "Undo",
+  "attachmentsRow": "Has attachments",
+  "bulk": {
+    "bar": "Selected threads",
+    "selectAll": "Select every thread shown",
+    "select": "Select the thread from {name}",
+    "selected": "{count} selected",
+    "updated": "{count, plural, one {# thread updated.} other {# threads updated.}}",
+    "failed": "{count, plural, one {# thread couldn't be updated.} other {# threads couldn't be updated.}}"
+  },
+  "notify": {
+    "on": "Notify me about new mail",
+    "off": "Stop notifying me",
+    "enabled": "This browser will notify you of new mail in any of your team's People inboxes while a MillionSend tab is open in the background.",
+    "disabled": "Notifications are off in this browser.",
+    "blocked": "This browser blocks notifications from MillionSend. Allow them in the browser's site settings.",
+    "title": "New mail",
+    "body": "Open Inboxes to read it."
   }
 }

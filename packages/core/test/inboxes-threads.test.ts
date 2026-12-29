@@ -1158,7 +1158,12 @@ describe("teamUnreadThreads", () => {
     const other = await peopleInbox(await setup("unread-other"), "support");
     await inbound(other, await thread(other), { subject: "Theirs" });
 
-    expect(await teamUnreadThreads(db, s.teamId)).toBe(3);
-    expect(await teamUnreadThreads(db, other.teamId)).toBe(1);
+    const newest = new Date(Date.now() + 1_000);
+    const r = schema.receivedEmailInboxes;
+    await db.update(r).set({ deliveredAt: newest }).where(eq(r.threadId, archived));
+    expect(await teamUnreadThreads(db, s.teamId)).toEqual({ count: 3, newest });
+    expect(await teamUnreadThreads(db, other.teamId)).toMatchObject({ count: 1 });
+    const none = await setup("unread-none");
+    expect(await teamUnreadThreads(db, none.teamId)).toEqual({ count: 0, newest: null });
   });
 });

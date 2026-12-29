@@ -6,6 +6,7 @@ import {
 } from "@millionsend/config";
 import {
   accountName,
+  cancelScheduledEmail,
   createInbox,
   createLabel,
   createSemaphore,
@@ -43,6 +44,7 @@ import {
   searchThreads,
   sendDraft,
   sendNewFromInbox,
+  signReceivedDownload,
   THREAD_FOLDERS,
   type ThreadEmailWire,
   teamMemberEmails,
@@ -56,7 +58,7 @@ import {
   visibleLine,
 } from "@millionsend/core";
 import { LABEL_NAME_MAX } from "@millionsend/core/inbox-organize";
-import { FROM_NAME_MAX, INBOX_NAME_MAX } from "@millionsend/core/inbox-username";
+import { FROM_NAME_MAX, INBOX_NAME_MAX, SIGNATURE_MAX } from "@millionsend/core/inbox-username";
 import { type Db, schema } from "@millionsend/db";
 import { TRPCError } from "@trpc/server";
 import { and, count, desc, eq, gt, ilike, inArray, max, sql } from "drizzle-orm";
@@ -69,9 +71,12 @@ import {
   actorNames,
   answeredSenders,
   attachmentsInput,
+  downloadSigning,
   inboxDeps,
   inboxFailure,
   inboxSendDeps,
+  personalInput,
+  personalSend,
   planUsage,
   releaseDeps,
   releaseFailure,
@@ -273,10 +278,18 @@ async function receivedOverview(db: Db, teamId: string) {
 }
 
 /**
- * Each inbound message's screening with who released it and when, named as
- * the Received page names them; both null for mail never released.
+ * Each message with what the pane shows beyond the wire: for received mail
+ * who released it and when, named as the Received page names them (both null
+ * for mail never released), and signed links to its files and source (null
+ * for mail carrying malware, and without `links`); whether a reply may quote
+ * it, as core's quotedTarget decides; for sent mail the message it passed on, and
+ * when it goes out while it still waits to.
  */
-async function withReleases(db: Db, teamId: string, inboxId: string, items: ThreadEmailWire[]) {
+async function threadMessages(
+  db: Db,
+  p: { teamId: string; inboxId: string; items: ThreadEmailWire[]; links: boolean },
+) {
+  const { teamId, inboxId, items } = p;
   const m = schema.receivedEmailInboxes;
   const ids = items.flatMap((item) =>
     item.direction === "inbound" && item.screening.verdict === "released" ? [item.id] : [],
@@ -301,17 +314,65 @@ async function withReleases(db: Db, teamId: string, inboxId: string, items: Thre
       { released_by: names[index]?.name ?? null, released_at: row.at?.toISOString() ?? null },
     ]),
   );
-  return items.map((item) =>
-    item.direction === "inbound"
-      ? {
-          ...item,
-          screening: {
-            ...item.screening,
-            ...(released.get(item.id) ?? { released_by: null, released_at: null }),
-          },
-        }
-      : item,
+  const e = schema.emails;
+  const sentIds = items.flatMap((item) => (item.direction === "outbound" ? [item.id] : []));
+  const sent = new Map(
+    (sentIds.length === 0
+      ? []
+      : await db
+          .select({ id: e.id, forwardOf: e.forwardOf, scheduledAt: e.scheduledAt })
+          .from(e)
+          .where(and(eq(e.teamId, teamId), inArray(e.id, sentIds)))
+    ).map((row) => [row.id, row]),
   );
+  const r = schema.receivedEmails;
+  const receivedIds = items.flatMap((item) => (item.direction === "inbound" ? [item.id] : []));
+  const withCode = new Set(
+    (receivedIds.length === 0
+      ? []
+      : await db
+          .select({ id: r.id })
+          .from(r)
+          .where(
+            and(
+              eq(r.teamId, teamId),
+              inArray(r.id, receivedIds),
+              sql`cardinality(${r.extractedKinds}) > 0`,
+            ),
+          )
+    ).map((row) => row.id),
+  );
+  const signing = downloadSigning();
+  const now = Date.now();
+  return items.map((item) => {
+    if (item.direction === "outbound") {
+      const { forwardOf = null, scheduledAt = null } = sent.get(item.id) ?? {};
+      const waits = item.status === "queued" && scheduledAt !== null && scheduledAt.getTime() > now;
+      return {
+        ...item,
+        attachments: item.attachments.map((a) => ({ ...a, download_url: null })),
+        forward_of: forwardOf,
+        quotable: forwardOf === null,
+        scheduled_at: waits ? scheduledAt.toISOString() : null,
+      };
+    }
+    const link = (attachmentId?: string) =>
+      !p.links || item.virus_verdict === "fail"
+        ? null
+        : signReceivedDownload({ ...signing, teamId, emailId: item.id, attachmentId }).url;
+    return {
+      ...item,
+      attachments: item.attachments.map((a) => ({ ...a, download_url: link(a.id) })),
+      raw_url: link(),
+      quotable:
+        !withCode.has(item.id) &&
+        (item.screening.verdict === "clean" || item.screening.verdict === "released"),
+      screening: {
+        ...item.screening,
+        ...(released.get(item.id) ?? { released_by: null, released_at: null }),
+      },
+    };
+  });
 }
 
 /** Support view: thread messages and drafts read as their envelope, never their content. */
@@ -323,6 +384,9 @@ function withoutContent<T extends { html: string | null; text: string | null }>(
     ...("extracted_text" in item ? { extracted_text: null } : {}),
   };
 }
+
+/** Addresses a composer offers at once, the ones the inbox last had mail with. */
+const SUGGESTED_ADDRESSES = 500;
 
 export const inboxesRouter = router({
   /** What the create dialog offers: the team's domains, the shared domain, the plan's room. */
@@ -398,8 +462,19 @@ export const inboxesRouter = router({
       };
     }),
 
-  /** The sidebar's count: unread threads across the team's People inboxes. */
-  unread: receivingProcedure.query(({ ctx }) => teamUnreadThreads(ctx.db, ctx.teamId)),
+  /**
+   * The sidebar's count: unread threads across the team's People inboxes. The
+   * rest is for telling of new mail: when this was asked, and the team that
+   * answered (a cookie every tab shares), null under a support view.
+   */
+  unread: receivingProcedure.query(async ({ ctx }) => {
+    const at = new Date();
+    return {
+      ...(await teamUnreadThreads(ctx.db, ctx.teamId, at)),
+      at,
+      teamId: ctx.supportView ? null : ctx.teamId,
+    };
+  }),
 
   get: receivingProcedure.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
     // An expired inbox stays here, read-only, until the hourly sweep deletes
@@ -417,6 +492,7 @@ export const inboxesRouter = router({
     const [extra] = await ctx.db
       .select({
         safety: i.safety,
+        signature: i.signature,
         received30d: sql<number>`(select coalesce(sum(u.received), 0)::int from ${u} u where u.inbox_id = ${i}."id" and u.day > current_date - 30)`,
         webhook: sql<boolean>`exists (select 1 from ${w} w where w.team_id = ${i}."team_id" and w.status = 'enabled' and (w.inbox_ids is null or w.inbox_ids @> jsonb_build_array(${i}."id"::text)))`,
         key: sql<boolean>`exists (select 1 from ${k} k where k.inbox_id = ${i}."id" and k.revoked_at is null)`,
@@ -437,6 +513,7 @@ export const inboxesRouter = router({
       ...inbox,
       expired: inbox.expires_at !== null && Date.parse(inbox.expires_at) <= Date.now(),
       safety: extra.safety,
+      signature: extra.signature,
       received_30d: extra.received30d,
       channels: { webhook: extra.webhook, key: extra.key },
       sharedSending: inbox.shared ? await sharedSending(ctx) : null,
@@ -501,6 +578,21 @@ export const inboxesRouter = router({
       return { seen: row !== undefined };
     }),
 
+  /** Whom a composer suggests: teammates, then everyone the inbox had mail with, latest first. */
+  addresses: receivingProcedure.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
+    const c = schema.inboxCorrespondents;
+    const i = schema.inboxes;
+    const rows = await ctx.db
+      .select({ address: c.address })
+      .from(c)
+      .innerJoin(i, eq(i.id, c.inboxId))
+      .where(and(eq(c.inboxId, input.id), eq(i.teamId, ctx.teamId)))
+      .orderBy(desc(c.lastSeenAt), c.address)
+      .limit(SUGGESTED_ADDRESSES);
+    const members = await teamMemberEmails(ctx.db, ctx.teamId);
+    return [...new Set([...members.sort(), ...rows.map((row) => row.address)])];
+  }),
+
   create: receivingProcedure
     .input(
       z.object({
@@ -555,6 +647,7 @@ export const inboxesRouter = router({
         id: z.uuid(),
         name: z.string().trim().min(1).max(INBOX_NAME_MAX).optional(),
         fromName: z.string().trim().max(FROM_NAME_MAX).optional(),
+        signature: z.string().max(SIGNATURE_MAX).optional(),
         replyFromName: replyFromPick,
         expiresIn: z.enum(EXPIRY_CHOICES).nullable().optional(),
       }),
@@ -567,6 +660,7 @@ export const inboxesRouter = router({
         patch: {
           name: input.name,
           from_name: input.fromName,
+          signature: input.signature,
           reply_from_name: input.replyFromName,
           expires_in: input.expiresIn,
         },
@@ -712,7 +806,12 @@ export const inboxesRouter = router({
         });
         if ("error" in result) throw inboxFailure(result.error);
         const page = idPage(result);
-        const items = await withReleases(ctx.db, ctx.teamId, input.inboxId, page.items);
+        const items = await threadMessages(ctx.db, {
+          teamId: ctx.teamId,
+          inboxId: input.inboxId,
+          items: page.items,
+          links: !envelopeOnly,
+        });
         return { ...page, items: envelopeOnly ? items.map(withoutContent) : items };
       }),
 
@@ -917,7 +1016,7 @@ export const inboxesRouter = router({
         html: z.string().max(1_000_000).optional(),
         text: z.string().min(1).max(1_000_000),
         attachments: attachmentsInput.optional(),
-        fromName: replyFromPick,
+        ...personalInput,
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -936,10 +1035,30 @@ export const inboxesRouter = router({
             text: input.text,
             attachments: input.attachments,
           },
-          fromName: input.fromName,
+          personal: personalSend(input),
         }),
       ),
     ),
+
+  /** Stops a send still waiting for its time. */
+  cancelScheduled: receivingProcedure
+    .input(z.object({ ...inboxRef, emailId: z.uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const e = schema.emails;
+      const [email] = await ctx.db
+        .select({ id: e.id })
+        .from(e)
+        .where(
+          and(eq(e.id, input.emailId), eq(e.teamId, ctx.teamId), eq(e.inboxId, input.inboxId)),
+        );
+      if (!email) throw new TRPCError({ code: "NOT_FOUND" });
+      const canceled = await cancelScheduledEmail(ctx.db, {
+        teamId: ctx.teamId,
+        emailId: email.id,
+      });
+      if (!canceled) throw new TRPCError({ code: "CONFLICT", message: "already_sent" });
+      return { id: email.id };
+    }),
 
   reply: receivingProcedure
     .input(
@@ -949,8 +1068,11 @@ export const inboxesRouter = router({
         html: z.string().max(1_000_000).optional(),
         text: z.string().min(1).max(1_000_000),
         replyAll: z.boolean().optional(),
+        cc: recipients.optional(),
+        bcc: recipients.optional(),
+        quote: z.boolean().optional(),
         attachments: attachmentsInput.optional(),
-        fromName: replyFromPick,
+        ...personalInput,
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -966,9 +1088,11 @@ export const inboxesRouter = router({
             html: input.html,
             text: input.text,
             reply_all: input.replyAll,
+            cc: input.cc,
+            bcc: input.bcc,
             attachments: input.attachments,
           },
-          fromName: input.fromName,
+          personal: personalSend(input),
         }),
       ),
     ),
@@ -979,8 +1103,13 @@ export const inboxesRouter = router({
         ...threadRef,
         emailId: z.uuid(),
         to: recipients.min(1),
+        cc: recipients.optional(),
+        bcc: recipients.optional(),
+        subject: z.string().trim().min(1).max(2000).optional(),
+        html: z.string().max(1_000_000).optional(),
         text: z.string().max(1_000_000).optional(),
-        fromName: replyFromPick,
+        mode: z.enum(["inline", "attachment"]).default("inline"),
+        ...personalInput,
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -992,8 +1121,16 @@ export const inboxesRouter = router({
           inboxId: input.inboxId,
           threadId: input.threadId,
           emailId: input.emailId,
-          body: { to: input.to, text: input.text || undefined },
-          fromName: input.fromName,
+          body: {
+            to: input.to,
+            cc: input.cc,
+            bcc: input.bcc,
+            subject: input.subject,
+            html: input.html || undefined,
+            text: input.text || undefined,
+            mode: input.mode,
+          },
+          personal: personalSend(input),
         }),
       ),
     ),

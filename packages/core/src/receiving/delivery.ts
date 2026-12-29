@@ -239,11 +239,13 @@ export async function markDelivered(
     .where(eq(t.id, thread.id));
   const isFirst = !first[0]?.earlier;
   // Spam that opens a thread files the thread as spam; in a live thread it stays put.
+  // A new message brings a trashed thread back too: left there, it would be
+  // purged unseen on the clock of a move made before it arrived.
   const to = p.spam
     ? isFirst && thread.folder === "inbox"
       ? ("spam" as const)
       : null
-    : thread.folder === "archive" || thread.folder === "sent"
+    : thread.folder === "archive" || thread.folder === "sent" || thread.folder === "trash"
       ? ("inbox" as const)
       : null;
   const moved = to !== null && !isFirst;

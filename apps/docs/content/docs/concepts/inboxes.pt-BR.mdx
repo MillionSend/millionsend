@@ -134,7 +134,8 @@ As outras chamadas:
 - `DELETE /inboxes/{id}` exclui a caixa com as conversas, os rascunhos e as
   etiquetas dela. As mensagens enviadas só para o endereço da caixa vão
   junto; uma mensagem que também chegou a outra caixa, ou a um endereço do
-  pega-tudo, continua lá. As chaves de API da caixa são revogadas antes.
+  pega-tudo, continua lá. As chaves de API da caixa são revogadas
+  antes, e o que ela tinha agendado é cancelado.
 
 Com o SDK de pré-lançamento do Resend:
 
@@ -359,10 +360,10 @@ remetente contar como
 
 **Pastas.** Uma conversa fica numa pasta só: `inbox`, `archive`, `spam`,
 `sent` (conversas só com e-mails que a caixa enviou; definida
-automaticamente) ou `trash`. Um e-mail novo traz uma conversa arquivada ou
-enviada de volta para `inbox`. O `DELETE` move a conversa para `trash` (com
-`deleted: false` quando ela já estava lá), e uma conversa na lixeira é
-excluída depois de 30 dias, a não ser que saia de lá antes.
+automaticamente) ou `trash`. Um e-mail novo traz uma conversa arquivada,
+enviada ou na lixeira de volta para `inbox`. O `DELETE` move a conversa para
+`trash` (com `deleted: false` quando ela já estava lá), e uma conversa na
+lixeira é excluída depois de 30 dias, a não ser que saia de lá antes.
 
 **Lido e não lido.** Toda mensagem recebida está lida ou não lida. Um `PATCH`
 com `read` marca a conversa inteira. Uma conversa está lida quando todas as
@@ -451,7 +452,8 @@ O `…/forward` exige `to`, aceita um recado em `text` ou `html` e cita a
 mensagem original abaixo de uma linha `---------- Forwarded message ---------`
 com `From`, `Date`, `Subject` e `To` dela. Os anexos do original vão junto,
 até 10 MiB no total; acima disso, `422`. O assunto padrão é `Fwd: ` mais o
-assunto da conversa.
+assunto da conversa. Um e-mail retido só pode ser encaminhado depois de
+[liberado](#quarentena).
 
 Os dois aceitam `requires_approval: true` para uma pessoa aprovar o envio, e
 respondem:
@@ -461,9 +463,13 @@ respondem:
 | `200` | Enviado: o e-mail, com `email_id`, `thread_id` e `inbox_id`. |
 | `202` | Retido para uma pessoa: o [rascunho](#rascunhos-e-aprovação), com `status: "pending_approval"` e os motivos em `approval_reasons`. |
 | `403 inbox_send_policy` | As regras da caixa recusam o envio de vez, como um endereço compartilhado começando uma conversa quando só pode responder. |
-| `403 email_quarantined` | O e-mail está retido na quarentena, ou tem vírus (no encaminhamento). |
+| `403 email_quarantined` | No encaminhamento: o e-mail está retido e ainda não foi liberado, ou tem vírus. Na resposta: uma chave restrita a uma caixa ou um cliente MCP respondendo a um e-mail em quarentena. |
 | `403 restricted_api_key` | Uma chave restrita a uma caixa tentando outra caixa. |
 | `429 inbox_send_cap_reached` | O limite diário da caixa acabou, ou o limite diário da sua equipe no domínio compartilhado; o `retry-after` conta até a meia-noite UTC. |
+
+O que uma pessoa envia pelo painel pode terminar com a assinatura da caixa
+(definida em **Editar caixa**) e, numa resposta, citar o e-mail respondido.
+O que é enviado pela API ou pelo MCP nunca leva nenhum dos dois.
 
 Para responder a qualquer e-mail recebido, numa caixa ou não, use o
 [`POST /emails/receiving/{id}/reply`](/pt-BR/concepts/receiving#responder-e-encaminhar-pelo-servidor).

@@ -71,7 +71,7 @@
   "openEmail": "Abrir e-mail",
   "expired": "Esta caixa expirou. Ela fica aqui, só para leitura, até ser removida, dentro de uma hora.",
   "delete": "Excluir caixa",
-  "deleteConfirm": "Excluir {address}? As conversas, rascunhos e etiquetas dela vão junto, e as chaves de API dela param de funcionar.",
+  "deleteConfirm": "Excluir {address}? As conversas, rascunhos e etiquetas dela vão junto, os e-mails agendados são cancelados, e as chaves de API dela param de funcionar.",
   "deleteError": "Não foi possível excluir esta caixa.",
   "edit": {
     "title": "Editar caixa",
@@ -86,7 +86,10 @@
       "hint": "Usa o nome da conta de cada colega. E-mails enviados com chave de API, por um agente ou como encaminhamento automático mantêm o nome do remetente."
     },
     "save": "Salvar",
-    "saved": "Caixa salva."
+    "saved": "Caixa salva.",
+    "signature": "Assinatura",
+    "signatureHint": "Vai no fim dos e-mails que sua equipe envia pelo painel. E-mails enviados por um agente ou com chave de API vão sem ela.",
+    "signaturePlaceholder": "Ana Souza\nSuporte Acme"
   },
   "expiresIn": "expira em {time}",
   "sharedMode": {
@@ -232,7 +235,16 @@
   "message": {
     "screening": "Em análise…",
     "quarantined": "{kind, select, human {Retido em quarentena: só aparece na caixa depois que alguém liberar.} other {Retido em quarentena: o agente só vê depois que alguém liberar.}}",
-    "hiddenText": "Texto oculto removido"
+    "hiddenText": "Texto oculto removido",
+    "to": "para {name}",
+    "actions": "Ações do e-mail",
+    "forwardFile": "Encaminhar como arquivo .eml",
+    "forwarded": "Encaminhado",
+    "downloadFile": "Baixar {name}",
+    "scheduled": "Será enviado em {time}",
+    "cancelScheduled": "Cancelar envio",
+    "canceled": "Cancelado. Não será enviado.",
+    "alreadySent": "Não dá mais para cancelar: já foi enviado."
   },
   "mail": {
     "title": "Mensagem de {name}",
@@ -252,7 +264,11 @@
     "edit": "Editar",
     "save": "Salvar rascunho",
     "removeFiles": "Remover anexos",
-    "approve": "Aprovar e enviar"
+    "approve": "Aprovar e enviar",
+    "closeEditing": "As mudanças neste rascunho não foram salvas. Fechar mesmo assim?",
+    "to": "Para {addresses}",
+    "cc": "Cc {addresses}",
+    "bcc": "Cco {addresses}"
   },
   "reason": {
     "approval_required": "o agente pediu revisão de uma pessoa",
@@ -560,7 +576,31 @@
         "label": "Primeiro e-mail deste endereço para {domain}.",
         "hint": "Sem histórico entre os dois, o que cria um é a resposta de lá."
       }
-    }
+    },
+    "cc": "Cc",
+    "bcc": "Cco",
+    "ccBcc": "Cc / Cco",
+    "addAddress": "Adicione um endereço…",
+    "removeAddress": "Remover {address}",
+    "badAddress": "{address} não é um endereço de e-mail.",
+    "quote": "Citar o e-mail original",
+    "signature": "Assinatura",
+    "backToReply": "Voltar à resposta",
+    "forwardOf": "{name}, {time}",
+    "original": "E-mail original",
+    "showOriginal": "Mostrar original",
+    "hideOriginal": "Ocultar original",
+    "date": "Data",
+    "forwarded": "Encaminhado.",
+    "later": "Enviar depois",
+    "tomorrow": "Amanhã de manhã",
+    "monday": "Segunda de manhã",
+    "pickTime": "Escolher data e hora",
+    "laterAt": "Enviar em",
+    "schedule": "Agendar",
+    "scheduled": "Agendado para {time}.",
+    "pastTime": "Escolha um horário no futuro.",
+    "tooFar": "Escolha um horário nos próximos 30 dias."
   },
   "safety": {
     "whoCanWrite": "Quem pode escrever",
@@ -702,5 +742,26 @@
     "limit": "{n, plural, one {# caixa de entrada} other {# caixas de entrada}}",
     "unlimited": "Caixas de entrada ilimitadas",
     "used": "{used} de {limit} caixas de entrada"
+  },
+  "searchAll": "Buscando em todas as pastas.",
+  "movedCount": "{count, plural, one {# conversa movida} other {# conversas movidas}} para {folder, select, inbox {a Entrada} archive {o Arquivo} spam {o Spam} other {a Lixeira}}.",
+  "undo": "Desfazer",
+  "attachmentsRow": "Tem anexos",
+  "bulk": {
+    "bar": "Conversas selecionadas",
+    "selectAll": "Selecionar todas as conversas da lista",
+    "select": "Selecionar a conversa de {name}",
+    "selected": "{count, plural, one {# selecionada} other {# selecionadas}}",
+    "updated": "{count, plural, one {# conversa atualizada.} other {# conversas atualizadas.}}",
+    "failed": "{count, plural, one {Não foi possível atualizar # conversa.} other {Não foi possível atualizar # conversas.}}"
+  },
+  "notify": {
+    "on": "Me avisar de novos e-mails",
+    "off": "Parar de me avisar",
+    "enabled": "Este navegador vai avisar você de novos e-mails em qualquer caixa de pessoas da sua equipe enquanto uma aba da MillionSend estiver aberta em segundo plano.",
+    "disabled": "Avisos desativados neste navegador.",
+    "blocked": "Este navegador bloqueia os avisos da MillionSend. Libere nas configurações do site.",
+    "title": "Novo e-mail",
+    "body": "Abra as Caixas de entrada para ler."
   }
 }
