@@ -1552,6 +1552,30 @@ it("drain splits a run's slice round-robin between the broadcasts still waiting,
   expect(enqueued).toEqual([first.rows[3], second.rows[3], third.rows[0]]);
 });
 
+it("drain gives no slice to the broadcast of a team SES stopped", async () => {
+  const domainId = await seedRegionDomain(teamId);
+  const healthy = await seedPacedBroadcast(teamId, domainId, 6, new Date("2026-08-13T01:00:00Z"));
+  const stopped = await createTeam(db, "stopped");
+  await seedPacedBroadcast(
+    stopped,
+    await seedRegionDomain(stopped),
+    3,
+    new Date("2026-08-13T02:00:00Z"),
+  );
+  await db.insert(schema.sesTenantPauses).values({ teamId: stopped, region: "us-east-1" });
+  const enqueued: string[] = [];
+  expect(
+    await drainQuotaParked(db, {
+      isCloud: false,
+      enqueueSends: async (batch) => {
+        enqueued.push(...batch.map((j) => j.emailId));
+      },
+      sesQuota: { regions: ["us-east-1"], exhausted: () => false, room: () => 6 },
+    }),
+  ).toEqual({ drained: 6, stillParked: 3 });
+  expect(enqueued).toEqual(healthy.rows);
+});
+
 it("drain gives no slice to a broadcast whose parked rows all wait for an operator or the tripped Free fuse", async () => {
   await db.insert(schema.instanceSettings).values({ id: 1, freeFuseTrippedAt: new Date() });
   const domainId = await seedRegionDomain(teamId);

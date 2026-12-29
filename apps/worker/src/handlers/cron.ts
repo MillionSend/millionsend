@@ -352,6 +352,8 @@ export async function drainQuotaParked(db: Db, deps: DrainDeps): Promise<DrainRe
     // is split among the peers of the same region (the room is per region).
     const eligible: { id: string; teamId: string; domainId: string | null; region: string }[] = [];
     for (const broadcast of waiting) {
+      // A held team releases nothing, so its broadcast takes no share either.
+      if (run.heldTeams.has(broadcast.teamId) || run.pausedTeams.has(broadcast.teamId)) continue;
       const region = (await parkedRegion(db, broadcast.id)) ?? regions[0] ?? "";
       if (
         deps.sesQuota &&
