@@ -71,7 +71,7 @@
   "openEmail": "Abrir e-mail",
   "expired": "Esta caixa expirou. Ela fica aqui, só para leitura, até ser removida, dentro de uma hora.",
   "delete": "Excluir caixa",
-  "deleteConfirm": "Excluir {address}? As conversas, rascunhos e etiquetas dela vão junto, e as chaves de API dela param de funcionar.",
+  "deleteConfirm": "Excluir {address}? As conversas, rascunhos e etiquetas dela vão junto, os e-mails agendados são cancelados, e as chaves de API dela param de funcionar.",
   "deleteError": "Não foi possível excluir esta caixa.",
   "edit": {
     "title": "Editar caixa",
@@ -241,7 +241,7 @@
     "forwardFile": "Encaminhar como arquivo .eml",
     "forwarded": "Encaminhado",
     "downloadFile": "Baixar {name}",
-    "scheduled": "Será enviado {time}",
+    "scheduled": "Será enviado em {time}",
     "cancelScheduled": "Cancelar envio",
     "canceled": "Cancelado. Não será enviado.",
     "alreadySent": "Não dá mais para cancelar: já foi enviado."
@@ -583,8 +583,7 @@
     "addAddress": "Adicione um endereço…",
     "removeAddress": "Remover {address}",
     "badAddress": "{address} não é um endereço de e-mail.",
-    "toLine": "Para {addresses}",
-    "quote": "Citar o e-mail respondido",
+    "quote": "Citar o e-mail original",
     "signature": "Assinatura",
     "backToReply": "Voltar à resposta",
     "forwardOf": "{name}, {time}",
@@ -594,7 +593,6 @@
     "date": "Data",
     "forwarded": "Encaminhado.",
     "later": "Enviar depois",
-    "laterTitle": "Enviar depois",
     "tomorrow": "Amanhã de manhã",
     "monday": "Segunda de manhã",
     "pickTime": "Escolher data e hora",
@@ -754,19 +752,16 @@
     "selectAll": "Selecionar todas as conversas da lista",
     "select": "Selecionar a conversa de {name}",
     "selected": "{count, plural, one {# selecionada} other {# selecionadas}}",
-    "clear": "Limpar seleção",
-    "read": "Marcar como lida",
-    "unread": "Marcar como não lida",
     "updated": "{count, plural, one {# conversa atualizada.} other {# conversas atualizadas.}}",
     "failed": "{count, plural, one {Não foi possível atualizar # conversa.} other {Não foi possível atualizar # conversas.}}"
   },
   "notify": {
     "on": "Me avisar de novos e-mails",
     "off": "Parar de me avisar",
-    "enabled": "Você vai receber um aviso neste navegador enquanto uma aba da MillionSend estiver aberta.",
+    "enabled": "Este navegador vai avisar você de novos e-mails em qualquer caixa de pessoas da sua equipe enquanto uma aba da MillionSend estiver aberta em segundo plano.",
     "disabled": "Avisos desativados neste navegador.",
     "blocked": "Este navegador bloqueia os avisos da MillionSend. Libere nas configurações do site.",
-    "title": "{count, plural, one {Novo e-mail} other {Novos e-mails em # conversas}}",
+    "title": "Novo e-mail",
     "body": "Abra as Caixas de entrada para ler."
   }
 }

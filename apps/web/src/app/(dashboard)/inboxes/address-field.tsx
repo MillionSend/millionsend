@@ -26,7 +26,8 @@ export function AddressField({
 }: {
   id: string;
   name: "to" | "cc" | "bcc";
-  inboxId: string;
+  /** Whose correspondents to suggest; mail that reached no inbox has none. */
+  inboxId: string | undefined;
   value: string[];
   onChange: (value: string[]) => void;
   disabled?: boolean;
@@ -36,7 +37,10 @@ export function AddressField({
   const t = useTranslations("inboxes");
   const trpc = useTRPC();
   const known = useQuery(
-    trpc.inboxes.addresses.queryOptions({ id: inboxId }, { staleTime: ADDRESSES_STALE_MS }),
+    trpc.inboxes.addresses.queryOptions(
+      { id: inboxId ?? "" },
+      { staleTime: ADDRESSES_STALE_MS, enabled: inboxId !== undefined },
+    ),
   );
   const bad = badAddresses(value);
   return (

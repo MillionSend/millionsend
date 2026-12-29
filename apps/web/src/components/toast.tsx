@@ -40,6 +40,8 @@ const ICON: Record<Tone, string> = {
 
 export function ToastHost() {
   const [current, setCurrent] = useState<ToastRequest | null>(null);
+  /** The toast whose action the pointer or the focus is on: it stays. */
+  const [held, setHeld] = useState<number>();
   useEffect(() => {
     listener = setCurrent;
     return () => {
@@ -47,15 +49,24 @@ export function ToastHost() {
     };
   }, []);
   useEffect(() => {
-    if (!current) return;
+    if (!current || held === current.id) return;
     const timer = setTimeout(() => setCurrent(null), current.action ? ACTION_TOAST_MS : TOAST_MS);
     return () => clearTimeout(timer);
-  }, [current]);
+  }, [current, held]);
   if (!current) return null;
   const { action } = current;
+  const hold = action && (() => setHeld(current.id));
+  const release = () => setHeld(undefined);
   return (
     <div className="ms-toast-host">
-      <div role="status" className={`ms-toast ms-toast-${current.tone}`}>
+      <div
+        role="status"
+        className={`ms-toast ms-toast-${current.tone}`}
+        onPointerEnter={hold}
+        onPointerLeave={release}
+        onFocus={hold}
+        onBlur={release}
+      >
         <span className="ms-toast-icon" aria-hidden="true">
           {ICON[current.tone]}
         </span>

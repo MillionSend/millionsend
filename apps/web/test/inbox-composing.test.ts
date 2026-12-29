@@ -23,10 +23,15 @@ vi.mock("next-intl", async (importOriginal) => {
   };
 });
 const KNOWN = ["ana@northwind.example", "ops@northwind.example"];
-// What the send mutation was given; it answers sent at once, unless told otherwise.
-const send = vi.hoisted(() => ({ calls: vi.fn(), kind: "sent" }));
+// What the send mutation was given; it answers sent at once, unless told
+// otherwise. `reset` hears which mutation the dialog forgot.
+const send = vi.hoisted(() => ({
+  calls: vi.fn(),
+  reset: vi.fn(),
+  kind: "sent",
+  pending: false,
+}));
 vi.mock("@tanstack/react-query", () => {
-  const reset = () => {};
   const client = { invalidateQueries: () => {} };
   return {
     useQuery: (options: { path: string }) => ({
@@ -40,8 +45,8 @@ vi.mock("@tanstack/react-query", () => {
         send.calls(variables);
         options.onSuccess({ kind: send.kind }, variables);
       },
-      reset,
-      isPending: false,
+      reset: () => send.reset(options.path),
+      isPending: options.path === "inboxes.send.mutationOptions" && send.pending,
       error: null,
     }),
     useQueryClient: () => client,
@@ -87,7 +92,9 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
   send.calls.mockReset();
+  send.reset.mockReset();
   send.kind = "sent";
+  send.pending = false;
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -97,6 +104,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const $ = <T extends Element = HTMLElement>(selector: string) =>
@@ -411,6 +419,37 @@ describe("a new email", () => {
     expect($(".ms-toast").textContent).toContain(
       `Scheduled for ${formatDayTime(scheduledAt, "en")}.`,
     );
+  });
+
+  it("offers the mornings ahead of now, and never sends at one that passed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 9, 6, 23) });
+    await mount();
+    await write();
+    await type(to(), "leo@acme.example");
+    await press("Enter");
+    vi.setSystemTime(new Date(2026, 9, 7, 9));
+    await click(button("Send later"));
+    const item = $('[role="menuitem"]');
+    expect(item.textContent).toContain(formatDayTime(new Date(2026, 9, 8, 8), "en"));
+    // The menu too can stay open past it.
+    vi.setSystemTime(new Date(2026, 9, 8, 9));
+    await click(item);
+    expect(send.calls).not.toHaveBeenCalled();
+    expect(dialogs()).toBe(2);
+    expect($('[role="alert"]').textContent).toBe("Pick a time in the future.");
+  });
+
+  it("closes on a send under way without forgetting it", async () => {
+    const SEND = "inboxes.send.mutationOptions";
+    send.pending = true;
+    await mount();
+    await press("Escape");
+    expect(dialogs()).toBe(0);
+    expect(send.reset).not.toHaveBeenCalledWith(SEND);
+    send.pending = false;
+    await act(async () => setOpen(true));
+    await press("Escape");
+    expect(send.reset).toHaveBeenCalledWith(SEND);
   });
 
   it("schedules a time of one's own, whose dialog keeps Esc and ⌘↵ from the email's", async () => {

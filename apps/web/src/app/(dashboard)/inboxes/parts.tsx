@@ -5,6 +5,7 @@ import type { InboxSafety } from "@millionsend/db/schema";
 import type { inferRouterOutputs } from "@trpc/server";
 import { useLocale, useTranslations } from "next-intl";
 import { type ReactNode, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { EnvelopeGlyph } from "@/components/email-status-icon";
 import {
@@ -19,6 +20,7 @@ import { MailFrame, MailText } from "@/components/mail-frame";
 import { Select } from "@/components/select";
 import type { BadgeTone } from "@/components/status-badge";
 import { StatusTile, TONE_COLOR } from "@/components/status-tile";
+import { toast } from "@/components/toast";
 import { Tooltip } from "@/components/tooltip";
 import { filesToAttachments, MAX_ATTACHMENT_BYTES, totalFileBytes } from "@/lib/attachments";
 import { authenticatedSender } from "@/lib/auth-result";
@@ -26,6 +28,7 @@ import {
   addrSpec,
   capitalize,
   formatBytes,
+  formatDayTime,
   formatRelative,
   mailDomain,
   senderName,
@@ -241,19 +244,34 @@ export function messageHref(message: Pick<ThreadMessage, "id" | "direction">): s
 }
 
 /**
- * The message a thread's reply answers: the newest the inbox sent or let in.
- * Held mail (still screening, or quarantined) may carry a forged Reply-To, so
- * it is answered only from its own page, by choice. A forward went to someone
- * outside the conversation, and a send that is canceled or still waits for
- * its time has reached no one, so a reply never answers those.
+ * How often an open page of received mail reads it again: its download links
+ * are signed for an hour, and a click on a lapsed one leaves the page.
+ */
+export const LINKS_REFETCH_MS = 30 * 60_000;
+
+/**
+ * What a message offers: held mail waits for its release (its Reply-To may be
+ * forged, so it is answered only from its own page, by choice), malware is
+ * never passed on, and a send that is canceled or still waits has reached no
+ * one to write to again.
+ */
+export function offersOf(message: ThreadMessage): { reply: boolean; forward: boolean } {
+  if (message.direction === "outbound") {
+    return { reply: message.scheduled_at === null && message.status !== "canceled", forward: true };
+  }
+  const { verdict } = message.screening;
+  const held = verdict === "pending" || verdict === "quarantined";
+  return { reply: !held, forward: !held && message.virus_verdict !== "fail" };
+}
+
+/**
+ * The message a thread's reply answers: the newest that offers one. A forward
+ * went to someone outside the conversation, so it is answered only when picked.
  */
 export function replyTarget(messages: readonly ThreadMessage[]): ThreadMessage | undefined {
-  return messages.findLast((message) =>
-    message.direction === "outbound"
-      ? message.forward_of === null &&
-        message.scheduled_at === null &&
-        message.status !== "canceled"
-      : message.screening.verdict !== "pending" && message.screening.verdict !== "quarantined",
+  return messages.findLast(
+    (message) =>
+      offersOf(message).reply && (message.direction === "inbound" || message.forward_of === null),
   );
 }
 
@@ -538,6 +556,49 @@ export function SignatureNote({ signature }: { signature: string | null | undefi
       </div>
     </div>
   );
+}
+
+/**
+ * Runs `send` from a button, or from ⌘↵ in one of the composer's inputs, with
+ * every recipient in place: a recipient field adds what is still typed in it
+ * as focus leaves it, so focus moves to `button` first and the `send` of the
+ * render after that one runs. The button prevents its own mousedown: focus
+ * moving then would add the recipient, resize the composer and let the click
+ * land beside the button.
+ */
+export function useSending<A extends unknown[]>(send: (...args: A) => void) {
+  const latest = useRef(send);
+  latest.current = send;
+  const button = useRef<HTMLButtonElement>(null);
+  const sendFrom = (from: HTMLElement | null, ...args: A) => {
+    flushSync(() => from?.focus());
+    latest.current(...args);
+  };
+  const onKeyDown =
+    (...args: A) =>
+    (event: React.KeyboardEvent) => {
+      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+      if (!(event.target instanceof HTMLInputElement)) return;
+      // React bubbles a key pressed in the time picker up here through its portal.
+      if (!event.currentTarget.contains(event.target)) return;
+      event.preventDefault();
+      sendFrom(button.current, ...args);
+    };
+  return { button, sendFrom, onKeyDown };
+}
+
+/** What the toast says once a send went through: held for approval, scheduled, or `sent`. */
+export function useSentToast() {
+  const t = useTranslations("inboxes");
+  const locale = useLocale();
+  return (kind: "sent" | "draft", scheduledAt: Date | undefined, sent: string) =>
+    toast(
+      kind === "draft"
+        ? t("compose.drafted")
+        : scheduledAt
+          ? t("compose.scheduled", { time: formatDayTime(scheduledAt, locale) })
+          : sent,
+    );
 }
 
 const fileKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;

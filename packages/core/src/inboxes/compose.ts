@@ -128,7 +128,7 @@ export function signedBody(body: MessageBody, signature: string | null): Message
       body.html === null
         ? null
         : `${body.html}<br><div>-- <br><div class="gmail_signature">${asHtml(signature)}</div></div>`,
-    text: `${text}\n\n-- \n${signature}`,
+    text: `${text ? `${text}\n\n` : ""}-- \n${signature}`,
   };
 }
 

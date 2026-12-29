@@ -71,7 +71,7 @@
   "openEmail": "Open email",
   "expired": "This inbox expired. It stays here, read-only, until it's removed within the hour.",
   "delete": "Delete inbox",
-  "deleteConfirm": "Delete {address}? Its threads, drafts and labels go with it, and its API keys stop working.",
+  "deleteConfirm": "Delete {address}? Its threads, drafts and labels go with it, its scheduled emails are canceled, and its API keys stop working.",
   "deleteError": "Couldn't delete this inbox.",
   "edit": {
     "title": "Edit inbox",
@@ -583,8 +583,7 @@
     "addAddress": "Add an address…",
     "removeAddress": "Remove {address}",
     "badAddress": "{address} isn't an email address.",
-    "toLine": "To {addresses}",
-    "quote": "Quote the email you answer",
+    "quote": "Quote the original email",
     "signature": "Signature",
     "backToReply": "Back to reply",
     "forwardOf": "{name}, {time}",
@@ -594,7 +593,6 @@
     "date": "Date",
     "forwarded": "Forwarded.",
     "later": "Send later",
-    "laterTitle": "Send later",
     "tomorrow": "Tomorrow morning",
     "monday": "Monday morning",
     "pickTime": "Pick a date and time",
@@ -754,19 +752,16 @@
     "selectAll": "Select every thread shown",
     "select": "Select the thread from {name}",
     "selected": "{count} selected",
-    "clear": "Clear selection",
-    "read": "Mark as read",
-    "unread": "Mark as unread",
     "updated": "{count, plural, one {# thread updated.} other {# threads updated.}}",
     "failed": "{count, plural, one {# thread couldn't be updated.} other {# threads couldn't be updated.}}"
   },
   "notify": {
     "on": "Notify me about new mail",
     "off": "Stop notifying me",
-    "enabled": "You will get a notification in this browser while a MillionSend tab is open.",
+    "enabled": "This browser will notify you of new mail in any of your team's People inboxes while a MillionSend tab is open in the background.",
     "disabled": "Notifications are off in this browser.",
     "blocked": "This browser blocks notifications from MillionSend. Allow them in the browser's site settings.",
-    "title": "{count, plural, one {New mail} other {New mail in # threads}}",
+    "title": "New mail",
     "body": "Open Inboxes to read it."
   }
 }

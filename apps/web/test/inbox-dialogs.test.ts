@@ -386,11 +386,12 @@ describe("answering from a received email's page", () => {
     expect(dialogs()).toHaveLength(0);
   });
 
-  it("takes plain addresses where no inbox suggests any", async () => {
+  it("takes the same addresses where no inbox suggests any", async () => {
     await mount(null);
     await open(forward);
-    expect(button(forward, dialogs()[0]).disabled).toBe(true);
-    await type(field("forward-to"), "leo@acme.example, ana@acme.example");
+    await submit(forward);
+    expect(document.activeElement?.id).toBe("forward-to");
+    await type(field("forward-to"), "Leo Weber <leo@acme.example>;ana@acme.example");
     await submit(forward);
     expect(rq.calls).toEqual([
       [SEND.forward, { id: "e1", to: ["leo@acme.example", "ana@acme.example"], mode: "inline" }],

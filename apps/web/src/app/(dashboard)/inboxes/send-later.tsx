@@ -26,12 +26,24 @@ export function SendLater({ disabled, onPick }: { disabled: boolean; onPick: (at
   const [value, setValue] = useState("");
   const [problem, setProblem] = useState<ReturnType<typeof laterProblem>>(null);
 
-  const now = new Date();
+  // Read again as the menu opens: a composer can stay open past the mornings it first named.
+  const [now, setNow] = useState(() => new Date());
   const { tomorrow, monday } = laterMornings(now);
+  const pickTime = (at: Date) => {
+    setValue(localInputValue(at));
+    setProblem(laterProblem(at, new Date()));
+    setPicking(true);
+  };
   const preset = (label: string, at: Date) => {
     const time = formatDayTime(at, locale);
-    // The trailing text is hidden from a screen reader, which reads the title.
-    return { label, trailing: time, title: time, onSelect: () => onPick(at) };
+    return {
+      label,
+      // The trailing text is hidden from a screen reader, which reads the title.
+      trailing: time,
+      title: time,
+      // The menu itself may have stayed open past it: the dialog then says so.
+      onSelect: () => (laterProblem(at, new Date()) ? pickTime(at) : onPick(at)),
+    };
   };
   const close = () => {
     setPicking(false);
@@ -71,9 +83,10 @@ export function SendLater({ disabled, onPick }: { disabled: boolean; onPick: (at
             // Safari never focuses a clicked button, and React bubbles the menu's
             // own focus here through its portal, which would open the tooltip again.
             // preventScroll: a scroll closes the menu.
-            onClick={(event) =>
-              event.currentTarget.querySelector("button")?.focus({ preventScroll: true })
-            }
+            onClick={(event) => {
+              setNow(new Date());
+              event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
+            }}
             onFocus={(event) => {
               if (!event.currentTarget.contains(event.target)) event.stopPropagation();
             }}
@@ -86,20 +99,13 @@ export function SendLater({ disabled, onPick }: { disabled: boolean; onPick: (at
                 preset(t("compose.tomorrow"), tomorrow),
                 ...(monday ? [preset(t("compose.monday"), monday)] : []),
                 null,
-                {
-                  label: t("compose.pickTime"),
-                  onSelect: () => {
-                    setValue(localInputValue(tomorrow));
-                    setProblem(null);
-                    setPicking(true);
-                  },
-                },
+                { label: t("compose.pickTime"), onSelect: () => pickTime(tomorrow) },
               ]}
             />
           </span>
         )}
       </Tooltip>
-      <Modal open={picking} onClose={close} onConfirm={schedule} title={t("compose.laterTitle")}>
+      <Modal open={picking} onClose={close} onConfirm={schedule} title={t("compose.later")}>
         <form
           // The inline error says what is wrong, not the browser's own bubble.
           noValidate

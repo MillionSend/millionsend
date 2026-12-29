@@ -49,6 +49,7 @@ export function InboxView() {
   const [editing, setEditing] = useState(false);
   const closeEdit = useCallback(() => setEditing(false), []);
   const notify = useInboxNotify();
+  const [notifiable] = useState(canNotify);
   const toggleNotify = async () => {
     if (notify) {
       setInboxNotify(false);
@@ -85,7 +86,7 @@ export function InboxView() {
       </div>
     );
   }
-  if (query.isError || !query.data) {
+  if (!query.data) {
     return (
       <LoadError
         error={query.error}
@@ -152,7 +153,7 @@ export function InboxView() {
             items={[
               { label: t("edit.title"), disabled: inbox.expired, onSelect: () => setEditing(true) },
               // Only people inboxes are in the unread count that notifies.
-              ...(inbox.kind === "human" && canNotify() && !isReadOnly()
+              ...(inbox.kind === "human" && notifiable && !isReadOnly()
                 ? [
                     {
                       label: t(notify ? "notify.off" : "notify.on"),

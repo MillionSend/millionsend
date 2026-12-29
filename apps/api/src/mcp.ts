@@ -2103,7 +2103,7 @@ function buildServer(
       {
         title: "Delete inbox",
         description:
-          "Delete an inbox: its threads, drafts, labels and the messages only it received go with it, its address stops receiving and its inbox-scoped API keys are revoked. This cannot be undone.",
+          "Delete an inbox: its threads, drafts, labels and the messages only it received go with it, its address stops receiving, its scheduled sends are canceled and its inbox-scoped API keys are revoked. This cannot be undone.",
         inputSchema: z.object({ inbox_id: inboxId }),
         admin: true,
         destructive: true,

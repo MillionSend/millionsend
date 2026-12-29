@@ -281,7 +281,8 @@ async function receivedOverview(db: Db, teamId: string) {
  * Each message with what the pane shows beyond the wire: for received mail
  * who released it and when, named as the Received page names them (both null
  * for mail never released), and signed links to its files and source (null
- * for mail carrying malware, and without `links`); for sent mail the message it passed on, and
+ * for mail carrying malware, and without `links`); whether a reply may quote
+ * it, as core's quotedTarget decides; for sent mail the message it passed on, and
  * when it goes out while it still waits to.
  */
 async function threadMessages(
@@ -324,6 +325,23 @@ async function threadMessages(
           .where(and(eq(e.teamId, teamId), inArray(e.id, sentIds)))
     ).map((row) => [row.id, row]),
   );
+  const r = schema.receivedEmails;
+  const receivedIds = items.flatMap((item) => (item.direction === "inbound" ? [item.id] : []));
+  const withCode = new Set(
+    (receivedIds.length === 0
+      ? []
+      : await db
+          .select({ id: r.id })
+          .from(r)
+          .where(
+            and(
+              eq(r.teamId, teamId),
+              inArray(r.id, receivedIds),
+              sql`cardinality(${r.extractedKinds}) > 0`,
+            ),
+          )
+    ).map((row) => row.id),
+  );
   const signing = downloadSigning();
   const now = Date.now();
   return items.map((item) => {
@@ -334,6 +352,7 @@ async function threadMessages(
         ...item,
         attachments: item.attachments.map((a) => ({ ...a, download_url: null })),
         forward_of: forwardOf,
+        quotable: forwardOf === null,
         scheduled_at: waits ? scheduledAt.toISOString() : null,
       };
     }
@@ -345,6 +364,9 @@ async function threadMessages(
       ...item,
       attachments: item.attachments.map((a) => ({ ...a, download_url: link(a.id) })),
       raw_url: link(),
+      quotable:
+        !withCode.has(item.id) &&
+        (item.screening.verdict === "clean" || item.screening.verdict === "released"),
       screening: {
         ...item.screening,
         ...(released.get(item.id) ?? { released_by: null, released_at: null }),
@@ -440,8 +462,19 @@ export const inboxesRouter = router({
       };
     }),
 
-  /** The sidebar's count: unread threads across the team's People inboxes. */
-  unread: receivingProcedure.query(({ ctx }) => teamUnreadThreads(ctx.db, ctx.teamId)),
+  /**
+   * The sidebar's count: unread threads across the team's People inboxes. The
+   * rest is for telling of new mail: when this was asked, and the team that
+   * answered (a cookie every tab shares), null under a support view.
+   */
+  unread: receivingProcedure.query(async ({ ctx }) => {
+    const at = new Date();
+    return {
+      ...(await teamUnreadThreads(ctx.db, ctx.teamId, at)),
+      at,
+      teamId: ctx.supportView ? null : ctx.teamId,
+    };
+  }),
 
   get: receivingProcedure.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
     // An expired inbox stays here, read-only, until the hourly sweep deletes

@@ -2,9 +2,8 @@
 
 import { FROM_NAME_MAX } from "@millionsend/core/inbox-username";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useTranslations } from "next-intl";
+import { useState } from "react";
 import { DraftBanner } from "@/components/draft-banner";
 import { MessageEditor } from "@/components/maily-editor/lazy";
 import { Modal } from "@/components/modal";
@@ -12,9 +11,7 @@ import { ConfirmKeycap, ModalFooter } from "@/components/modal-footer";
 import { BtnSpinner } from "@/components/spinner";
 import { StatusDot } from "@/components/status-badge";
 import { TONE_COLOR } from "@/components/status-tile";
-import { toast } from "@/components/toast";
 import { badAddresses } from "@/lib/email-input";
-import { formatDayTime } from "@/lib/format";
 import { htmlToText } from "@/lib/html";
 import { firstRecipientDomain, type SendCheck, sendChecks } from "@/lib/send-checks";
 import { useTRPC } from "@/lib/trpc";
@@ -29,6 +26,8 @@ import {
   type ReplyFromMode,
   SignatureNote,
   useAttachedFiles,
+  useSending,
+  useSentToast,
 } from "../parts";
 import { SendLater } from "../send-later";
 
@@ -57,7 +56,7 @@ export function SendDialog({
 }) {
   const t = useTranslations("inboxes");
   const common = useTranslations("common");
-  const locale = useLocale();
+  const sentToast = useSentToast();
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const inboxId = inbox.id;
@@ -80,13 +79,7 @@ export function SendDialog({
   const send = useMutation(
     trpc.inboxes.send.mutationOptions({
       onSuccess: (result, { scheduledAt }) => {
-        toast(
-          result.kind === "draft"
-            ? t("compose.drafted")
-            : scheduledAt
-              ? t("compose.scheduled", { time: formatDayTime(scheduledAt, locale) })
-              : t("compose.sent"),
-        );
+        sentToast(result.kind, scheduledAt, t("compose.sent"));
         void queryClient.invalidateQueries({ queryKey: trpc.inboxes.pathKey() });
         // An older draft still on offer is another email: this one was never stored over it.
         if (!draft.recovered) draft.markSaved(EMPTY_MAIL);
@@ -115,8 +108,6 @@ export function SendDialog({
     if (fromName.trim() === "" || rename.isPending) return;
     rename.mutate({ id: inboxId, fromName: fromName.trim() });
   };
-  const { reset } = send;
-  const { reset: resetRename } = rename;
   const text = htmlToText(html);
   const pending = send.isPending || attached.reading;
   // To may be empty: its address can still be typed, and joins it as Send is pressed.
@@ -149,22 +140,17 @@ export function SendDialog({
       () => setUnreadable(true),
     );
   };
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
-  const sendRef = useRef<HTMLButtonElement>(null);
-  const confirm = useCallback(() => {
-    // A recipient field adds what is still typed in it as focus leaves it.
-    flushSync(() => sendRef.current?.focus());
-    submitRef.current();
-  }, []);
-  const close = useCallback(() => {
-    reset();
-    resetRename();
+  const { button, sendFrom } = useSending(submit);
+  const confirm = () => sendFrom(button.current);
+  const close = () => {
+    // A send under way goes on: forgotten, the dialog would offer the same email to send again.
+    if (!send.isPending) send.reset();
+    rename.reset();
     setNaming(false);
     setSeed(0);
     setPick(null);
     onClose();
-  }, [reset, resetRename, onClose]);
+  };
 
   const context = useQuery(
     trpc.inboxes.sendContext.queryOptions({ id: inboxId }, { enabled: open }),
@@ -331,6 +317,7 @@ export function SendDialog({
               ariaLabel: t("compose.message"),
               onSubmit: submit,
               autoFocus: seed > 0,
+              disabled: send.isPending,
             }}
             onChange={(change) => edit({ html: change.html ?? "" })}
           />
@@ -412,7 +399,7 @@ export function SendDialog({
               <SendLater disabled={!sendable || to.length === 0} onPick={submit} />
             )}
             <button
-              ref={sendRef}
+              ref={button}
               type="submit"
               className="ms-btn ms-btn-primary"
               style={{ flexGrow: 1 }}

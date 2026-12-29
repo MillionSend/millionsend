@@ -259,7 +259,7 @@ describe("navigation", () => {
 
   it("counts unread threads at the end of Inboxes, 99+ past 99, and shows nothing at 0", () => {
     const shell = (unread: unknown, receiving = true) => {
-      rq.byPath["inboxes.unread.queryOptions"] = unread;
+      rq.byPath["inboxes.unread.queryOptions"] = unread === undefined ? unread : { count: unread };
       const props: ComponentProps<typeof AppShell> = {
         teamName: "Acme",
         userEmail: "owner@example.com",
@@ -1244,6 +1244,7 @@ describe("a message in the thread pane", () => {
     spam_verdict: null,
     virus_verdict: null,
     raw_url: null,
+    quotable: true,
   };
   const render = (fields: Record<string, unknown>, kind = "human") =>
     renderToStaticMarkup(

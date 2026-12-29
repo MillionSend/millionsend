@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Breakable } from "@/components/breakable";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { LeadCell } from "@/components/lead-cell";
@@ -57,7 +57,7 @@ export function ReviewTab({ inbox }: { inbox: InboxDetail }) {
   // Approved or discarded, a draft leaves the list, which closes its dialog.
   const [openId, setOpenId] = useState<string | null>(null);
   const opened = pending.find((draft) => draft.id === openId);
-  const closeDraft = useCallback(async () => {
+  const closeDraft = async () => {
     const editing = document.querySelector("[data-draft-editing]");
     if (editing) {
       const ok = await confirmDialog({
@@ -72,7 +72,7 @@ export function ReviewTab({ inbox }: { inbox: InboxDetail }) {
       }
     }
     setOpenId(null);
-  }, [t]);
+  };
   const opener = useRef<HTMLElement | null>(null);
   const isOpen = opened !== undefined;
   // Focus goes back to the subject, or to this tab once its row is gone.

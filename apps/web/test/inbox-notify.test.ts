@@ -3,7 +3,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { INBOX_NOTIFY_KEY, newlyUnread, setInboxNotify } from "@/lib/inbox-notify";
+import { INBOX_NOTIFY_KEY, setInboxNotify } from "@/lib/inbox-notify";
 import { setReadOnly } from "@/lib/read-only";
 
 const en = {
@@ -83,7 +83,8 @@ class FakeNotification {
     readonly options: NotificationOptions,
   ) {
     if (throws) throw new TypeError("Illegal constructor");
-    shown.push(this);
+    // Without the permission a browser fires an error event and shows nothing.
+    if (permission === "granted") shown.push(this);
   }
   close() {
     this.closed = true;
@@ -115,72 +116,108 @@ afterEach(async () => {
 
 const hide = (hidden: boolean) => vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
 
-describe("newlyUnread", () => {
-  const more = (previous: number | undefined, next: number | undefined, p = {}) =>
-    newlyUnread({ enabled: true, hidden: true, previous, next, ...p });
-
-  it("is the rise since the previous count", () => {
-    expect(more(0, 1)).toBe(1);
-    expect(more(2, 5)).toBe(3);
-    expect(more(5, 5)).toBe(0);
-    expect(more(5, 2)).toBe(0);
-  });
-
-  it("is none for the first count, on a page in view, or while off", () => {
-    expect(more(undefined, 4)).toBe(0);
-    expect(more(4, undefined)).toBe(0);
-    expect(more(2, 5, { hidden: false })).toBe(0);
-    expect(more(2, 5, { enabled: false })).toBe(0);
-  });
-});
-
-describe("a rise in unread mail", () => {
+describe("new mail", () => {
   function Shell() {
     return createElement("i", null, useInboxUnread(true));
   }
-  /** The next poll's answer. */
-  async function count(unread: number | undefined) {
-    rq.data[UNREAD] = unread;
+  let minute: number;
+  beforeEach(() => {
+    minute = 0;
+  });
+  const deliveredAt = (minutes: number) => new Date(minutes * 60_000);
+  /** The next poll's answer, a minute after the one before: three unread threads, the last mail as told. */
+  async function poll(newest: Date | null, teamId: string | null = "acme") {
+    minute += 1;
+    rq.data[UNREAD] = { count: 3, newest, at: deliveredAt(minute), teamId };
     await act(async () => root.render(createElement(Shell)));
   }
+  /** One that finds mail delivered since. */
+  const mail = (teamId?: string | null) => poll(deliveredAt(minute + 0.5), teamId);
 
-  it("shows one notification while the page is hidden, never for the first count", async () => {
+  it("shows one notification while the page is hidden, never for the first answer", async () => {
     setInboxNotify(true);
     hide(true);
-    await count(undefined);
-    await count(3);
+    await mail();
+    expect(container.textContent).toBe("3");
     expect(shown).toHaveLength(0);
-    await count(4);
+    // In a thread that was unread already: the count stays.
+    await mail();
     expect(shown.map((n) => [n.title, n.options.body, n.options.tag])).toEqual([
       ["New mail", "Open Inboxes to read it.", INBOX_NOTIFY_KEY],
     ]);
-    // Read elsewhere, then three more: the one before goes, so this one alerts.
-    await count(1);
-    await count(4);
-    expect(shown.map((n) => [n.title, n.closed])).toEqual([
-      ["New mail", true],
-      ["New mail in 3 threads", false],
-    ]);
+    // The one before goes, so this one alerts.
+    await mail();
+    expect(shown.map((n) => n.closed)).toEqual([true, false]);
+  });
+
+  it("does not tell of old mail marked unread", async () => {
+    setInboxNotify(true);
+    hide(true);
+    await poll(null);
+    await poll(deliveredAt(0.5));
+    expect(shown).toHaveLength(0);
+  });
+
+  it("does not tell of another team's mail, or of a support view's, opened in another tab", async () => {
+    setInboxNotify(true);
+    hide(true);
+    await poll(null);
+    await mail("other");
+    await mail(null);
+    await mail(null);
+    const interval = rq.options[UNREAD]?.refetchInterval as (query: unknown) => unknown;
+    expect(interval({ state: { data: rq.data[UNREAD] } })).toBe(false);
+    expect(shown).toHaveLength(0);
+    await poll(null, "other");
+    await mail("other");
+    expect(interval({ state: { data: rq.data[UNREAD] } })).toBe(60_000);
+    expect(shown).toHaveLength(1);
+  });
+
+  it("tells of a mail once across tabs, and not of one that arrived in view", async () => {
+    setInboxNotify(true);
+    hide(true);
+    await poll(null);
+    const seen = deliveredAt(minute + 0.5);
+    await poll(seen);
+    expect(shown).toHaveLength(1);
+    const reload = async () => {
+      await act(async () => root.render(null));
+      minute = 0;
+      await poll(null);
+    };
+    await reload();
+    await poll(seen);
+    expect(shown).toHaveLength(1);
+    hide(false);
+    const later = deliveredAt(minute + 0.5);
+    await poll(later);
+    hide(true);
+    await act(async () => root.render(null));
+    minute = 1;
+    await poll(null);
+    await poll(later);
+    expect(shown).toHaveLength(1);
   });
 
   it("stays quiet in view, while off, and under a support view", async () => {
-    await count(1);
+    await poll(null);
     hide(true);
-    await count(2);
+    await mail();
     expect(rq.options[UNREAD]?.refetchIntervalInBackground).toBe(false);
     await act(async () => setInboxNotify(true));
     expect(rq.options[UNREAD]?.refetchIntervalInBackground).toBe(true);
     // Turned on, it does not tell of what had already come.
     expect(shown).toHaveLength(0);
     hide(false);
-    await count(3);
+    await mail();
     hide(true);
     setReadOnly(true);
-    await count(4);
+    await mail();
     setReadOnly(false);
     // A permission taken back in the browser's settings turns it off too.
     permission = "denied";
-    await count(5);
+    await mail();
     expect(shown).toHaveLength(0);
   });
 
@@ -188,8 +225,8 @@ describe("a rise in unread mail", () => {
     const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
     setInboxNotify(true);
     hide(true);
-    await count(0);
-    await count(1);
+    await poll(null);
+    await mail();
     await act(async () => shown[0]?.onclick?.());
     expect(focus).toHaveBeenCalledOnce();
     expect(push).toHaveBeenCalledWith("/inboxes");
@@ -200,9 +237,9 @@ describe("a rise in unread mail", () => {
     setInboxNotify(true);
     hide(true);
     throws = true;
-    await count(0);
-    await count(2);
-    expect(container.textContent).toBe("2");
+    await poll(null);
+    await mail();
+    expect(container.textContent).toBe("3");
   });
 });
 
@@ -246,6 +283,7 @@ describe("the inbox page's menu", () => {
     permission = "default";
     await menu();
     expect(items()).toEqual([en.inboxes.edit.title, on]);
+    expect(shown).toHaveLength(0);
     await choose(on);
     expect(said()).toContain(enabled);
     expect(localStorage.getItem(INBOX_NOTIFY_KEY)).toBe("1");
@@ -267,6 +305,13 @@ describe("the inbox page's menu", () => {
     await choose(on);
     expect(said()).toContain(blocked);
     expect(localStorage.getItem(INBOX_NOTIFY_KEY)).toBeNull();
+  });
+
+  it("is not offered where a page can ask but not show one, as on Android Chrome", async () => {
+    permission = "default";
+    throws = true;
+    await menu();
+    expect(items()).toEqual([en.inboxes.edit.title]);
   });
 
   it("is not offered on an agent inbox, under a support view, or without the API", async () => {

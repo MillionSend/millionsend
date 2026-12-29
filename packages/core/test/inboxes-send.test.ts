@@ -526,15 +526,21 @@ describe("forwardInThread", () => {
       expect(
         await forward(inbox, { threadId, id: held.id }, { to: "boss@example.org" }),
       ).toMatchObject(refusal);
-      expect(
-        await forwardReceivedEmail(db, w.deps, {
-          teamId: w.teamId,
-          billing: await billing(w),
-          actor: USER,
-          receivedEmailId: held.id,
-          body: { to: "boss@example.org", inbox_id: inbox.id },
-        }),
-      ).toMatchObject(refusal);
+      // Nor from another of the team's addresses, which answers outside the inbox.
+      const other = `other@${w.domain}`;
+      for (const body of [{ inbox_id: inbox.id }, { from: other }]) {
+        for (const actor of [USER, TEAM_KEY]) {
+          expect(
+            await forwardReceivedEmail(db, w.deps, {
+              teamId: w.teamId,
+              billing: await billing(w),
+              actor,
+              receivedEmailId: held.id,
+              body: { to: "boss@example.org", ...body },
+            }),
+          ).toMatchObject(refusal);
+        }
+      }
     }
     const released = await receive(w, { inbox, threadId, verdict: "released" });
     sent(await forward(inbox, { threadId, id: released.id }, { to: "boss@example.org" }));
@@ -1078,6 +1084,41 @@ describe("what a person's send adds", () => {
       const t = await readable(inbox, opts);
       expect(sent(await answer(inbox, t, { quote: true })).email.text).toBe("On its way.");
     }
+
+    // Nor the forward that carried one on.
+    const code = await readable(inbox, { extractedKinds: ["code"] });
+    const forward = sent(
+      await forwardInThread(db, w.deps, {
+        teamId: w.teamId,
+        billing: await billing(w),
+        actor: USER,
+        inboxId: inbox.id,
+        threadId: code.threadId,
+        emailId: code.id,
+        body: { to: "boss@example.org", text: "FYI" },
+      }),
+    ).email;
+    const onForward = { threadId: code.threadId, id: forward.id };
+    expect(sent(await answer(inbox, onForward, { quote: true })).email.text).toBe("On its way.");
+
+    // Nor catch-all mail held for malware.
+    const virus = await readable(inbox, { virusVerdict: "fail" });
+    await db
+      .delete(schema.receivedEmailInboxes)
+      .where(eq(schema.receivedEmailInboxes.receivedEmailId, virus.id));
+    await db
+      .update(schema.receivedEmails)
+      .set({ catchAll: true })
+      .where(eq(schema.receivedEmails.id, virus.id));
+    const fromCatchAll = await replyToReceivedEmail(db, w.deps, {
+      teamId: w.teamId,
+      billing: await billing(w),
+      actor: USER,
+      receivedEmailId: virus.id,
+      body: { text: "On its way." },
+      personal: { quote: true },
+    });
+    expect(sent(fromCatchAll).email.text).toBe("On its way.");
   });
 
   it("schedules a send, except from the shared domain", async () => {

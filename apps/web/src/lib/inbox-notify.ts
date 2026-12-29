@@ -4,19 +4,32 @@ import { useSyncExternalStore } from "react";
 
 /** localStorage key, and the notifications' tag: "1" while this browser tells of new mail. */
 export const INBOX_NOTIFY_KEY = "ms-inbox-notify";
+/** localStorage key: when the last mail any tab saw arrive was delivered. */
+const NOTIFIED_KEY = "ms-inbox-notified";
 // Tells the app shell in this tab; "storage" covers the other tabs.
 const NOTIFY_EVENT = "ms-inbox-notify";
 
-/** Whether the browser has notifications to ask for. */
+/**
+ * Whether the browser has notifications to ask for and lets a page show them:
+ * Android Chrome grants the permission, then throws on the constructor. Trying
+ * it shows nothing until the permission is granted, so it is not tried after.
+ */
 export function canNotify(): boolean {
-  return typeof Notification !== "undefined";
+  if (typeof Notification === "undefined") return false;
+  if (Notification.permission === "granted") return true;
+  try {
+    new Notification("");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The browser's permission counts too: it can be taken back in its settings at any time. */
 function notifying(): boolean {
   try {
     return (
-      canNotify() &&
+      typeof Notification !== "undefined" &&
       Notification.permission === "granted" &&
       localStorage.getItem(INBOX_NOTIFY_KEY) === "1"
     );
@@ -49,17 +62,34 @@ export function setInboxNotify(on: boolean): void {
   window.dispatchEvent(new Event(NOTIFY_EVENT));
 }
 
+/** What one poll of the unread count answers. */
+interface UnreadMail {
+  newest: Date | null;
+  at: Date;
+  teamId: string | null;
+}
+
 /**
- * How many more unread threads to notify of: the rise since the previous
- * count, while the page is hidden. The first count after a load has nothing
- * to compare with, so it notifies of none.
+ * Whether mail came between two polls. Both must be the same team's: another
+ * tab can switch it, or open a support view (null), for every tab.
  */
-export function newlyUnread(p: {
-  enabled: boolean;
-  hidden: boolean;
-  previous: number | undefined;
-  next: number | undefined;
-}): number {
-  if (!p.enabled || !p.hidden || p.previous === undefined || p.next === undefined) return 0;
-  return Math.max(0, p.next - p.previous);
+export function newMail(previous: UnreadMail, next: UnreadMail): boolean {
+  return (
+    next.teamId !== null &&
+    next.teamId === previous.teamId &&
+    next.newest !== null &&
+    next.newest > previous.at
+  );
+}
+
+/** Marks mail delivered at `newest` as seen to arrive, for every tab; false where one already did. */
+export function claimNotice(newest: Date): boolean {
+  try {
+    const at = newest.toISOString();
+    if ((localStorage.getItem(NOTIFIED_KEY) ?? "") >= at) return false;
+    localStorage.setItem(NOTIFIED_KEY, at);
+  } catch {
+    // Storage unavailable: each tab tells of it.
+  }
+  return true;
 }

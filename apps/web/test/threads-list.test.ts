@@ -242,7 +242,7 @@ describe("picking threads", () => {
 });
 
 describe("a bulk change", () => {
-  it("moves one thread at a time, counts the refused, closes a moved thread's pane, and undoes", async () => {
+  it("moves one thread at a time, keeps the refused picked, closes a moved thread's pane, and undoes", async () => {
     updates.refused.add("t2");
     await show(four, { url: "thread=t1" });
     expect($("section")).not.toBeNull();
@@ -265,9 +265,9 @@ describe("a bulk change", () => {
       "2 threads moved to Archive. 1 thread couldn't be updated.",
     );
     expect($("section")).toBeNull();
-    expect(bar()).toBeNull();
-    // The rows on their way out don't take the focus.
-    expect(document.activeElement).toBe(box("t4"));
+    // The one refused is still picked, and the bar keeps the focus.
+    expect(picked()).toEqual(["t2"]);
+    expect(bar()?.contains(document.activeElement)).toBe(true);
 
     updates.sent = [];
     await click($$(".ms-toast button").find((button) => button.textContent === "Undo"));
@@ -275,11 +275,20 @@ describe("a bulk change", () => {
     expect(updates.sent).toEqual(["t1", "t3"].map((threadId) => ({ threadId, folder: "inbox" })));
     expect($(".ms-toast")?.textContent).toContain("2 threads moved to Inbox.");
     expect($(".ms-toast button")).toBeNull();
+
+    updates.refused.clear();
+    await click(box("t3"));
+    await moveTo("Archive");
+    expect(bar()).toBeNull();
+    // The rows on their way out don't take the focus.
+    expect(document.activeElement).toBe(box("t4"));
   });
 
   it("offers no Undo for a thread moved out of Sent, where nothing moves back", async () => {
     await show([thread("t1", "Ana", { folder: "sent" })], { url: "folder=sent" });
     await click(box("t1"));
+    // Nor is there received mail to mark unread.
+    expect(inBar("Mark as unread")).toBeUndefined();
     await moveTo("Trash");
     expect($(".ms-toast")?.textContent).toContain("1 thread moved to Trash.");
     expect($(".ms-toast button")).toBeNull();
@@ -308,6 +317,15 @@ describe("a bulk change", () => {
     ]);
     // The picker held the focus as it went with the bar.
     expect(document.activeElement).toBe(box("t2"));
+  });
+
+  it("closes the Move menu when the focus goes elsewhere, as to the command palette", async () => {
+    await show(four);
+    await click(box("t1"));
+    await click($('.ms-bulk-bar button[aria-label="Move"]'));
+    expect($('[role="menu"]')).not.toBeNull();
+    await act(async () => $('input[placeholder="Search threads…"]')?.focus());
+    expect($('[role="menu"]')).toBeNull();
   });
 
   it("puts threads in Trash or Spam back in the inbox", async () => {

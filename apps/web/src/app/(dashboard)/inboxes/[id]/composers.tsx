@@ -2,19 +2,17 @@
 
 import { useMutation } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { DraftBanner } from "@/components/draft-banner";
 import { ForwardIcon, XIcon } from "@/components/icons/mail-icons";
 import { MessageEditor } from "@/components/maily-editor/lazy";
 import { ConfirmKeycap } from "@/components/modal-footer";
 import { Select } from "@/components/select";
 import { BtnSpinner } from "@/components/spinner";
-import { toast } from "@/components/toast";
 import { Tooltip } from "@/components/tooltip";
 import { badAddresses } from "@/lib/email-input";
 import { forwardSubject } from "@/lib/email-preview";
-import { formatDayTime, formatRelative, senderName } from "@/lib/format";
+import { formatRelative, senderName } from "@/lib/format";
 import { htmlToText } from "@/lib/html";
 import { useTRPC } from "@/lib/trpc";
 import { useLocalDraft } from "@/lib/use-local-draft";
@@ -31,6 +29,8 @@ import {
   SignatureNote,
   type ThreadMessage,
   useAttachedFiles,
+  useSending,
+  useSentToast,
 } from "../parts";
 import { SendLater } from "../send-later";
 
@@ -44,21 +44,22 @@ const COLUMN: React.CSSProperties = {
   minWidth: 0,
 };
 
-/** What is being written, mirrored in this browser until it goes out. */
-function useWriting(storageKey: string) {
+/** The text being written. */
+function useWriting() {
   const [html, setHtml] = useState("");
   // The editor reads its value on mount only: a new seed remounts it, focused.
   const [seed, setSeed] = useState(0);
-  const draft = useLocalDraft({ storageKey, state: html, initialState: "" });
   const reseed = (next: string) => {
     setHtml(next);
     setSeed((n) => n + 1);
   };
-  return { html, text: htmlToText(html), setHtml, seed, reseed, draft };
+  return { html, text: htmlToText(html), setHtml, seed, reseed };
 }
 
-function WritingField({
+function WritingField<T>({
   writing,
+  draft,
+  onRestore,
   placeholder,
   ariaLabel,
   onSubmit,
@@ -66,13 +67,17 @@ function WritingField({
   autoFocus = false,
 }: {
   writing: ReturnType<typeof useWriting>;
+  /** What is written, mirrored in this browser until it goes out. */
+  draft: ReturnType<typeof useLocalDraft<T>>;
+  /** Puts a draft an earlier visit left back in place. */
+  onRestore: (saved: T) => void;
   placeholder: string;
   ariaLabel: string;
   onSubmit: () => void;
   disabled: boolean;
   autoFocus?: boolean;
 }) {
-  const { html, seed, reseed, draft } = writing;
+  const { html, seed, reseed } = writing;
   return (
     <div>
       <MessageEditor
@@ -93,7 +98,7 @@ function WritingField({
           savedAt={draft.recovered.savedAt}
           onRestore={() => {
             if (!draft.recovered) return;
-            reseed(draft.recovered.data);
+            onRestore(draft.recovered.data);
             draft.acceptRecovered();
           }}
           onDiscard={() => {
@@ -106,35 +111,6 @@ function WritingField({
   );
 }
 
-/**
- * Runs `send` from a button, or from ⌘↵ in one of the composer's inputs, with
- * every recipient in place: a recipient field adds what is still typed in it
- * as focus leaves it, so focus moves to `button` first and the `send` of the
- * render after that one runs. The button prevents its own mousedown: focus
- * moving then would add the recipient, resize the composer and let the click
- * land beside the button.
- */
-function useSending<A extends unknown[]>(send: (...args: A) => void) {
-  const latest = useRef(send);
-  latest.current = send;
-  const button = useRef<HTMLButtonElement>(null);
-  const sendFrom = (from: HTMLElement | null, ...args: A) => {
-    flushSync(() => from?.focus());
-    latest.current(...args);
-  };
-  const onKeyDown =
-    (...args: A) =>
-    (event: React.KeyboardEvent) => {
-      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-      if (!(event.target instanceof HTMLInputElement)) return;
-      // React bubbles a key pressed in the time picker up here through its portal.
-      if (!event.currentTarget.contains(event.target)) return;
-      event.preventDefault();
-      sendFrom(button.current, ...args);
-    };
-  return { button, sendFrom, onKeyDown };
-}
-
 /** Brings a composer into view whole, then focuses the field to write in. */
 function reveal(box: HTMLElement | null, field: string) {
   box?.scrollIntoView({ block: "nearest" });
@@ -144,19 +120,14 @@ function reveal(box: HTMLElement | null, field: string) {
 /** Marks a composer that holds something Esc must not close over (ThreadPane reads it). */
 const written = (is: boolean) => ({ "data-draft-editing": is ? "" : undefined });
 
-/** What the toast says once a send went through: held for approval, scheduled, or `sent`. */
-function useSentToast() {
-  const t = useTranslations("inboxes");
-  const locale = useLocale();
-  return (kind: "sent" | "draft", scheduledAt: Date | undefined, sent: string) =>
-    toast(
-      kind === "draft"
-        ? t("compose.drafted")
-        : scheduledAt
-          ? t("compose.scheduled", { time: formatDayTime(scheduledAt, locale) })
-          : sent,
-    );
+/** What a reply's local draft keeps: whom it was written to goes with it. */
+interface ReplyDraft {
+  html: string;
+  emailId: string;
+  cc: string[];
+  bcc: string[];
 }
+const NO_REPLY: ReplyDraft = { html: "", emailId: "", cc: [], bcc: [] };
 
 /**
  * Answers `target`. One instance per thread, since the pane is keyed by
@@ -169,6 +140,7 @@ export function ReplyComposer({
   threadId,
   target,
   focusAt,
+  onAnswer,
   onSent,
   onForward,
 }: {
@@ -176,7 +148,10 @@ export function ReplyComposer({
   threadId: string;
   target: ThreadMessage;
   focusAt: number;
-  onSent: () => void;
+  /** Makes that message the one to answer, whatever arrives after it. */
+  onAnswer: (emailId: string) => void;
+  /** A reply to that message went out; another may be the target by then. */
+  onSent: (emailId: string) => void;
   /** Forwards `target` instead; absent when it can't be. */
   onForward?: (() => void) | undefined;
 }) {
@@ -184,20 +159,40 @@ export function ReplyComposer({
   const trpc = useTRPC();
   const sentToast = useSentToast();
   const box = useRef<HTMLDivElement>(null);
-  const writing = useWriting(`ms-draft:inbox-reply:${threadId}`);
+  const writing = useWriting();
   const { html, text } = writing;
   const [copies, setCopies] = useState(false);
   const [cc, setCc] = useState<string[]>([]);
   const [bcc, setBcc] = useState<string[]>([]);
+  // A string is the text alone, as drafts were stored before they kept the rest.
+  const draft = useLocalDraft<ReplyDraft | string>({
+    storageKey: `ms-draft:inbox-reply:${threadId}`,
+    state: useMemo(
+      () =>
+        html === "" && cc.length + bcc.length === 0
+          ? NO_REPLY
+          : { html, emailId: target.id, cc, bcc },
+      [html, target.id, cc, bcc],
+    ),
+    initialState: NO_REPLY,
+  });
+  const restore = (saved: ReplyDraft | string) => {
+    const reply = typeof saved === "string" ? { ...NO_REPLY, html: saved } : saved;
+    onAnswer(reply.emailId);
+    setCc(reply.cc);
+    setBcc(reply.bcc);
+    setCopies(reply.cc.length + reply.bcc.length > 0);
+    writing.reseed(reply.html);
+  };
   const [quote, setQuote] = useState(true);
   const [pick, setPick] = useState<ReplyFromMode | null>(null);
   const attached = useAttachedFiles();
   const [unreadable, setUnreadable] = useState(false);
   const reply = useMutation(
     trpc.inboxes.reply.mutationOptions({
-      onSuccess: (result, { scheduledAt }) => {
+      onSuccess: (result, { scheduledAt, emailId }) => {
         sentToast(result.kind, scheduledAt, t("compose.sent"));
-        writing.draft.markSaved("");
+        draft.markSaved(NO_REPLY);
         setCopies(false);
         setCc([]);
         setBcc([]);
@@ -205,18 +200,23 @@ export function ReplyComposer({
         setPick(null);
         attached.clear();
         writing.reseed("");
-        onSent();
+        onSent(emailId);
       },
     }),
   );
   useEffect(() => {
     if (focusAt > 0) reveal(box.current, '[contenteditable="true"]');
   }, [focusAt]);
+  const holds = html !== "" || cc.length + bcc.length + attached.files.length > 0;
+  const keepTarget = useEffectEvent(() => onAnswer(target.id));
+  // New mail in the thread becomes the message to answer only while nothing is written.
+  useEffect(() => {
+    if (holds) keepTarget();
+  }, [holds]);
   const pending = reply.isPending || attached.reading;
   const ready = text !== "" && !pending && badAddresses([...cc, ...bcc]).length === 0;
   const others = replyAllAdds(target, inbox);
-  // The server never quotes mail it flagged. Held mail, the other kind it won't, has no reply here.
-  const quotable = target.direction === "outbound" || target.screening.verdict !== "suspicious";
+  const { quotable } = target;
   const send = (replyAll: boolean, scheduledAt?: Date) => {
     if (!ready) return;
     setUnreadable(false);
@@ -242,12 +242,7 @@ export function ReplyComposer({
   const { button, sendFrom, onKeyDown } = useSending(send);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: ⌘↵ for the inputs inside, not a control
-    <div
-      ref={box}
-      style={{ ...COLUMN, gap: 8 }}
-      onKeyDown={onKeyDown(false)}
-      {...written(html !== "" || cc.length + bcc.length + attached.files.length > 0)}
-    >
+    <div ref={box} style={{ ...COLUMN, gap: 8 }} onKeyDown={onKeyDown(false)} {...written(holds)}>
       <FromLine inbox={inbox} pick={pick} onPick={setPick} disabled={pending} />
       <div
         style={{
@@ -261,7 +256,7 @@ export function ReplyComposer({
           className="ms-mono"
           style={{ fontSize: 12.5, color: "var(--ms-muted)", overflowWrap: "anywhere" }}
         >
-          {t("compose.toLine", { addresses: replyGoesTo(target).join(", ") })}
+          {t("draft.to", { addresses: replyGoesTo(target).join(", ") })}
         </span>
         {copies ? null : (
           <span style={{ flex: "none" }}>
@@ -282,6 +277,8 @@ export function ReplyComposer({
       ) : null}
       <WritingField
         writing={writing}
+        draft={draft}
+        onRestore={restore}
         placeholder={t("compose.replyPlaceholder")}
         ariaLabel={t("compose.message")}
         onSubmit={() => send(false)}
@@ -388,6 +385,7 @@ export function ForwardComposer({
   onMode: (mode: ForwardMode) => void;
   focusAt: number;
   closeLabel: string;
+  /** Also called as the forward goes out, unless another message's took its place. */
   onClose: () => void;
   onSent: () => void;
 }) {
@@ -396,7 +394,12 @@ export function ForwardComposer({
   const trpc = useTRPC();
   const sentToast = useSentToast();
   const box = useRef<HTMLElement>(null);
-  const writing = useWriting(`ms-draft:inbox-forward:${message.id}`);
+  const writing = useWriting();
+  const draft = useLocalDraft({
+    storageKey: `ms-draft:inbox-forward:${message.id}`,
+    state: writing.html,
+    initialState: "",
+  });
   const initialSubject = forwardSubject(message.subject);
   const [subject, setSubject] = useState(initialSubject);
   const [to, setTo] = useState<string[]>([]);
@@ -410,7 +413,7 @@ export function ForwardComposer({
       onSuccess: (result, { scheduledAt }) => {
         sentToast(result.kind, scheduledAt, t("compose.forwarded"));
         // The note on screen is what went out, so unmounting stores nothing.
-        writing.draft.markSaved();
+        draft.markSaved();
         onSent();
       },
     }),
@@ -428,20 +431,24 @@ export function ForwardComposer({
       box.current?.querySelector<HTMLElement>("#forward-to")?.focus();
       return;
     }
-    forward.mutate({
-      inboxId: inbox.id,
-      threadId,
-      emailId: message.id,
-      to,
-      cc,
-      bcc,
-      subject: subject.trim(),
-      html: writing.html,
-      text: writing.text,
-      mode,
-      ...(pick ? { fromName: pick } : {}),
-      ...(scheduledAt ? { scheduledAt } : {}),
-    });
+    forward.mutate(
+      {
+        inboxId: inbox.id,
+        threadId,
+        emailId: message.id,
+        to,
+        cc,
+        bcc,
+        subject: subject.trim(),
+        html: writing.html,
+        text: writing.text,
+        mode,
+        ...(pick ? { fromName: pick } : {}),
+        ...(scheduledAt ? { scheduledAt } : {}),
+      },
+      // Given here, it is not called once this composer is gone.
+      { onSuccess: onClose },
+    );
   };
   const { button, sendFrom, onKeyDown } = useSending(send);
   const original = [
@@ -535,6 +542,8 @@ export function ForwardComposer({
         <span style={CAPTION}>{t("compose.note")}</span>
         <WritingField
           writing={writing}
+          draft={draft}
+          onRestore={writing.reseed}
           placeholder={t("compose.notePlaceholder")}
           ariaLabel={t("compose.note")}
           onSubmit={() => send()}

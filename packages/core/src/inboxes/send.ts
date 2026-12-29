@@ -1683,6 +1683,8 @@ async function quotedTarget(
 ): Promise<Quoted | null> {
   const date = target.row.createdAt;
   if (target.direction === "outbound") {
+    // A forward carries its original, which may be flagged or hold a code.
+    if (target.row.forwardOf !== null) return null;
     const sent = await openSentContent(deps, target.row);
     const text = splitTextQuotes(sent.text ?? (sent.html ? visibleText(sent.html) : "")).reply;
     return text ? { from: target.row.from, date, text } : null;
@@ -2072,8 +2074,8 @@ async function receivedContext(
       direction: "inbound",
       row,
       senderTrust: row.senderTrust,
-      deliveredAt: row.createdAt,
-      verdict: "clean",
+      deliveredAt: membership ? membership.deliveredAt : virusHeld ? null : row.createdAt,
+      verdict: membership?.verdict ?? "clean",
     },
     subjectBase: row.subject === "" ? null : row.subject,
     from,

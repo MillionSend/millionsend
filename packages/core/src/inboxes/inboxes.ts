@@ -15,6 +15,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { recordAudit } from "../audit.js";
+import { cancelScheduledEmail } from "../cancel-email.js";
 import { dropControls, dropInvisible } from "../customer-text.js";
 import { findSenderDomain, roleAddressAtParent } from "../domain-lookup.js";
 import { imitatedBrandIn } from "../imitated-brands.js";
@@ -341,23 +342,25 @@ async function countsFor(db: Db, inboxIds: string[]): Promise<Map<string, InboxC
  * inbox's own count follows: the sum of the "N unread" the inbox list shows.
  * An agent inbox's unread is the agent's queue, which no person clears by
  * reading, so it never counts. No LIMIT: under one, the planner trades the
- * team's inboxes for a walk of every membership in thread order.
+ * team's inboxes for a walk of every membership in thread order. `newest` is
+ * when the last of those unread messages was delivered: the count alone says
+ * nothing of a second one in a thread, or of old ones marked unread.
  */
 export async function teamUnreadThreads(
   db: Db,
   teamId: string,
   now: Date = new Date(),
-): Promise<number> {
+): Promise<{ count: number; newest: Date | null }> {
   const m = schema.receivedEmailInboxes;
   const t = schema.inboxThreads;
   const i = schema.inboxes;
   const [row] = await db
-    .select({ n: sql<number>`count(distinct ${m.threadId})::int` })
+    .select({ count: sql<number>`count(distinct ${m.threadId})::int`, newest: max(m.deliveredAt) })
     .from(m)
     .innerJoin(i, eq(i.id, m.inboxId))
     .innerJoin(t, eq(t.id, m.threadId))
     .where(and(eq(i.teamId, teamId), eq(i.kind, "human"), liveInbox(now), unreadThreadRows));
-  return row?.n ?? 0;
+  return row ?? { count: 0, newest: null };
 }
 
 async function wireOf(db: Db, row: InboxRow): Promise<InboxWire> {
@@ -865,7 +868,8 @@ const sweepable = (now: Date) => {
 /**
  * Deletes inboxes with their threads, drafts, labels and memberships, and
  * the received messages only they held (catch-all mail stays in All
- * received). Their scoped keys are revoked first, never widened.
+ * received), and cancels what they had scheduled. Their scoped keys are
+ * revoked first, never widened.
  */
 export async function deleteInboxes(
   db: Db,
@@ -937,6 +941,8 @@ export async function deleteInboxes(
         inboxDeletedEvent({ source, inboxId: row.id }),
       ]),
     );
+    // Ahead of the delete, which clears inbox_id and leaves nowhere to cancel them from.
+    await cancelScheduledEmail(t, { teamId: p.teamId, inboxIds: ids });
     await t.delete(i).where(inArray(i.id, ids));
     // An endpoint left filtered to no inbox hears of none, rather than of every one.
     const gone = sql.join(

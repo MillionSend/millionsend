@@ -25,20 +25,26 @@ vi.mock("next-intl", async (importOriginal) => {
 });
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
-// The thread as the server answers it, what each mutation was sent, and the
-// ones that fail, by procedure.
+// The thread as the server answers it and whether its last read failed, what
+// each mutation was sent, the ones that fail, by procedure, and the answers
+// kept waiting while `held` is a list.
 const server = vi.hoisted(() => ({
-  thread: {} as Record<string, unknown>,
+  thread: {} as Record<string, unknown> | undefined,
+  threadFailed: false,
   messages: [] as unknown[],
   hasNextPage: false,
+  refetchInterval: undefined as unknown,
   calls: [] as [string, Record<string, unknown>][],
   fail: {} as Record<string, string>,
+  held: null as (() => void)[] | null,
 }));
-vi.mock("@tanstack/react-query", () => {
+vi.mock("@tanstack/react-query", async () => {
+  const { useEffect, useRef, useState } = await import("react");
   const client = { invalidateQueries: () => {} };
   type Settled = (result: unknown, variables: unknown) => void;
   return {
     useQuery: ({ path }: { path: string }) => ({
+      isError: path === "inboxes.threads.get.queryOptions" && server.threadFailed,
       data: {
         "inboxes.threads.get.queryOptions": server.thread,
         "inboxes.labels.list.queryOptions": [],
@@ -46,27 +52,49 @@ vi.mock("@tanstack/react-query", () => {
         "inboxes.drafts.list.queryOptions": { items: [] },
       }[path],
     }),
-    useInfiniteQuery: () => ({
-      data: { pages: [{ items: server.messages }] },
-      hasNextPage: server.hasNextPage,
-      isPending: false,
-    }),
+    useInfiniteQuery: ({ refetchInterval }: { refetchInterval: () => number | false }) => {
+      server.refetchInterval = refetchInterval;
+      return {
+        data: { pages: [{ items: server.messages }] },
+        hasNextPage: server.hasNextPage,
+        isPending: false,
+      };
+    },
     useMutation: (options: {
       path: string;
       onSuccess?: Settled;
       onError?: (error: Error) => void;
-    }) => ({
-      mutate: (variables: Record<string, unknown>, once?: { onSuccess?: Settled }) => {
-        const procedure = options.path.replace(/^inboxes\.|\.mutationOptions$/g, "");
-        server.calls.push([procedure, variables]);
-        const failure = server.fail[procedure];
-        if (failure) return options.onError?.(new Error(failure));
-        options.onSuccess?.({ kind: "sent" }, variables);
-        once?.onSuccess?.({ kind: "sent" }, variables);
-      },
-      isPending: false,
-      error: null,
-    }),
+    }) => {
+      const [isPending, setPending] = useState(false);
+      const latest = useRef(options);
+      latest.current = options;
+      const mounted = useRef(true);
+      useEffect(
+        () => () => {
+          mounted.current = false;
+        },
+        [],
+      );
+      return {
+        mutate: (variables: Record<string, unknown>, once?: { onSuccess?: Settled }) => {
+          const procedure = options.path.replace(/^inboxes\.|\.mutationOptions$/g, "");
+          server.calls.push([procedure, variables]);
+          const failure = server.fail[procedure];
+          const settle = () => {
+            setPending(false);
+            if (failure) return latest.current.onError?.(new Error(failure));
+            latest.current.onSuccess?.({ kind: "sent" }, variables);
+            // As the library does: one call's own callback goes with its component.
+            if (mounted.current) once?.onSuccess?.({ kind: "sent" }, variables);
+          };
+          if (!server.held) return settle();
+          setPending(true);
+          server.held.push(settle);
+        },
+        isPending,
+        error: null,
+      };
+    },
     useQueryClient: () => client,
   };
 });
@@ -75,7 +103,7 @@ vi.mock("@/lib/trpc", () => {
   const at = (path: string): unknown =>
     new Proxy(() => {}, {
       get: (_, key) => at(path ? `${path}.${String(key)}` : String(key)),
-      apply: (_, __, [options]) => ({ ...options, path }),
+      apply: (_, __, [input, options]) => ({ ...input, ...options, path }),
     });
   const root = at("");
   return { useTRPC: () => root };
@@ -101,6 +129,7 @@ vi.mock("@/components/maily-editor/lazy", () => ({
 const { ThreadPane } = await import("@/app/(dashboard)/inboxes/[id]/thread-pane");
 const { ToastHost } = await import("@/components/toast");
 const { setReadOnly } = await import("@/lib/read-only");
+const { RECEIVED_DOWNLOAD_TTL_MS } = await import("@millionsend/core");
 
 const inbox = {
   id: "i1",
@@ -133,6 +162,7 @@ const received = (id: string, from: string, fields: object = {}, verdict = "clea
   text: `Written by ${from}`,
   virus_verdict: "pass",
   raw_url: `https://api.acme.example/raw/${id}`,
+  quotable: verdict === "clean",
   screening: {
     verdict,
     sender_trust: "external",
@@ -153,6 +183,7 @@ const sent = (id: string, to: string[], fields: object = {}) => ({
   text: "On its way.",
   status: "delivered",
   forward_of: null,
+  quotable: true,
   scheduled_at: null,
   ...fields,
 });
@@ -170,7 +201,14 @@ beforeEach(() => {
   localStorage.clear();
   onClose.mockReset();
   push.mockReset();
-  Object.assign(server, { messages: [], hasNextPage: false, calls: [], fail: {} });
+  Object.assign(server, {
+    threadFailed: false,
+    messages: [],
+    hasNextPage: false,
+    calls: [],
+    fail: {},
+    held: null,
+  });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -224,6 +262,17 @@ const replyBox = () => reply()?.closest("section > div") as HTMLElement;
 const primary = (box: HTMLElement) => $<HTMLButtonElement>(".ms-btn-primary", box);
 const toast = () => $(".ms-toast")?.textContent;
 const last = () => server.calls.at(-1);
+/** The server answers what it was sent while `held`. */
+const answered = () =>
+  act(async () => {
+    for (const settle of server.held?.splice(0) ?? []) settle();
+  });
+/** The page is left and opened again, with only this browser's storage kept. */
+async function reload(messages: unknown[]) {
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await open(messages);
+}
 
 async function type(field: HTMLInputElement, text: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -294,6 +343,74 @@ describe("answering a message", () => {
     expect(document.activeElement).toBe(reply());
     expect(reply().value).toBe("");
     expect($("#reply-cc")).toBeNull();
+    expect(replyBox().textContent).toContain("To mia@northwind.example");
+  });
+
+  it("stays on the message picked while the reply before it was still going out", async () => {
+    server.held = [];
+    await open([received("m1", LEO), received("m2", MIA)]);
+    await type(reply(), "Hello, Mia");
+    await press("Enter", { metaKey: true });
+    await click(button("Reply", card("m1")));
+    await answered();
+    expect(reply().value).toBe("");
+    expect(replyBox().textContent).toContain("To leo@northwind.example");
+    await type(reply(), "Hello, Leo");
+    await click(primary(replyBox()));
+    expect(last()?.[1]).toMatchObject({ emailId: "m1", text: "Hello, Leo" });
+    await answered();
+    expect(replyBox().textContent).toContain("To mia@northwind.example");
+  });
+
+  it("keeps a reply being written on its message as newer mail comes in", async () => {
+    const newer = [received("m1", LEO), received("m2", MIA)];
+    await open([received("m1", LEO)]);
+    await open(newer);
+    // Nothing written yet: the newest is the one to answer.
+    expect(replyBox().textContent).toContain("To mia@northwind.example");
+    await open([received("m1", LEO)]);
+    await type(reply(), "Between us");
+    await open(newer);
+    expect(replyBox().textContent).toContain("To leo@northwind.example");
+    // Nor does a thread that grew past the page loaded take the box away.
+    server.hasNextPage = true;
+    await open([received("m1", LEO)]);
+    expect(reply().value).toBe("Between us");
+    server.hasNextPage = false;
+    await open(newer);
+    await click(primary(replyBox()));
+    expect(last()?.[1]).toMatchObject({ emailId: "m1", text: "Between us" });
+    expect(replyBox().textContent).toContain("To mia@northwind.example");
+  });
+
+  it("restores a reply to whom it was written, with its copies", async () => {
+    const messages = [received("m1", LEO), received("m2", MIA)];
+    await open(messages);
+    await click(button("Reply", card("m1")));
+    await type(reply(), "Leo, between us");
+    await click(button("Cc / Bcc"));
+    await type($("#reply-bcc"), "log@acme.example");
+    await press("Enter");
+    await reload(messages);
+    expect(replyBox().textContent).toContain("To mia@northwind.example");
+    await click(button("Restore"));
+    expect(replyBox().textContent).toContain("To leo@northwind.example");
+    await click(primary(replyBox()));
+    expect(last()?.[1]).toMatchObject({
+      emailId: "m1",
+      text: "Leo, between us",
+      bcc: ["log@acme.example"],
+    });
+
+    // One stored before drafts kept more than the text.
+    await act(async () => root.render(null));
+    localStorage.setItem(
+      "ms-draft:inbox-reply:t1",
+      JSON.stringify({ savedAt: Date.now(), data: "An older one" }),
+    );
+    await open(messages);
+    await click(button("Restore"));
+    expect(reply().value).toBe("An older one");
     expect(replyBox().textContent).toContain("To mia@northwind.example");
   });
 
@@ -384,12 +501,31 @@ describe("forwarding a message", () => {
       received("m1", LEO),
       sent("m2", ["drivers@acme.example"], {
         forward_of: "m1",
+        quotable: false,
         subject: "Order 8841: please check",
       }),
     ]);
     expect(card("m2").textContent).toContain("to drivers@acme.example");
     expect(card("m2").textContent).toContain("Forwarded");
     expect(replyBox().textContent).toContain("To leo@northwind.example");
+  });
+
+  it("leaves another message's forward open as the one before it goes out", async () => {
+    server.held = [];
+    await open([received("m1", LEO), received("m2", MIA)]);
+    await click(button("Forward", card("m1")));
+    await type($("#forward-to"), "drivers@acme.example");
+    await click(primary(forwardBox()));
+    await click(button("Forward", card("m2")));
+    await type($("#forward-to"), "ops@acme.example");
+    await press("Enter");
+    await answered();
+    expect(toast()).toContain("Forwarded.");
+    expect(document.activeElement?.id).toBe("forward-to");
+    await click(primary(forwardBox()));
+    expect(last()?.[1]).toMatchObject({ emailId: "m2", to: ["ops@acme.example"] });
+    await answered();
+    expect(forwardBox()).toBeNull();
   });
 
   it("passes received mail on as a file, and mail the inbox sent only inline", async () => {
@@ -412,9 +548,7 @@ describe("forwarding a message", () => {
     await open([received("m1", LEO)]);
     await click(button("Forward", card("m1")));
     await type(note(), "Can you check this order?");
-    await act(async () => root.unmount());
-    root = createRoot(container);
-    await open([received("m1", LEO)]);
+    await reload([received("m1", LEO)]);
     await click(button("Forward", card("m1")));
     expect(note().value).toBe("");
     await click(button("Restore"));
@@ -523,6 +657,26 @@ describe("what a message offers", () => {
 });
 
 describe("the pane itself", () => {
+  it("keeps what is being written when a refetch of the thread fails", async () => {
+    await open([received("m1", LEO)]);
+    await click(button("Forward", card("m1")));
+    await type($("#forward-to"), "ops@acme.example");
+    await press("Enter");
+    server.threadFailed = true;
+    await open([received("m1", LEO)]);
+    expect(forwardBox().textContent).toContain("ops@acme.example");
+    expect(container.textContent).not.toContain(en.inboxes.threadError);
+  });
+
+  it("reads the messages again before their download links lapse, never under a support view", async () => {
+    await open([received("m1", LEO)]);
+    const interval = server.refetchInterval as () => number | false;
+    expect(interval()).toBeGreaterThan(0);
+    expect(interval()).toBeLessThan(RECEIVED_DOWNLOAD_TTL_MS);
+    setReadOnly(true);
+    expect(interval()).toBe(false);
+  });
+
   it("moves a thread back with Undo, except to Sent", async () => {
     await open([received("m1", LEO)], { folder: "archive" });
     await pick("Move", "Trash");

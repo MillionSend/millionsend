@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef } from "react";
-import { INBOX_NOTIFY_KEY, newlyUnread, useInboxNotify } from "@/lib/inbox-notify";
+import { claimNotice, INBOX_NOTIFY_KEY, newMail, useInboxNotify } from "@/lib/inbox-notify";
 import { isReadOnly } from "@/lib/read-only";
 import { useTRPC } from "@/lib/trpc";
 import { confirmUnsavedNavigation } from "@/lib/use-unsaved-warning";
@@ -20,7 +20,7 @@ export const INBOX_POLL_MS = 60_000;
  * and the phone menu's dot: 0 until it loads, and where the instance takes no
  * mail. Never polled under a support view, which counts every read on its grant.
  * Where the browser was asked to tell of new mail, a hidden tab keeps polling
- * and a rise shows a notification, so mount this once per page.
+ * and new mail shows a notification, so mount this once per page.
  */
 export function useInboxUnread(receiving: boolean): number {
   const t = useTranslations("inboxes");
@@ -30,25 +30,27 @@ export function useInboxUnread(receiving: boolean): number {
   const { data } = useQuery(
     trpc.inboxes.unread.queryOptions(undefined, {
       enabled: receiving,
-      refetchInterval: () => (isReadOnly() ? false : INBOX_POLL_MS),
+      // A null team is a support view that another tab opened.
+      refetchInterval: ({ state }) =>
+        isReadOnly() || state.data?.teamId === null ? false : INBOX_POLL_MS,
       refetchIntervalInBackground: notify,
+      // The next poll is the retry. A retry of react-query's waits for the page
+      // to be in view, and a hidden tab's later polls all wait with it.
+      retry: false,
     }),
   );
-  const previous = useRef<number | undefined>(undefined);
+  const previous = useRef<typeof data>(undefined);
   const shown = useRef<Notification | undefined>(undefined);
   useEffect(() => {
-    const count = newlyUnread({
-      enabled: notify && !isReadOnly(),
-      hidden: document.hidden,
-      previous: previous.current,
-      next: data,
-    });
+    const last = previous.current;
     previous.current = data;
-    if (count === 0) return;
+    if (!data?.newest || !last || !newMail(last, data)) return;
+    // Claimed in a page in view too, so that no hidden tab tells of it later.
+    if (!claimNotice(data.newest) || !notify || isReadOnly() || !document.hidden) return;
     // One still in the system's list would be replaced without alerting anyone.
     shown.current?.close();
     try {
-      const notification = new Notification(t("notify.title", { count }), {
+      const notification = new Notification(t("notify.title"), {
         body: t("notify.body"),
         tag: INBOX_NOTIFY_KEY,
       });
@@ -62,7 +64,7 @@ export function useInboxUnread(receiving: boolean): number {
       // Some phones have the API but throw here: only a service worker may notify there.
     }
   }, [data, notify, t, router]);
-  return receiving ? (data ?? 0) : 0;
+  return receiving ? (data?.count ?? 0) : 0;
 }
 
 /**

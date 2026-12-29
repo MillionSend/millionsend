@@ -221,9 +221,13 @@ describe("where the instance takes no mail", () => {
 
 describe("the sidebar's unread count", () => {
   it("counts the session's team, for any member and under a support view", async () => {
-    core.teamUnreadThreads.mockResolvedValue(7);
-    expect(await caller(acme, "member").inboxes.unread()).toBe(7);
-    expect(await caller(acme, "viewer", view()).inboxes.unread()).toBe(7);
+    core.teamUnreadThreads.mockResolvedValue({ count: 7, newest: null });
+    const unread = { count: 7, newest: null, at: expect.any(Date) };
+    expect(await caller(acme, "member").inboxes.unread()).toEqual({ ...unread, teamId: acme });
+    expect(await caller(acme, "viewer", view()).inboxes.unread()).toEqual({
+      ...unread,
+      teamId: null,
+    });
     expect(core.teamUnreadThreads.mock.calls.map((call) => call[1])).toEqual([acme, acme]);
   });
 });
@@ -404,12 +408,12 @@ describe("tiers", () => {
         personal: { scheduledAt, sign: true },
       }),
     );
-    await expect(
-      caller(acme).inboxes.forward({
-        ...send,
-        scheduledAt: new Date(Date.now() + 31 * 86_400_000),
-      }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const days of [31, -1]) {
+      const at = new Date(Date.now() + days * 86_400_000);
+      await expect(
+        caller(acme).inboxes.forward({ ...send, scheduledAt: at }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
   });
 
   it("cancels a send still waiting for its time, of the inbox's own only", async () => {
@@ -587,10 +591,11 @@ describe("support view", () => {
   });
 
   it("reads thread messages and drafts as their envelope only", async () => {
+    const emailId = randomUUID();
     core.listThreadEmails.mockResolvedValue({
       data: [
         {
-          id: "m1",
+          id: emailId,
           direction: "inbound",
           subject: "Order",
           html: "<p>secret</p>",
@@ -616,7 +621,7 @@ describe("support view", () => {
     );
     expect(page.items).toEqual([
       {
-        id: "m1",
+        id: emailId,
         direction: "inbound",
         subject: "Order",
         html: null,
@@ -624,6 +629,7 @@ describe("support view", () => {
         extracted_text: null,
         attachments: [{ id: "a1", filename: "order.pdf", size: 9, download_url: null }],
         raw_url: null,
+        quotable: true,
         screening: { verdict: "clean", released_by: null, released_at: null },
       },
     ]);
@@ -656,8 +662,10 @@ describe("support view", () => {
       (await caller(acme).inboxes.threads.emails({ inboxId, threadId })).items[0],
     ).toMatchObject({
       text: "secret",
-      raw_url: expect.stringContaining("/receiving/raw/m1?"),
-      attachments: [{ download_url: expect.stringContaining("/receiving/attachments/m1/a1?") }],
+      raw_url: expect.stringContaining(`/receiving/raw/${emailId}?`),
+      attachments: [
+        { download_url: expect.stringContaining(`/receiving/attachments/${emailId}/a1?`) },
+      ],
     });
   });
 });
@@ -776,7 +784,7 @@ describe("releasing held mail", () => {
 
   it("says who released a message in the thread, and what a sent one passed on", async () => {
     const releasedId = await received(acme);
-    const keptId = await received(acme);
+    const keptId = await received(acme, { extractedKinds: ["code"] });
     const at = new Date("2026-10-17T09:30:00Z");
     await db.insert(schema.receivedEmailInboxes).values([
       {
@@ -832,7 +840,7 @@ describe("releasing held mail", () => {
     });
     const page = await caller(acme, "member").inboxes.threads.emails({ inboxId, threadId });
     // Mail carrying malware gets no link.
-    const blocked = { ...wire, raw_url: null };
+    const blocked = { ...wire, raw_url: null, quotable: true };
     expect(page.items).toEqual([
       {
         ...blocked,
@@ -845,11 +853,19 @@ describe("releasing held mail", () => {
       },
       {
         ...blocked,
+        // It carries a code.
+        quotable: false,
         id: keptId,
         screening: { verdict: "clean", released_by: null, released_at: null },
       },
-      { ...out, status: "queued", forward_of: keptId, scheduled_at: later.toISOString() },
-      { ...out, status: "canceled", forward_of: keptId, scheduled_at: null },
+      {
+        ...out,
+        status: "queued",
+        forward_of: keptId,
+        quotable: false,
+        scheduled_at: later.toISOString(),
+      },
+      { ...out, status: "canceled", forward_of: keptId, quotable: false, scheduled_at: null },
     ]);
   });
 });

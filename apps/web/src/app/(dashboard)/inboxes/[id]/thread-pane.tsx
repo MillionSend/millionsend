@@ -42,10 +42,12 @@ import {
   holdOf,
   type InboundScreening,
   type InboxDetail,
+  LINKS_REFETCH_MS,
   MessageBody,
   MOVE_TO,
   type MoveFolder,
   messageHref,
+  offersOf,
   QuarantinedBadge,
   ReleasedBadge,
   replyTarget,
@@ -77,20 +79,6 @@ const notice: React.CSSProperties = {
   color: "var(--ms-muted)",
 };
 
-/**
- * What a message offers: held mail waits for its release, malware is never
- * passed on, and a send that is canceled or still waits has reached no one to
- * write to again.
- */
-function offersOf(message: ThreadMessage): { reply: boolean; forward: boolean } {
-  if (message.direction === "outbound") {
-    return { reply: message.scheduled_at === null && message.status !== "canceled", forward: true };
-  }
-  const { verdict } = message.screening;
-  const held = verdict === "pending" || verdict === "quarantined";
-  return { reply: !held, forward: !held && message.virus_verdict !== "fail" };
-}
-
 export function ThreadPane({
   inbox,
   threadId,
@@ -110,7 +98,11 @@ export function ThreadPane({
   const messages = useInfiniteQuery(
     trpc.inboxes.threads.emails.infiniteQueryOptions(
       { ...ref, limit: 50 },
-      { getNextPageParam: (page) => page.nextCursor },
+      {
+        getNextPageParam: (page) => page.nextCursor,
+        // Not under a support view, which counts every read on its grant and has no links.
+        refetchInterval: () => (isReadOnly() ? false : LINKS_REFETCH_MS),
+      },
     ),
   );
   const drafts = useQuery(trpc.inboxes.drafts.list.queryOptions({ inboxId: inbox.id, limit: 100 }));
@@ -147,8 +139,7 @@ export function ThreadPane({
     }
   }, []);
   // Focus inside the pane would fall to the page as it goes: it moves to the
-  // thread's row, or to the row beside it when the thread is leaving the list,
-  // or to the folder's button when there is no row.
+  // thread's row, or to the row beside it when the thread is leaving the list.
   const closePane = (leaving: boolean) => {
     const pane = paneRef.current;
     if (pane?.contains(document.activeElement)) {
@@ -159,8 +150,7 @@ export function ThreadPane({
             ".ms-thread-open",
           )
         : row;
-      const folder = pane.closest(".ms-threads")?.querySelector('.ms-tabs [aria-pressed="true"]');
-      ((next ?? folder) as HTMLElement | null | undefined)?.focus();
+      (next as HTMLElement | null | undefined)?.focus();
     }
     onClose();
   };
@@ -178,7 +168,7 @@ export function ThreadPane({
     }
     update.mutate({ ...ref, removeLabelId: labelId });
   };
-  // The message picked to answer; none means the thread's own reply target.
+  // The message picked to answer, or being answered; none means the thread's own reply target.
   const [answering, setAnswering] = useState<string | null>(null);
   const [forwarding, setForwarding] = useState<{
     message: ThreadMessage;
@@ -242,7 +232,8 @@ export function ThreadPane({
     );
   };
 
-  if (thread.isError) {
+  // A refetch that failed keeps what is shown, and what is being written under it.
+  if (thread.isError && !thread.data) {
     return (
       <StateCard
         tone="error"
@@ -422,10 +413,7 @@ export function ThreadPane({
           focusAt={focusAt}
           closeLabel={t(target ? "compose.backToReply" : "close")}
           onClose={closeForward}
-          onSent={() => {
-            refresh();
-            closeForward();
-          }}
+          onSent={refresh}
         />
       ) : null}
       {target && canSend ? (
@@ -436,9 +424,13 @@ export function ThreadPane({
             threadId={threadId}
             target={target}
             focusAt={forwarding ? 0 : focusAt}
-            onSent={() => {
+            onAnswer={(id) => {
+              // A restored reply's message may not be loaded, which would leave nothing to answer.
+              if (items.some((message) => message.id === id)) setAnswering(id);
+            }}
+            onSent={(id) => {
               // With newer messages still to load there is no other target to go back to.
-              if (!messages.hasNextPage) setAnswering(null);
+              if (!messages.hasNextPage) setAnswering((now) => (now === id ? null : now));
               refresh();
             }}
             onForward={offersOf(target).forward ? () => forward(target, "inline") : undefined}

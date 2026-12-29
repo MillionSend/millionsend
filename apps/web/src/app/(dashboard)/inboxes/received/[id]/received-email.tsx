@@ -6,7 +6,6 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { Breakable } from "@/components/breakable";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { CopyChip } from "@/components/copy-chip";
@@ -53,11 +52,13 @@ import {
   AttachmentPicker,
   FromLine,
   heldWhy,
+  LINKS_REFETCH_MS,
   QuarantinedBadge,
   type ReplyFromMode,
   SignatureNote,
   TrustBadge,
   useAttachedFiles,
+  useSending,
 } from "../../parts";
 import { ReleaseButton } from "../../release-dialog";
 import { AuthBadge } from "../received-list";
@@ -335,9 +336,8 @@ export function ReceivedEmailView() {
     trpc.receiving.get.queryOptions(
       { id },
       // Each read parses the raw message again (up to 40 MiB), so a refocus
-      // reuses it for a while; the download links are signed for an hour, and
-      // a page left open re-signs them well before they lapse.
-      { retry: false, staleTime: 10 * 60_000, refetchInterval: 30 * 60_000 },
+      // reuses it for a while.
+      { retry: false, staleTime: 10 * 60_000, refetchInterval: LINKS_REFETCH_MS },
     ),
   );
   const refreshUnread = useRefreshInboxUnread();
@@ -760,8 +760,6 @@ function ComposeModal({
   const [typed, setTyped] = useState({ reply: "", forward: "" });
   const html = mode ? typed[mode] : "";
   const [to, setTo] = useState<string[]>([]);
-  // Suggested recipients come from an inbox: without one, To is plain text.
-  const [toText, setToText] = useState("");
   const [asFile, setAsFile] = useState<"inline" | "attachment">("inline");
   const [pick, setPick] = useState<ReplyFromMode | null>(null);
   const attached = useAttachedFiles();
@@ -798,28 +796,18 @@ function ComposeModal({
       onSuccess: (result) => {
         setTyped((all) => ({ ...all, forward: "" }));
         setTo([]);
-        setToText("");
         done(result);
       },
     }),
   );
   const pending = reply.isPending || forward.isPending || attached.reading;
   const error = mode === "forward" ? forward.error : reply.error;
-  const recipients = inboxId
-    ? to
-    : toText
-        .split(/[,\s]+/)
-        .map((value) => value.trim())
-        .filter(Boolean);
   const text = htmlToText(html);
-  // An inbox's To may be empty: its address can still be typed, and joins it as Forward is pressed.
-  const ready =
-    mode === "reply"
-      ? text !== ""
-      : (inboxId !== undefined || recipients.length > 0) && badAddresses(to).length === 0;
+  // To may be empty: its address can still be typed, and joins it as Forward is pressed.
+  const ready = mode === "reply" ? text !== "" : badAddresses(to).length === 0;
   const submit = () => {
     if (!ready || pending || !mode) return;
-    if (mode === "forward" && recipients.length === 0) {
+    if (mode === "forward" && to.length === 0) {
       document.getElementById("forward-to")?.focus();
       return;
     }
@@ -841,20 +829,14 @@ function ComposeModal({
     else
       forward.mutate({
         id: emailId,
-        to: recipients,
+        to,
         mode: asFile,
         ...(text ? { html, text } : {}),
         ...scope,
       });
   };
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
-  const sendRef = useRef<HTMLButtonElement>(null);
-  const confirm = () => {
-    // The recipient field adds what is still typed in it as focus leaves it.
-    flushSync(() => sendRef.current?.focus());
-    submitRef.current();
-  };
+  const { button, sendFrom } = useSending(submit);
+  const confirm = () => sendFrom(button.current);
   return (
     <Modal
       open={mode !== null}
@@ -874,30 +856,14 @@ function ComposeModal({
         ) : null}
         {mode === "forward" ? (
           <>
-            {inboxId ? (
-              <AddressField
-                id="forward-to"
-                name="to"
-                inboxId={inboxId}
-                value={to}
-                onChange={setTo}
-                disabled={pending}
-              />
-            ) : (
-              <div className="ms-field">
-                <label htmlFor="forward-to">{t("compose.to")}</label>
-                <input
-                  id="forward-to"
-                  className="ms-input mono"
-                  style={{ width: "100%" }}
-                  value={toText}
-                  disabled={pending}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) => setToText(event.target.value)}
-                />
-              </div>
-            )}
+            <AddressField
+              id="forward-to"
+              name="to"
+              inboxId={inboxId}
+              value={to}
+              onChange={setTo}
+              disabled={pending}
+            />
             <div className="ms-field">
               <label htmlFor="forward-mode">{t("compose.mode")}</label>
               <Select
@@ -944,7 +910,7 @@ function ComposeModal({
             {cancelLabel} <span className="ms-keycap">Esc</span>
           </button>
           <button
-            ref={sendRef}
+            ref={button}
             type="submit"
             className="ms-btn ms-btn-primary"
             disabled={!ready || pending}

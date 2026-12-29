@@ -7,7 +7,6 @@ import {
 } from "@millionsend/config";
 import {
   createSharedNameReview,
-  DAY_MS,
   type DeliveryDeps,
   type DownloadSigning,
   deriveInboxKeys,
@@ -38,6 +37,7 @@ import { TRPCError } from "@trpc/server";
 import { and, count, desc, eq, gte, inArray, isNotNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import { apiBaseUrl } from "@/lib/api-base-url";
+import { latestLater } from "@/lib/send-later";
 import { getKeyring } from "./keyring";
 import type { SessionRole } from "./membership";
 import { enqueueInboxForward, enqueueSharedSubdomain } from "./queue";
@@ -68,8 +68,7 @@ export const attachmentsInput = z.array(
   }),
 );
 
-/** How far ahead a send may be scheduled, as the API allows. */
-const SCHEDULE_MAX_MS = 30 * DAY_MS;
+const SCHEDULE_SLACK_MS = 5 * 60_000;
 
 /**
  * What a person adds to a send from an inbox: their pick of From name and a
@@ -80,7 +79,9 @@ export const personalInput = {
   fromName: z.enum(REPLY_FROM_NAMES).optional(),
   scheduledAt: z
     .date()
-    .refine((at) => at.getTime() <= Date.now() + SCHEDULE_MAX_MS, "schedule_too_far")
+    .refine((at) => at <= latestLater(new Date()), "schedule_too_far")
+    // A past time would send at once; a few minutes of clock drift are no such ask.
+    .refine((at) => at.getTime() > Date.now() - SCHEDULE_SLACK_MS, "schedule_in_past")
     .optional(),
 };
 

@@ -604,9 +604,10 @@ table.ms-table {
 .ms-thread-row.picked {
   background: var(--ms-panel-raised);
 }
-/* The last rows scroll clear of the bulk bar, which floats over them. */
-.ms-thread-split > :has(> .picking) {
-  padding-bottom: 120px;
+/* The last rows, and the end of an open thread, scroll clear of the bulk bar,
+   which floats over them: three lines of it on a phone. */
+.ms-thread-split:has(.picking) > :is(div, section) {
+  padding-bottom: 168px;
 }
 /* The open thread's row: a full step above the ground and a bone edge, so it
    reads at a glance beside the pane. */
@@ -1426,6 +1427,11 @@ article > .ms-files {
   justify-content: center;
   z-index: var(--ms-z-menu);
   pointer-events: none;
+}
+/* Above the bulk bar, whose buttons it would cover; :where() leaves the phone
+   rule, which hangs toasts from the top, to win. */
+:where(body:has(.ms-bulk-bar)) .ms-toast-host {
+  bottom: 88px;
 }
 .ms-toast-host > :where(*) {
   pointer-events: auto;

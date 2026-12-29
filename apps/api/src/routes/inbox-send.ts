@@ -172,7 +172,7 @@ export function registerInboxSendRoutes(
       path: "/inboxes/{inbox_id}/threads/{thread_id}/emails/{email_id}/forward",
       summary: "Forward a thread email",
       description:
-        'Forwards the email from the inbox address, quoted under "---------- Forwarded message ---------" with its From, Date, Subject and To, after an optional note. Its attachments go along within 10 MiB. An email that carries malware is never forwarded. Accepts an `Idempotency-Key`; a forward the inbox\'s rules hold answers 202 with the Draft.',
+        'Forwards the email from the inbox address, quoted under "---------- Forwarded message ---------" with its From, Date, Subject and To, after an optional note. Its attachments go along within 10 MiB. Held mail is forwarded only after its release, and an email that carries malware never is. Accepts an `Idempotency-Key`; a forward the inbox\'s rules hold answers 202 with the Draft.',
       request: {
         params: threadEmailParams,
         body: { content: { "application/json": { schema: inboxForwardRequestSchema } } },
@@ -486,7 +486,7 @@ export function registerInboxSendRoutes(
       path: "/emails/receiving/{id}/forward",
       summary: "Forward a received email",
       description:
-        "MillionSend extension: forwards server-side, inline under a note (default) or with the original attached as forwarded_message.eml (`mode: attachment`), within 10 MiB. An email that carries malware is never forwarded. Sender rules and the 202 draft answer are those of the reply. Accepts an `Idempotency-Key`. Needs a full access key.",
+        "MillionSend extension: forwards server-side, inline under a note (default) or with the original attached as forwarded_message.eml (`mode: attachment`), within 10 MiB. Held mail is forwarded only after its release, and an email that carries malware never is. Sender rules and the 202 draft answer are those of the reply. Accepts an `Idempotency-Key`. Needs a full access key.",
       middleware: [opts.requireFullAccess],
       request: {
         params: z.object({ id: z.uuid() }),

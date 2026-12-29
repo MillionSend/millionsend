@@ -194,7 +194,8 @@ export function ThreadsTab({ inbox }: { inbox: InboxDetail }) {
   // Focus in the bar, or in a menu it has open, would fall to the page as the
   // bar goes: it moves to the row picked last, or the nearest one that stays.
   const unpick = (ids: ReadonlySet<string>, leaving = false) => {
-    const bar = barRef.current;
+    // Threads left picked keep the bar, and the focus in it.
+    const bar = chosen.every((row) => ids.has(row.id)) ? barRef.current : null;
     if (bar?.contains(document.activeElement) || bar?.querySelector('[aria-expanded="true"]')) {
       const items = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-thread]") ?? [])];
       const at = items.findIndex((item) => item.dataset.thread === lastPicked.current);
@@ -213,22 +214,23 @@ export function ThreadsTab({ inbox }: { inbox: InboxDetail }) {
 
   const update = useMutation(trpc.inboxes.threads.update.mutationOptions());
   // One thread at a time through the open thread's own procedure, so each goes
-  // through every server check; one refresh and one toast sum them up.
+  // through every server check; one refresh and one toast sum them up. Answers
+  // the ids that failed.
   const updateAll = async (changes: ThreadChange[]) => {
     const done: ThreadChange[] = [];
+    const failed = new Set<string>();
     for (const change of changes) {
       try {
         await update.mutateAsync({ inboxId: inbox.id, threadId: change.id, ...change.patch });
         done.push(change);
       } catch {
-        // Counted in the toast.
+        failed.add(change.id);
       }
     }
     // Moved away it left the list beside it; marked unread, a people inbox would read it again.
     const opened = done.find((change) => change.id === openThread.current);
     if (opened && (opened.patch.folder || opened.patch.read === false)) toggleThread(opened.id, "");
     void queryClient.invalidateQueries(trpc.inboxes.pathFilter());
-    const failed = changes.length - done.length;
     const [to, ...others] = new Set(done.map((change) => change.patch.folder));
     const undo = done.flatMap(({ id, back }) => (back ? [{ id, patch: { folder: back } }] : []));
     toast(
@@ -238,19 +240,20 @@ export function ThreadsTab({ inbox }: { inbox: InboxDetail }) {
           : to && others.length === 0
             ? [t("movedCount", { count: done.length, folder: to })]
             : [t("bulk.updated", { count: done.length })]),
-        ...(failed > 0 ? [t("bulk.failed", { count: failed })] : []),
+        ...(failed.size > 0 ? [t("bulk.failed", { count: failed.size })] : []),
       ].join(" "),
-      failed > 0 ? "danger" : "success",
+      failed.size > 0 ? "danger" : "success",
       // All or nothing: an Undo that left some threads behind would not say so.
       undo.length > 0 && undo.length === done.length
         ? { label: t("undo"), onSelect: () => void updateAll(undo) }
         : undefined,
     );
+    return failed;
   };
   const runBulk = async (patch: ThreadPatch) => {
     if (busy || !picking) return;
     setBusy(true);
-    await updateAll(
+    const failed = await updateAll(
       chosen
         .filter((row) => row.folder !== patch.folder)
         .map((row) => ({
@@ -263,7 +266,8 @@ export function ThreadsTab({ inbox }: { inbox: InboxDetail }) {
     const leaving = patch.folder
       ? !searching
       : patch.read !== undefined && filters.flags.includes(patch.read ? "unread" : "read");
-    unpick(new Set(chosen.map((row) => row.id)), leaving);
+    // What failed stays picked, to try again.
+    unpick(new Set(chosen.map((row) => row.id).filter((id) => !failed.has(id))), leaving);
   };
   // The one folder every picked thread is in: a search can mix them.
   const source = chosen.every((row) => row.folder === chosen[0]?.folder) && chosen[0]?.folder;
@@ -297,7 +301,7 @@ export function ThreadsTab({ inbox }: { inbox: InboxDetail }) {
       <button
         type="button"
         className="ms-menu-trigger-bare"
-        aria-label={t("bulk.clear")}
+        aria-label={t("review.bulk.clear")}
         onClick={() => unpick(picked)}
       >
         ✕
@@ -324,13 +328,16 @@ export function ThreadsTab({ inbox }: { inbox: InboxDetail }) {
           onSelect: () => void runBulk({ folder: to }),
         }))}
       />
-      <button
-        type="button"
-        className="ms-btn ms-btn-secondary"
-        onClick={() => void runBulk({ read: anyUnread })}
-      >
-        {t(anyUnread ? "bulk.read" : "bulk.unread")}
-      </button>
+      {/* A thread in Sent has no received mail to mark unread. */}
+      {anyUnread || source !== "sent" ? (
+        <button
+          type="button"
+          className="ms-btn ms-btn-secondary"
+          onClick={() => void runBulk({ read: anyUnread })}
+        >
+          {t(anyUnread ? "markRead" : "markUnread")}
+        </button>
+      ) : null}
       <LabelsMenu
         inboxId={inbox.id}
         labels={labels}

@@ -126,7 +126,7 @@ The other calls:
 - `DELETE /inboxes/{id}` deletes the inbox with its threads, drafts and
   labels. Messages sent only to the inbox's address go with it; a message
   that also reached another inbox, or a catch-all address, stays there. The
-  inbox's API keys are revoked first.
+  inbox's API keys are revoked first, and what it had scheduled is canceled.
 
 With Resend's preview SDK:
 

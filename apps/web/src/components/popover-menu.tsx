@@ -228,6 +228,15 @@ export function PopoverMenu({
               className="ms-menu"
               style={position}
               onKeyDown={onPanelKeyDown}
+              // Focus taken elsewhere, as by the command palette, which this would paint over.
+              onBlur={({ relatedTarget, currentTarget }) => {
+                if (
+                  relatedTarget &&
+                  relatedTarget !== triggerRef.current &&
+                  !currentTarget.contains(relatedTarget)
+                )
+                  setOpen(false);
+              }}
             >
               {items.map((item, index) =>
                 item === null ? (
