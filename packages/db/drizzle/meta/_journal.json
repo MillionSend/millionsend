@@ -582,6 +582,13 @@
       "when": 1798483690203,
       "tag": "0082_team_bounce_pause_rate_max",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1798505000221,
+      "tag": "0083_inbox_forwards_signature",
+      "breakpoints": true
     }
   ]
 }

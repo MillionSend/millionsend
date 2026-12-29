@@ -1182,7 +1182,7 @@ describe("addresses on the shared domain", () => {
   });
 });
 
-const { MessageCard } = await import("@/app/(dashboard)/inboxes/[id]/threads-tab");
+const { MessageCard } = await import("@/app/(dashboard)/inboxes/[id]/thread-pane");
 
 describe("a message in the thread pane", () => {
   const screening = {
@@ -1217,6 +1217,7 @@ describe("a message in the thread pane", () => {
     screening,
     spam_verdict: null,
     virus_verdict: null,
+    raw_url: null,
   };
   const render = (fields: Record<string, unknown>, kind = "human") =>
     renderToStaticMarkup(

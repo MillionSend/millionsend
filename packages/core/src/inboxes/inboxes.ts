@@ -15,6 +15,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { recordAudit } from "../audit.js";
+import { dropControls, dropInvisible } from "../customer-text.js";
 import { findSenderDomain, roleAddressAtParent } from "../domain-lookup.js";
 import { imitatedBrandIn } from "../imitated-brands.js";
 import { asciiHostname } from "../org-domain.js";
@@ -782,6 +783,8 @@ export async function updateInbox(
       name?: string | undefined;
       from_name?: string | undefined;
       reply_from_name?: ReplyFromName | undefined;
+      /** The dashboard's alone, like the mail it closes; "" removes it. */
+      signature?: string | undefined;
       expires_in?: string | null | undefined;
     };
     /** Owners, admins and full-access keys: an earlier expiry deletes the inbox sooner, as a delete would. */
@@ -807,6 +810,9 @@ export async function updateInbox(
     const replyFromName = replyFromNameOf(p.patch.reply_from_name);
     if (isInboxError(replyFromName)) return fail(replyFromName);
     set.replyFromName = replyFromName;
+  }
+  if (p.patch.signature !== undefined) {
+    set.signature = dropInvisible(dropControls(p.patch.signature)).trim() || null;
   }
   if (p.patch.expires_in !== undefined) {
     const expiry = expiryOf(p.patch.expires_in, now);

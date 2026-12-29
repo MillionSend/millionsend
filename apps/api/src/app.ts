@@ -19,6 +19,7 @@ import {
   type ContactPropertyTypes,
   type ContactSnapshot,
   cancelBroadcastRows,
+  cancelScheduledEmail,
   canonicalBodyHash,
   clearUnsubscribeSuppression,
   completeIdempotent,
@@ -4525,26 +4526,7 @@ export function createApi(deps: ApiDeps): OpenAPIHono<Env> {
     // Cross-team / out-of-scope / unknown id is a 404 (never reveals another
     // team's email).
     if (!email) return c.json(errorBody(404, "not_found", "Email not found"), 404);
-    // Atomic flip guarded like the send handler's claim (not-yet-sendable AND
-    // sent_at IS NULL): a cancel racing the send loses cleanly — whichever
-    // update commits first, the other's WHERE no longer matches. A scheduled
-    // email parked over quota sits in queued_quota until the nightly drain, so
-    // both pre-send states are cancelable. Requiring scheduled_at excludes
-    // immediate sends, which Resend cannot cancel.
-    const [row] = await deps.db
-      .update(schema.emails)
-      .set({ latestStatus: "canceled" })
-      .where(
-        and(
-          eq(schema.emails.id, id),
-          eq(schema.emails.teamId, auth.teamId),
-          inArray(schema.emails.latestStatus, ["queued", "queued_quota"]),
-          isNull(schema.emails.sentAt),
-          isNotNull(schema.emails.scheduledAt),
-        ),
-      )
-      .returning({ id: schema.emails.id });
-    if (!row) {
+    if (!(await cancelScheduledEmail(deps.db, { teamId: auth.teamId, emailId: email.id }))) {
       return c.json(
         errorBody(
           422,
@@ -4554,7 +4536,7 @@ export function createApi(deps: ApiDeps): OpenAPIHono<Env> {
         422,
       );
     }
-    return c.json({ object: "email" as const, id: row.id }, 200);
+    return c.json({ object: "email" as const, id: email.id }, 200);
   });
 
   const updateEmailRoute = createRoute({

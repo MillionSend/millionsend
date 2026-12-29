@@ -65,8 +65,8 @@ export interface Context {
    * send still commits and the broadcasts.reconcile sweep picks it up.
    */
   enqueueBroadcastSend?: (broadcastId: string, opts?: { startAfter?: Date }) => Promise<void>;
-  /** Hands an accepted email to the send queue (the onboarding send). Absent in tests. */
-  enqueueEmailSend?: (emailId: string) => Promise<void>;
+  /** Hands an accepted email to the send queue. Absent in tests. */
+  enqueueEmailSend?: (emailId: string, opts?: { startAfter?: Date }) => Promise<void>;
   /**
    * Hands a webhook delivery row to the delivery queue, for the contact and
    * suppression events the routers publish. Absent in tests; the

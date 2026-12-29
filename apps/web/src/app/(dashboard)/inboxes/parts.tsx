@@ -227,13 +227,17 @@ export function messageHref(message: Pick<ThreadMessage, "id" | "direction">): s
 /**
  * The message a thread's reply answers: the newest the inbox sent or let in.
  * Held mail (still screening, or quarantined) may carry a forged Reply-To, so
- * it is answered only from its own page, by choice.
+ * it is answered only from its own page, by choice. A forward went to someone
+ * outside the conversation, and a send that is canceled or still waits for
+ * its time has reached no one, so a reply never answers those.
  */
 export function replyTarget(messages: readonly ThreadMessage[]): ThreadMessage | undefined {
-  return messages.findLast(
-    (message) =>
-      message.direction === "outbound" ||
-      (message.screening.verdict !== "pending" && message.screening.verdict !== "quarantined"),
+  return messages.findLast((message) =>
+    message.direction === "outbound"
+      ? message.forward_of === null &&
+        message.scheduled_at === null &&
+        message.status !== "canceled"
+      : message.screening.verdict !== "pending" && message.screening.verdict !== "quarantined",
   );
 }
 

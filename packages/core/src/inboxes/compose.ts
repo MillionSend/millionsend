@@ -111,6 +111,55 @@ export const FORWARD_WARNINGS: Record<InboxWarning, string> = {
   malware: "Be careful: this looks like it carries malware. Don't open its attachments or links.",
 };
 
+/** `value` as HTML that shows the same lines. */
+const asHtml = (value: string) => escapeHtml(value).replaceAll("\n", "<br>");
+
+interface MessageBody {
+  html: string | null;
+  text: string | null;
+}
+
+/** A person's message closed by the inbox's signature, set off as mail clients set theirs off. */
+export function signedBody(body: MessageBody, signature: string | null): MessageBody {
+  if (!signature) return body;
+  const text = body.text ?? (body.html ? visibleText(body.html) : "");
+  return {
+    html:
+      body.html === null
+        ? null
+        : `${body.html}<br><div>-- <br><div class="gmail_signature">${asHtml(signature)}</div></div>`,
+    text: `${text}\n\n-- \n${signature}`,
+  };
+}
+
+/** The most of an answered message a reply quotes. */
+const QUOTE_MAX_CHARS = 20_000;
+
+/**
+ * A reply with the message it answers quoted under it, the way Gmail quotes
+ * one, so every reader folds it. The quote is text on both sides: the
+ * original's HTML could carry images that no longer resolve and trackers of
+ * its sender's.
+ */
+export function quotedBody(
+  body: MessageBody,
+  original: { from: string; date: Date; text: string },
+): MessageBody {
+  const quoted =
+    original.text.length > QUOTE_MAX_CHARS
+      ? `${original.text.slice(0, QUOTE_MAX_CHARS)}…`
+      : original.text;
+  const attribution = `On ${forwardDate(original.date)}, ${original.from} wrote:`;
+  const text = body.text ?? (body.html ? visibleText(body.html) : "");
+  return {
+    html:
+      body.html === null
+        ? null
+        : `${body.html}<br><div class="gmail_quote"><div class="gmail_attr">${asHtml(attribution)}<br></div><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">${asHtml(quoted)}</blockquote></div>`,
+    text: `${text}\n\n${attribution}\n${quoted.replace(/^/gm, "> ")}`,
+  };
+}
+
 /** One message as a forward quotes it. */
 export interface ForwardedOriginal {
   from: string;
@@ -141,7 +190,6 @@ export function forwardedMessage(
   const originalText = original.text ?? (original.html ? visibleText(original.html) : "");
   const text = `${noteText ? `${noteText}\n\n` : ""}${lines.join("\n")}\n\n${originalText}`;
   if (note.html === null && original.html === null) return { html: null, text };
-  const asHtml = (value: string) => escapeHtml(value).replaceAll("\n", "<br>");
   const noteHtml = note.html ?? (note.text ? asHtml(note.text) : "");
   const html = `${noteHtml ? `${noteHtml}<br><br>` : ""}<div class="gmail_quote">${lines.map(asHtml).join("<br>")}<br><br>${original.html ?? asHtml(originalText)}</div>`;
   return { html, text };

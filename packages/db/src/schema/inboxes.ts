@@ -167,6 +167,9 @@ export const inboxes = pgTable(
     name: text("name").notNull(),
     fromName: text("from_name"),
     replyFromName: inboxReplyFromNameEnum("reply_from_name").notNull().default("inbox"),
+    // Plain text under mail a person sends from the dashboard, never under an
+    // agent's or the API's.
+    signature: text("signature"),
     safety: jsonb("safety").$type<InboxSafety>().notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     // The first accepted outbound send: day 0 of the new-recipient ramp.

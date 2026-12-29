@@ -552,6 +552,27 @@ describe("ingest into inboxes", () => {
     expect(forwarded).not.toContain(reply);
   });
 
+  it("brings a trashed thread back to the inbox when a new message joins it", async () => {
+    await addInbox(acme, "revive@in.acme.test", acmeDomain, { kind: "human" });
+    const first = await ingestOne(
+      message({ to: "revive@in.acme.test", messageId: "<revive-1@sender.example>" }),
+      ["revive@in.acme.test"],
+    );
+    const threadId = (await memberships(first))[0]?.threadId as string;
+    const t = schema.inboxThreads;
+    await db
+      .update(t)
+      .set({ folder: "trash", trashedAt: new Date("2026-01-01T00:00:00Z") })
+      .where(eq(t.id, threadId));
+    const reply = await ingestOne(
+      message({ to: "revive@in.acme.test", headers: ["In-Reply-To: <revive-1@sender.example>"] }),
+      ["revive@in.acme.test"],
+    );
+    expect((await memberships(reply))[0]?.threadId).toBe(threadId);
+    const [thread] = await db.select().from(t).where(eq(t.id, threadId));
+    expect(thread).toMatchObject({ folder: "inbox", trashedAt: null });
+  });
+
   it("counts only members' logins as owners of a shared-domain inbox, never its owner_addresses", async () => {
     const team = await createTeam(db, "owners-shared");
     const [shared] = await db

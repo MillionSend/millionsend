@@ -20,6 +20,7 @@ import { canonicalBodyHash } from "../canonical-json.js";
 import { createSemaphore } from "../concurrency.js";
 import { decryptEmailBody, type EmailAttachment, openAttachments } from "../crypto/envelope.js";
 import { firstRow } from "../driver-result.js";
+import { visibleText } from "../html.js";
 import { beginIdempotent, completeIdempotent, releaseIdempotent } from "../idempotency.js";
 import { imitatedBrandIn } from "../imitated-brands.js";
 import { instanceSettings, type MonitorSettings } from "../monitor-settings.js";
@@ -28,10 +29,12 @@ import { effectivePlan, monthlyQuotaMessage, type Plan, type QuotaTeamRow } from
 import { outgoingSecretValues } from "../receiving/codes.js";
 import { inboxKey, resolveThread, teamMemberEmails } from "../receiving/inbox-routing.js";
 import {
+  openReceivedExtracted,
   openReceivedRaw,
   RECEIVED_EMAIL_META_COLUMNS,
   type ReceivedEmailMeta,
 } from "../receiving/message.js";
+import { splitTextQuotes } from "../receiving/quotes.js";
 import { allowlisted } from "../receiving/trust.js";
 import { undeliverableRecipientMessage } from "../recipient-domains.js";
 import { screeningTier } from "../screening.js";
@@ -49,10 +52,12 @@ import {
   forwardSubject,
   headerValue,
   msgIds,
+  quotedBody,
   replyHeaders,
   replyRecipients,
   replySubject,
   setHeader,
+  signedBody,
   withThreadToken,
 } from "./compose.js";
 import { draftForHeldSend, loadDraftWire } from "./drafts.js";
@@ -133,7 +138,20 @@ export interface ForwardBody {
   html?: string | undefined;
   text?: string | undefined;
   subject?: string | undefined;
+  mode?: "inline" | "attachment" | undefined;
   requires_approval?: boolean | undefined;
+}
+
+/** What a person's send from the dashboard adds; ignored where it cannot apply. */
+export interface PersonalSend {
+  /** Their pick of From name for this send (core replyFromName). */
+  fromName?: ReplyFromName | undefined;
+  /** Close the message with the inbox's signature. */
+  sign?: boolean | undefined;
+  /** Quote the answered message under a reply. */
+  quote?: boolean | undefined;
+  /** Send then instead of now; never from the shared domain. */
+  scheduledAt?: Date | undefined;
 }
 
 type InboxRow = typeof schema.inboxes.$inferSelect;
@@ -1121,6 +1139,7 @@ export interface PreparedSend {
   untrustedReplyTo: string[];
   forwardedSecret: boolean;
   hold: HoldSpec;
+  scheduledAt?: Date | undefined;
   now: Date;
 }
 
@@ -1200,6 +1219,9 @@ export async function dispatchSend(
   }
   if (p.inbox && sharedRecipientsExceeded(p.inbox, recipients)) {
     return { kind: "refused", error: { ...SHARED_REFUSALS.shared_recipients } };
+  }
+  if (p.scheduledAt && p.inbox?.domainId === null) {
+    return invalid("Mail from the shared domain can't be scheduled");
   }
   let accept: InboxAccept | undefined;
   if (p.inbox) {
@@ -1288,6 +1310,7 @@ export async function dispatchSend(
       headers: Object.keys(p.headers).length > 0 ? p.headers : undefined,
       attachments: p.attachments.length > 0 ? p.attachments : undefined,
       domainId: p.domainId,
+      scheduledAt: p.scheduledAt,
       inbox: accept,
     },
     {
@@ -1303,6 +1326,10 @@ export async function dispatchSend(
                 .from(schema.emails)
                 .where(eq(schema.emails.id, emailId));
               if (forwarded && p.inbox) {
+                await tx
+                  .update(schema.emails)
+                  .set({ forwardOf: forwarded })
+                  .where(eq(schema.emails.id, emailId));
                 await recordInboxActivity(tx, {
                   teamId: p.teamId,
                   inboxId: p.inbox.id,
@@ -1628,10 +1655,55 @@ interface ReplyContext {
   subjectBase: string | null;
   from: string;
   fromName: ReplyFromName | undefined;
+  /** The inbox's signature, when the send asked to be signed. */
+  signature: string | null;
+  scheduledAt: Date | undefined;
   domainId: string | null;
   /** Addresses reply_all never copies. */
   own: string[];
   now: Date;
+}
+
+/** The answered message as a reply quotes it: what its writer wrote, without the history under it. */
+interface Quoted {
+  from: string;
+  date: Date;
+  text: string;
+}
+
+/**
+ * What a reply may quote of `target`; null when there is nothing to quote, or
+ * the message is held, flagged, or carries a code or sign-in link, which a
+ * reply copied to others would pass on.
+ */
+async function quotedTarget(
+  db: Db,
+  deps: Pick<AcceptEmailDeps, "keyring">,
+  target: SendTarget,
+): Promise<Quoted | null> {
+  const date = target.row.createdAt;
+  if (target.direction === "outbound") {
+    const sent = await openSentContent(deps, target.row);
+    const text = splitTextQuotes(sent.text ?? (sent.html ? visibleText(sent.html) : "")).reply;
+    return text ? { from: target.row.from, date, text } : null;
+  }
+  const readable =
+    target.deliveredAt !== null &&
+    target.verdict !== "suspicious" &&
+    target.row.extractedKinds.length === 0;
+  if (!readable) return null;
+  const r = schema.receivedEmails;
+  const [sealed] = await db
+    .select({ id: r.id, teamId: r.teamId, extracted: r.extracted })
+    .from(r)
+    .where(eq(r.id, target.row.id));
+  try {
+    const text = sealed ? (await openReceivedExtracted(sealed, deps.keyring))?.text : null;
+    return text ? { from: target.row.from, date, text } : null;
+  } catch {
+    // Undecryptable: the reply goes out without a quote.
+    return null;
+  }
 }
 
 /** A reply to `target`; recipients and threading per Resend. */
@@ -1639,6 +1711,7 @@ function prepareReply(
   c: ReplyContext,
   billing: QuotaTeamRow,
   body: ReplyBody,
+  quoted: Quoted | null,
 ): PreparedSend | SendOutcome {
   if (!hasContent(body.html) && !hasContent(body.text)) {
     return invalid("Provide html or text with some content");
@@ -1670,6 +1743,8 @@ function prepareReply(
     bcc,
   });
   if (recipients.to.length === 0) return invalid("The answered email names no one to reply to");
+  const signed = signedBody({ html: body.html ?? null, text: body.text ?? null }, c.signature);
+  const content = quoted ? quotedBody(signed, quoted) : signed;
   return {
     teamId: c.teamId,
     billing,
@@ -1682,8 +1757,8 @@ function prepareReply(
     cc: recipients.cc,
     bcc: recipients.bcc,
     subject,
-    html: body.html ?? null,
-    text: body.text ?? null,
+    html: content.html,
+    text: content.text,
     attachments,
     headers: targetParentHeaders(target),
     approved: directlyApproved(c.actor),
@@ -1692,6 +1767,7 @@ function prepareReply(
     untrustedReplyTo: untrustedReplyTos(target, c.inbox),
     forwardedSecret: false,
     hold: { type: "reply", forward: false, targetId: target.row.id, fromName: c.fromName },
+    scheduledAt: c.scheduledAt,
     now: c.now,
   };
 }
@@ -1702,7 +1778,7 @@ async function prepareForward(
   deps: InboxSendDeps,
   c: ReplyContext,
   billing: QuotaTeamRow,
-  body: ForwardBody & { mode?: "inline" | "attachment" | undefined },
+  body: ForwardBody,
 ): Promise<PreparedSend | SendOutcome> {
   const to = mailboxes(body.to);
   const cc = mailboxes(body.cc);
@@ -1713,13 +1789,17 @@ async function prepareForward(
   const subjectIssue = subjectProblem(subject);
   if (subjectIssue) return invalid(subjectIssue);
   const { target } = c;
+  // A person reads held mail to decide on it; passing it on is for after the release.
+  if (target.direction === "inbound" && target.deliveredAt === null) {
+    return refused(403, "email_quarantined", "Release this email before you forward it");
+  }
   const original = await forwardOriginal(db, deps, {
     teamId: c.teamId,
     target,
     mode: body.mode ?? "inline",
   });
   if (isOutcome(original)) return original;
-  const note = { html: body.html ?? null, text: body.text ?? null };
+  const note = signedBody({ html: body.html ?? null, text: body.text ?? null }, c.signature);
   const content = original.attached
     ? { html: note.html, text: note.text ?? (note.html === null ? "" : null) }
     : forwardedMessage(note, {
@@ -1761,6 +1841,7 @@ async function prepareForward(
       fromName: c.fromName,
       ...(original.attached ? { forwardMode: "attachment" as const } : {}),
     },
+    scheduledAt: c.scheduledAt,
     now: c.now,
   };
 }
@@ -1782,7 +1863,7 @@ async function threadContext(
     inboxId: string;
     threadId: string;
     emailId: string;
-    fromName?: ReplyFromName | undefined;
+    personal: PersonalSend;
     now: Date;
   },
 ): Promise<ReplyContext | SendOutcome> {
@@ -1806,13 +1887,19 @@ async function threadContext(
     threadId: p.threadId,
     target,
     subjectBase: subject === "" ? null : subject,
-    from: await senderFrom(db, { inbox, actor: p.actor, mode: p.fromName }),
-    fromName: p.fromName,
+    from: await senderFrom(db, { inbox, actor: p.actor, mode: p.personal.fromName }),
+    ...personalOf(p.personal, inbox),
     domainId,
     own: [inbox.emailAddress, ...(inbox.receivingAddress ? [inbox.receivingAddress] : [])],
     now: p.now,
   };
 }
+
+const personalOf = (p: PersonalSend, inbox: Pick<InboxRow, "signature"> | null) => ({
+  fromName: p.fromName,
+  signature: p.sign ? (inbox?.signature ?? null) : null,
+  scheduledAt: p.scheduledAt,
+});
 
 export async function replyInThread(
   db: Db,
@@ -1826,8 +1913,7 @@ export async function replyInThread(
     emailId: string;
     body: ReplyBody;
     idempotencyKey?: string | null | undefined;
-    /** A person's pick for this send (core replyFromName); ignored where it cannot apply. */
-    fromName?: ReplyFromName | undefined;
+    personal?: PersonalSend | undefined;
   },
 ): Promise<SendOutcome> {
   const request = {
@@ -1840,9 +1926,11 @@ export async function replyInThread(
     deps,
     { teamId: p.teamId, key: p.idempotencyKey, request },
     async (complete) => {
-      const ctx = await threadContext(db, { ...p, now: new Date() });
+      const personal = p.personal ?? {};
+      const ctx = await threadContext(db, { ...p, personal, now: new Date() });
       if (isOutcome(ctx)) return ctx;
-      const prepared = prepareReply(ctx, p.billing, p.body);
+      const quoted = personal.quote ? await quotedTarget(db, deps, ctx.target) : null;
+      const prepared = prepareReply(ctx, p.billing, p.body, quoted);
       return isOutcome(prepared) ? prepared : dispatchSend(db, deps, prepared, { complete });
     },
   );
@@ -1860,8 +1948,7 @@ export async function forwardInThread(
     emailId: string;
     body: ForwardBody;
     idempotencyKey?: string | null | undefined;
-    /** A person's pick for this send (core replyFromName); ignored where it cannot apply. */
-    fromName?: ReplyFromName | undefined;
+    personal?: PersonalSend | undefined;
   },
 ): Promise<SendOutcome> {
   const request = {
@@ -1874,7 +1961,7 @@ export async function forwardInThread(
     deps,
     { teamId: p.teamId, key: p.idempotencyKey, request },
     async (complete) => {
-      const ctx = await threadContext(db, { ...p, now: new Date() });
+      const ctx = await threadContext(db, { ...p, personal: p.personal ?? {}, now: new Date() });
       if (isOutcome(ctx)) return ctx;
       const prepared = await prepareForward(db, deps, ctx, p.billing, p.body);
       return isOutcome(prepared) ? prepared : dispatchSend(db, deps, prepared, { complete });
@@ -1896,7 +1983,7 @@ async function receivedContext(
     receivedEmailId: string;
     from: string | undefined;
     inboxId: string | undefined;
-    fromName?: ReplyFromName | undefined;
+    personal: PersonalSend;
     now: Date;
   },
 ): Promise<ReplyContext | SendOutcome> {
@@ -1963,8 +2050,8 @@ async function receivedContext(
         verdict: membership.verdict,
       },
       subjectBase: row.subject === "" ? null : row.subject,
-      from: await senderFrom(db, { inbox, actor: p.actor, mode: p.fromName }),
-      fromName: p.fromName,
+      from: await senderFrom(db, { inbox, actor: p.actor, mode: p.personal.fromName }),
+      ...personalOf(p.personal, inbox),
       domainId,
       own: [inbox.emailAddress, ...(inbox.receivingAddress ? [inbox.receivingAddress] : [])],
       now: p.now,
@@ -1990,7 +2077,7 @@ async function receivedContext(
     },
     subjectBase: row.subject === "" ? null : row.subject,
     from,
-    fromName: undefined,
+    ...personalOf({ ...p.personal, fromName: undefined }, null),
     domainId: verdict.domainId,
     own: [from, ...row.receivedFor],
     now: p.now,
@@ -2007,8 +2094,7 @@ export async function replyToReceivedEmail(
     receivedEmailId: string;
     body: ReplyBody & { from?: string | undefined; inbox_id?: string | undefined };
     idempotencyKey?: string | null | undefined;
-    /** A person's pick for this send (core replyFromName); ignored where it cannot apply. */
-    fromName?: ReplyFromName | undefined;
+    personal?: PersonalSend | undefined;
   },
 ): Promise<SendOutcome> {
   const request = {
@@ -2021,15 +2107,17 @@ export async function replyToReceivedEmail(
     deps,
     { teamId: p.teamId, key: p.idempotencyKey, request },
     async (complete) => {
+      const personal = p.personal ?? {};
       const ctx = await receivedContext(db, {
         ...p,
         from: p.body.from,
         inboxId: p.body.inbox_id,
-        fromName: p.fromName,
+        personal,
         now: new Date(),
       });
       if (isOutcome(ctx)) return ctx;
-      const prepared = prepareReply(ctx, p.billing, p.body);
+      const quoted = personal.quote ? await quotedTarget(db, deps, ctx.target) : null;
+      const prepared = prepareReply(ctx, p.billing, p.body, quoted);
       return isOutcome(prepared) ? prepared : dispatchSend(db, deps, prepared, { complete });
     },
   );
@@ -2046,11 +2134,9 @@ export async function forwardReceivedEmail(
     body: ForwardBody & {
       from?: string | undefined;
       inbox_id?: string | undefined;
-      mode?: "inline" | "attachment" | undefined;
     };
     idempotencyKey?: string | null | undefined;
-    /** A person's pick for this send (core replyFromName); ignored where it cannot apply. */
-    fromName?: ReplyFromName | undefined;
+    personal?: PersonalSend | undefined;
   },
 ): Promise<SendOutcome> {
   const request = {
@@ -2067,7 +2153,7 @@ export async function forwardReceivedEmail(
         ...p,
         from: p.body.from,
         inboxId: p.body.inbox_id,
-        fromName: p.fromName,
+        personal: p.personal ?? {},
         now: new Date(),
       });
       if (isOutcome(ctx)) return ctx;
@@ -2096,7 +2182,7 @@ export async function sendNewFromInbox(
       attachments?: EmailAttachment[] | undefined;
     };
     requiresApproval?: boolean | undefined;
-    fromName?: ReplyFromName | undefined;
+    personal?: PersonalSend | undefined;
   },
 ): Promise<SendOutcome> {
   const now = new Date();
@@ -2118,20 +2204,22 @@ export async function sendNewFromInbox(
   if (filesIssue) return invalid(filesIssue);
   const domainId = await inboxSendDomain(db, p.teamId, inbox);
   if (isOutcome(domainId)) return domainId;
+  const { fromName, signature, scheduledAt } = personalOf(p.personal ?? {}, inbox);
+  const content = signedBody({ html: message.html ?? null, text: message.text ?? null }, signature);
   return dispatchSend(db, deps, {
     teamId: p.teamId,
     billing: p.billing,
     actor: p.actor,
     inbox,
     threadId: null,
-    from: await senderFrom(db, { inbox, actor: p.actor, mode: p.fromName }),
+    from: await senderFrom(db, { inbox, actor: p.actor, mode: fromName }),
     domainId,
     to,
     cc,
     bcc,
     subject: message.subject,
-    html: message.html ?? null,
-    text: message.text ?? null,
+    html: content.html,
+    text: content.text,
     attachments,
     headers: {},
     approved: directlyApproved(p.actor),
@@ -2139,7 +2227,8 @@ export async function sendNewFromInbox(
     replyTarget: null,
     untrustedReplyTo: [],
     forwardedSecret: false,
-    hold: { type: "standalone", forward: false, targetId: null, fromName: p.fromName },
+    hold: { type: "standalone", forward: false, targetId: null, fromName },
+    scheduledAt,
     now,
   });
 }
@@ -2283,6 +2372,6 @@ export async function receivedAnswerDomain(
     inboxId: string | undefined;
   },
 ): Promise<string | null | SendOutcome> {
-  const ctx = await receivedContext(db, { ...p, now: new Date() });
+  const ctx = await receivedContext(db, { ...p, personal: {}, now: new Date() });
   return isOutcome(ctx) ? ctx : ctx.domainId;
 }

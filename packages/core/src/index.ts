@@ -295,6 +295,7 @@ export {
   recordPhishingFingerprints,
   type TeamLinkResult,
 } from "./campaign-linkage.js";
+export { cancelScheduledEmail } from "./cancel-email.js";
 export { canonicalBodyHash, canonicalStringify } from "./canonical-json.js";
 export { forwardedClientIp } from "./client-ip.js";
 export {
