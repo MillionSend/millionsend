@@ -1394,6 +1394,71 @@ describe("suspend / reinstate and the team's SES tenant", () => {
     expect(ses.retried).toEqual([]);
   });
 
+  it("resumes a team SES stopped, and says where AWS itself still holds it", async () => {
+    const team = await createTeam(db, "ses-stopped");
+    const stopped = ["sa-east-1", "us-east-1"].map((region) => ({ teamId: team, region }));
+    await db.insert(schema.sesTenantPauses).values(stopped);
+    const set: unknown[] = [];
+    setConsoleTeamsDeps({
+      tenantClient: (region) => ({
+        async send(command) {
+          const name = command.constructor.name;
+          if (name === "GetTenantCommand") return { Tenant: { TenantArn: `arn:${region}` } };
+          if (name === "GetReputationEntityCommand") {
+            // AWS keeps us-east-1 disabled whatever the update sets.
+            const SendingStatusAggregate = region === "us-east-1" ? "DISABLED" : "REINSTATED";
+            return { ReputationEntity: { SendingStatusAggregate } };
+          }
+          set.push([region, (command as unknown as { input: Record<string, unknown> }).input]);
+          return {};
+        },
+      }),
+    });
+    const review = async () =>
+      (await operator().console.safety.review({ teamId: team })).team.sesPauses.map(
+        (p) => p.region,
+      );
+    expect(await review()).toEqual(["sa-east-1", "us-east-1"]);
+    await expect(
+      callerFor(MEMBER, team, "owner").console.teams.resumeSes({ id: team, reason: "mine" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      operator().console.teams.resumeSes({ id: team, reason: " " }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    expect(await operator().console.teams.resumeSes({ id: team, reason: "list cleaned" })).toEqual({
+      resumed: ["sa-east-1"],
+      held: ["us-east-1"],
+      failed: [],
+    });
+    expect(set).toHaveLength(2);
+    expect(set[0]).toMatchObject(["sa-east-1", { SendingStatus: "REINSTATED" }]);
+    expect(await review()).toEqual(["us-east-1"]);
+    expect((await auditRows("team.ses_tenant_resumed"))[0]).toMatchObject({
+      teamId: null,
+      target: `team:${team}`,
+      data: { regions: "sa-east-1", held: "us-east-1", reason: "list cleaned" },
+    });
+
+    // Lifted by the worker's recheck in the meantime: nothing to do, nothing to audit.
+    await db.delete(schema.sesTenantPauses).where(eq(schema.sesTenantPauses.teamId, team));
+    const before = (await auditRows("team.ses_tenant_update_failed")).length;
+    expect(await operator().console.teams.resumeSes({ id: team, reason: "late" })).toEqual({
+      resumed: [],
+      held: [],
+      failed: [],
+    });
+    expect(await auditRows("team.ses_tenant_update_failed")).toHaveLength(before);
+
+    await db
+      .update(schema.teams)
+      .set({ suspendedAt: new Date(), suspensionReason: "manual" })
+      .where(eq(schema.teams.id, team));
+    await expect(
+      operator().console.teams.resumeSes({ id: team, reason: "again" }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+
   it("a failing AWS call still suspends the team, is audited and handed to the worker's retry", async () => {
     vi.stubEnv("SES_TENANTS", "true");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

@@ -905,10 +905,15 @@ export {
   usableReserve,
 } from "./ses-capacity.js";
 export {
+  allSesTenantPauses,
   associateDomainTenant,
+  clearSesTenantPause,
   markDomainTenantAssociated,
+  markSesTenantPauseNotified,
+  recordSesTenantPause,
   recordTenantAudit,
   recordTenantStatus,
+  sesTenantPauses,
   syncTenantSendingStatus,
   type TenantSendingStatus,
   type TenantStatusOutcome,

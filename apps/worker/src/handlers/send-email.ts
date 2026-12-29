@@ -78,7 +78,7 @@ import {
 } from "../media/scan.js";
 import { noteForDigest } from "./monitor-digest.js";
 import { isSesQuotaRefusal, isSesThrottle, type SendQuotaControls } from "./ses-quota.js";
-import { clearSharedTenant, isTenantNotAssociated } from "./tenants.js";
+import { clearSharedTenant, isTenantNotAssociated, isTenantStopped } from "./tenants.js";
 
 /**
  * Sends one queued email through SES. The SES client is injected (tests use
@@ -144,6 +144,8 @@ export interface SendDeps {
    * region: the send rate is per SES region.
    */
   throttle?: ((region?: string) => Promise<void>) | undefined;
+  /** SES refused a send because it stopped the team's tenant (tenants.ts noteTenantStopped). */
+  tenantStopped?: ((teamId: string, region: string | undefined) => Promise<void>) | undefined;
   /** Re-enqueue a not-yet-due scheduled email at its due time. */
   reschedule?:
     | ((emailId: string, at: Date, priority: EmailSendPriority) => Promise<void>)
@@ -1160,7 +1162,8 @@ async function sendQueued(
     // bookkeeping failure then leaves the row claimed rather than risking a
     // duplicate delivery.)
     const name = (err as { name?: string }).name ?? "";
-    if (TERMINAL_SES_ERRORS.has(name)) {
+    const stopped = tenantName !== undefined && isTenantStopped(err);
+    if (TERMINAL_SES_ERRORS.has(name) && !stopped) {
       return fail(`ses_${name}`, true);
     }
     if (name === "AbortError") {
@@ -1171,6 +1174,13 @@ async function sendQueued(
       .update(schema.emails)
       .set({ sentAt: null })
       .where(and(eq(schema.emails.id, email.id), eq(schema.emails.latestStatus, "queued")));
+    // SES stopped the team, not this message: it waits for the drain, which
+    // lets it go once SES takes the team's mail again.
+    if (stopped) {
+      await parkQueued(db, email, "SES stopped the team's tenant");
+      await deps.tenantStopped?.(email.teamId, region);
+      return "parked";
+    }
     // The 24-hour quota is not a retry's problem: SES names it, or the same
     // throttling exception arrives and a fresh account read says the window
     // is full. Either way the email parks; a plain rate refusal keeps retrying.

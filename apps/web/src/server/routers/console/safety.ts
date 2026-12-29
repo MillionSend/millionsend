@@ -35,6 +35,7 @@ import {
   renderRevealedBody,
   renderRevealedMedia,
   resolveMonitorSettings,
+  sesTenantPauses,
   setWarmupTrust,
   TEAM_FLAG_REASONS,
   teamMonitorOverview,
@@ -749,6 +750,8 @@ export const consoleSafetyRouter = router({
         broadcastsPausedByOperatorAt: team.broadcastsPausedByOperatorAt,
         // The line enforced, not the column: a Free pool is judged at the default.
         bouncePauseRate: health.pauseBounceRate,
+        /** Regions where SES itself stopped the team, and since when. */
+        sesPauses: await sesTenantPauses(ctx.db, team.id),
         region: region.region,
         domains: region.domains,
         contacts,

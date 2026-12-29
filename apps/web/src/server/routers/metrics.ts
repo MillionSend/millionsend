@@ -7,8 +7,10 @@ import {
   fetchAccountScoreInput,
   fetchContentFactors,
   fetchDeliverabilityHealth,
+  isTeamSuspended,
   MIN_OUTCOME_SENDS,
   PAUSE_COMPLAINT_RATE,
+  sesTenantPauses,
   utcDay,
   WARN_BOUNCE_RATE,
   WARN_COMPLAINT_RATE,
@@ -199,6 +201,10 @@ export const metricsRouter = router({
     const health = await fetchDeliverabilityHealth(ctx.db, ctx.teamId);
     return {
       ...health,
+      /** SES itself stopped the team, whatever its rates say. A suspension has its own notice. */
+      sesStopped:
+        (await sesTenantPauses(ctx.db, ctx.teamId)).length > 0 &&
+        !(await isTeamSuspended(ctx.db, ctx.teamId)),
       thresholds: {
         warnBounce: WARN_BOUNCE_RATE,
         warnComplaint: WARN_COMPLAINT_RATE,

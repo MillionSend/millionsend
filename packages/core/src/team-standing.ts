@@ -5,6 +5,7 @@ import { recordAudit } from "./audit.js";
 import { recordContactActivity } from "./contact-activities.js";
 import { type DeliverabilityReason, fetchDeliverabilityHealth } from "./deliverability.js";
 import { OPERATOR_PARK_REASONS } from "./screening.js";
+import { sesTenantPauses } from "./ses-tenant.js";
 import { unsubscribeSuspendedMembers } from "./system-contacts.js";
 
 export type SuspensionReason = (typeof schema.suspensionReasonEnum.enumValues)[number];
@@ -272,17 +273,22 @@ export function suspendedSendRefusal(reason: SuspensionReason): {
 /** Why a team may not take new mail right now. */
 export type SendRefusal =
   | { reason: "team_suspended"; suspension: SuspensionReason }
-  | { reason: "sending_paused"; pause: DeliverabilityReason };
+  /** `pause`: the rate that crossed the pause line, or "ses" when SES itself stopped the team. */
+  | { reason: "sending_paused"; pause: DeliverabilityReason | "ses" };
 
 /**
  * The team-level admission every accept path applies (acceptEmail, and
  * broadcast initiation beside its broadcast-only holds): an operator
- * suspension, then the deliverability pause, a trailing rate at SES's own
- * review line ("warning" never blocks). Null when the team may send.
+ * suspension, then SES's own pause of the team, then the deliverability
+ * pause, a trailing rate at SES's own review line ("warning" never blocks).
+ * Null when the team may send.
  */
 export async function sendRefusal(db: Db, teamId: string): Promise<SendRefusal | null> {
   const suspended = (await fetchTeamStanding(db, teamId))?.suspended;
   if (suspended) return { reason: "team_suspended", suspension: suspended.reason };
+  if ((await sesTenantPauses(db, teamId)).length > 0) {
+    return { reason: "sending_paused", pause: "ses" };
+  }
   const health = await fetchDeliverabilityHealth(db, teamId);
   const pause = health.reasons.find((r) => r.tier === "paused");
   return pause ? { reason: "sending_paused", pause } : null;
@@ -298,6 +304,13 @@ export function sendRefusalError(refusal: SendRefusal): {
   message: string;
 } {
   if (refusal.reason === "team_suspended") return suspendedSendRefusal(refusal.suspension);
+  if (refusal.pause === "ses") {
+    return {
+      code: "sending_paused",
+      message:
+        "Sending is paused: Amazon SES has stopped this team's mail. Email already accepted waits and goes out once SES resumes it.",
+    };
+  }
   const { metric, rate, windowDays, limit } = refusal.pause;
   const [what, over] =
     metric === "bounce" ? ["hard bounce", "over"] : ["complaint", "on mail sent over"];
@@ -308,14 +321,16 @@ export function sendRefusalError(refusal: SendRefusal): {
 }
 
 /**
- * Whether the deliverability pause holds mail a team already has waiting,
- * at send time and in the drain: what was accepted before the team crossed
+ * Whether SES's own pause of the team, or the deliverability pause, holds
+ * mail the team already has waiting, at send time and in the drain: what was accepted before the team crossed
  * the line (a schedule can sit 30 days) must not reach SES while it is past
- * it. Account mail must go out whatever the rates: the instance's own
+ * it. SES refuses every send of a team it paused, so that hold has no
+ * exemption here. Account mail must go out whatever the rates: the instance's own
  * (system) team is exempt here, and callers pass any row carrying
  * SYSTEM_MAIL_TAG, whatever its team, without asking.
  */
 export async function deliverabilityHold(db: Db, teamId: string): Promise<boolean> {
+  if ((await sesTenantPauses(db, teamId)).length > 0) return true;
   const [team] = await db
     .select({ plan: schema.teams.plan })
     .from(schema.teams)
