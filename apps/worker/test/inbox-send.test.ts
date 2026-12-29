@@ -277,13 +277,13 @@ describe("shared-domain mail, the team's SES tenant and the operator's switch", 
     const [row] = await db.select().from(schema.emails).where(eq(schema.emails.id, paused));
     expect(row).toMatchObject({ latestStatus: "queued", sentAt: null });
 
-    // Disabled: SES rejects the message outright, and it is never resent without the tenant.
+    // Disabled: SES rejects the message outright; it waits, and is never resent without the tenant.
     attempts.length = 0;
     refusal.name = "MessageRejected";
     refusal.message =
       "Sending disabled for <arn:aws:ses:us-east-1:111122223333:tenant/t/tn-0>. For more information, please check the resource configuration and status.";
     const disabled = await queue();
-    expect(await sendEmail(db, deps, { emailId: disabled })).toBe("failed");
+    expect(await sendEmail(db, deps, { emailId: disabled })).toBe("parked");
     expect(attempts).toEqual([team.teamId]);
   });
 

@@ -44,6 +44,8 @@ export type SystemMailKind =
   | "region.teams_held"
   | "platform.free_fuse"
   | "platform.send_burst"
+  | "team.ses_paused"
+  | "team.ses_resumed"
   | "webhook.failing"
   | "webhook.auto_disabled"
   | "webhook.backlog"

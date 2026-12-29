@@ -68,6 +68,7 @@ export const SES_IAM_POLICY = {
         "ses:DeleteTenant",
         "ses:CreateTenantResourceAssociation",
         "ses:DeleteTenantResourceAssociation",
+        "ses:GetReputationEntity",
         "ses:UpdateReputationEntityCustomerManagedStatus",
       ],
       Resource: "*",
@@ -210,7 +211,7 @@ SES_CONFIGURATION_SET=
 # One SES tenant per team, so SES tracks bounce/complaint reputation per
 # customer instead of per account and can pause one sender without pausing
 # the rest; suspending a team disables its tenant. Defaults to IS_CLOUD; the
-# IAM policy needs the ses:*Tenant* actions and
+# IAM policy needs the ses:*Tenant* actions, ses:GetReputationEntity and
 # ses:UpdateReputationEntityCustomerManagedStatus.
 SES_TENANTS=
 

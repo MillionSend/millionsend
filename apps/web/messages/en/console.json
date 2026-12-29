@@ -478,6 +478,7 @@
       "suspended": "{team} suspended · {reason}",
       "reinstated": "{team} reinstated",
       "suspendedTenantFailed": "{team} suspended · SES did not disable its tenant in {regions}; retrying in the background",
+      "reinstatedSesStopped": "{team} reinstated, but SES itself still stops its mail in {regions}. Resume it at SES on its review page.",
       "reinstatedTenantFailed": "{team} reinstated · SES did not re-enable its tenant in {regions}; retrying in the background",
       "limits": "Limits saved for {team}",
       "plan": "{team} · {from} → {to}",
@@ -661,6 +662,7 @@
       "suspended": "Suspended or held for review. Reinstate or release the team instead.",
       "free": "Free teams of one person share one bounce record, so the pause lifts on its own within {window} days.",
       "not_paused": "The team isn't paused anymore.",
+      "ses": "SES itself stopped this team. Resume it at SES first.",
       "flagged": "Decide on the open flag first: clear it, or suspend the team.",
       "monitor": "The content monitor's risk is over its flag line. No lift until it drops back under."
     },
@@ -1057,6 +1059,19 @@
           "until": "Until {date}",
           "foreverSub": "Revoking is one click and goes on the record",
           "confirm": "Bypass"
+        }
+      },
+      "sesPause": {
+        "title": "Stopped by Amazon SES",
+        "since": "SES refuses this team's mail in {region} since {date}. Queued email waits and new sends are refused.",
+        "action": "Resume at SES",
+        "toast": "{team} · SES accepts its mail again",
+        "held": "AWS itself still holds the team in {regions}. Answer the AWS support case; sending resumes on its own once AWS lifts it.",
+        "failed": "SES didn't accept the change: {regions}.",
+        "dialog": {
+          "title": "Resume {team} at SES",
+          "lead": "SES stopped this team because of its hard bounces or complaints. Resuming tells SES to ignore those findings until they clear, so make sure the cause is dealt with: the team's rates still count toward the account every team shares. A pause of our own, such as the bounce one, still applies.",
+          "confirm": "Resume"
         }
       },
       "bouncePause": {

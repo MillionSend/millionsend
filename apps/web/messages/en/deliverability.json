@@ -13,6 +13,7 @@
   "sendGuard": {
     "bounce": "Broadcasts are paused: your hard-bounce rate is {rate} over the last {days} days, above the {limit} limit. Clear it before sending.",
     "complaint": "Broadcasts are paused: your complaint rate is {rate} on mail sent over the last {days} days, above the {limit} limit. Clear it before sending.",
+    "sesPaused": "Sending is paused: Amazon SES has stopped this team's mail. Email already accepted waits and goes out once SES resumes it.",
     "suspended": "This team is suspended by the instance operator. Sending is disabled until it is reinstated.",
     "pendingReview": "Sending is paused pending review. Broadcasts can't be sent until the review is complete.",
     "notDraft": "Only drafts can be changed.",

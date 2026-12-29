@@ -139,6 +139,8 @@ import {
 } from "./handlers/shared-subdomain.js";
 import {
   abandonTenantStatus,
+  noteTenantStopped,
+  recheckTenantPauses,
   retryTenantStatus,
   sharedTenantResolver,
   syncTenants,
@@ -315,6 +317,7 @@ const syncTenant = async (teamId: string): Promise<void> => {
 
 // Account mail rides the pipeline, so the mailer needs the queue it enqueues into.
 const mailer = createSystemMailer({ db, keyring, enqueueSend });
+const tenantPauseDeps = { clientForRegion, mailer, appBaseUrl: env.APP_BASE_URL };
 
 // The content monitor: off unless ABUSE_JUDGE names a provider. When on, a
 // new team's mail is judged before SES and an accepted send may be drawn and
@@ -590,6 +593,14 @@ await queue.scheduleCrons({
     if (linked > 0) console.log(`notifications.sweep: linkedTeamAlerts=${linked}`);
   },
   "platform.breaker": async () => {
+    // First and on its own: a failure here must not cost the breaker its run.
+    try {
+      if ((await recheckTenantPauses(db, tenantPauseDeps)) > 0) {
+        await queue.runCronNow("quota.drain");
+      }
+    } catch (err) {
+      console.error("ses tenant: the pause recheck failed; the next run tries again", err);
+    }
     // Runs without SES events too: SES's own complaint rate needs none.
     await runPlatformBreaker(db, {
       mailer,
@@ -840,6 +851,8 @@ const sendJob = async (payload: { emailId: string }) => {
       settings: monitorSettings,
       sharedTenant,
       throttle: (region) => sendControls.throttle(region),
+      tenantStopped: (id, region) =>
+        noteTenantStopped(db, tenantPauseDeps, { teamId: id, region: region ?? defaultRegion }),
       reschedule: (emailId, at, priority) => enqueueSend(emailId, at, priority),
       ...(env.IS_CLOUD ? { freeBurst: bookFreeBurst } : {}),
       sesQuota: sendControls,

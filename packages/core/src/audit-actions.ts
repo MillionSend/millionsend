@@ -46,6 +46,9 @@ export const AUDIT_ACTIONS = [
   "team.held_for_review",
   "team.ses_tenant_updated",
   "team.ses_tenant_update_failed",
+  // SES stopped the tenant itself, and it sends again: instance rows too.
+  "team.ses_tenant_paused",
+  "team.ses_tenant_resumed",
   // A suspension's cancel and refund in Stripe, an instance row like the tenant's.
   "team.fraud_refunded",
   "team.fraud_refund_failed",

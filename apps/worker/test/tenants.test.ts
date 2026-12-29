@@ -1,12 +1,21 @@
+import {
+  deliverabilityHold,
+  sendRefusal,
+  sendRefusalError,
+  syncTenantSendingStatus,
+} from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import type { SesIdentityClient, SesTenantClient } from "@millionsend/ses";
 import { createTeam, createTestDb } from "@millionsend/test-utils";
 import { eq, isNotNull } from "drizzle-orm";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   abandonTenantStatus,
   isTenantNotAssociated,
+  isTenantStopped,
+  noteTenantStopped,
+  recheckTenantPauses,
   retryTenantStatus,
   sharedTenantResolver,
   syncTenants,
@@ -409,4 +418,175 @@ it.each([
   ["BadRequestException", "Identity is not associated with the tenant", false],
 ])("isTenantNotAssociated(%s: %s) is %s", (name, message, expected) => {
   expect(isTenantNotAssociated(Object.assign(new Error(message), { name }))).toBe(expected);
+});
+
+it("tells a stopped tenant from every other refusal", () => {
+  const error = (name: string, message: string) => Object.assign(new Error(message), { name });
+  expect(isTenantStopped(error("MessageRejected", "Sending disabled for arn:aws:ses:x"))).toBe(
+    true,
+  );
+  expect(isTenantStopped(error("MessageRejected", "Email address is not verified"))).toBe(false);
+  expect(isTenantStopped(error("AccessDeniedException", "Sending disabled for arn"))).toBe(false);
+  expect(isTenantStopped(undefined)).toBe(false);
+});
+
+describe("a tenant SES stopped", () => {
+  const region = "sa-east-1";
+  let status: string | Error;
+  let mailFails: boolean;
+  let mails: { to: string; subject: string; text: string; kind: string }[];
+  let teamId: string;
+  const deps = () => ({
+    clientForRegion: (): SesTenantClient => ({
+      async send(command) {
+        if (status instanceof Error) throw status;
+        // As AWS documents it: only the entity's aggregate counts both statuses.
+        return command.constructor.name === "GetTenantCommand"
+          ? { Tenant: { TenantArn: "arn:tenant", SendingStatus: "ENABLED" } }
+          : { ReputationEntity: { SendingStatusAggregate: status } };
+      },
+    }),
+    mailer: {
+      send: async (to: string, m: { subject: string; text: string; kind: string }) => {
+        if (mailFails) throw new Error("smtp down");
+        mails.push({ to, subject: m.subject, text: m.text, kind: m.kind });
+      },
+    },
+    appBaseUrl: "https://app.example.test",
+  });
+  const audited = async () =>
+    (await db.select().from(schema.auditLog)).map((row) => [row.teamId, row.action, row.target]);
+
+  beforeEach(async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    status = "DISABLED";
+    mailFails = false;
+    mails = [];
+    await db.insert(schema.user).values({ id: "op", name: "Op", email: "op@example.com" });
+    teamId = await createTeam(db, "Acme");
+  });
+
+  it("is recorded and told to the operator once, holds and refuses the team's mail, and is lifted when SES lets go", async () => {
+    await noteTenantStopped(db, deps(), { teamId, region });
+    await noteTenantStopped(db, deps(), { teamId, region });
+    expect(mails).toHaveLength(1);
+    expect(mails[0]).toMatchObject({
+      to: "op@example.com",
+      kind: "team.ses_paused",
+      subject: "SES stopped a team's mail in sa-east-1: Acme",
+    });
+    expect(mails[0]?.text).toContain(`https://app.example.test/console/safety/${teamId}`);
+    const refusal = await sendRefusal(db, teamId);
+    expect(refusal).toEqual({ reason: "sending_paused", pause: "ses" });
+    expect(refusal && sendRefusalError(refusal)).toMatchObject({
+      code: "sending_paused",
+      message: expect.stringContaining("Amazon SES has stopped this team's mail"),
+    });
+    expect(await deliverabilityHold(db, teamId)).toBe(true);
+
+    expect(await recheckTenantPauses(db, deps())).toBe(0);
+    status = new Error("throttled");
+    expect(await recheckTenantPauses(db, deps())).toBe(0);
+    expect(await deliverabilityHold(db, teamId)).toBe(true);
+
+    status = "REINSTATED";
+    expect(await recheckTenantPauses(db, deps())).toBe(1);
+    expect(mails.map((m) => m.kind)).toEqual(["team.ses_paused", "team.ses_resumed"]);
+    expect(await sendRefusal(db, teamId)).toBeNull();
+    expect(await deliverabilityHold(db, teamId)).toBe(false);
+    // Instance rows: the team's own audit never lists them.
+    expect(await audited()).toEqual([
+      [null, "team.ses_tenant_paused", `team:${teamId}`],
+      [null, "team.ses_tenant_resumed", `team:${teamId}`],
+    ]);
+  });
+
+  it("is not blamed on SES when SES already sends for it again, or when we suspended the team", async () => {
+    status = "ENABLED";
+    await noteTenantStopped(db, deps(), { teamId, region });
+    status = "DISABLED";
+    await db
+      .update(schema.teams)
+      .set({ suspendedAt: new Date(), suspensionReason: "manual" })
+      .where(eq(schema.teams.id, teamId));
+    await noteTenantStopped(db, deps(), { teamId, region });
+    expect(mails).toEqual([]);
+    expect(await db.select().from(schema.sesTenantPauses)).toEqual([]);
+  });
+
+  it("mails the operator again on the next check while the first mail failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mailFails = true;
+    await noteTenantStopped(db, deps(), { teamId, region });
+    expect(await recheckTenantPauses(db, deps())).toBe(0);
+    mailFails = false;
+    await recheckTenantPauses(db, deps());
+    await recheckTenantPauses(db, deps());
+    expect(mails.map((m) => m.kind)).toEqual(["team.ses_paused"]);
+  });
+
+  it("falls back to the tenant's own status under an IAM policy without GetReputationEntity", async () => {
+    const old = (sendingStatus: string): SesTenantClient => ({
+      async send(command) {
+        if (command.constructor.name === "GetTenantCommand") {
+          return { Tenant: { TenantArn: "arn:tenant", SendingStatus: sendingStatus } };
+        }
+        throw Object.assign(new Error("denied"), { name: "AccessDeniedException" });
+      },
+    });
+    await noteTenantStopped(
+      db,
+      { ...deps(), clientForRegion: () => old("DISABLED") },
+      { teamId, region },
+    );
+    expect(await sendRefusal(db, teamId)).toMatchObject({ pause: "ses" });
+    expect(
+      await recheckTenantPauses(db, { ...deps(), clientForRegion: () => old("REINSTATED") }),
+    ).toBe(1);
+  });
+
+  it("is not lifted by reinstating a team we suspended meanwhile", async () => {
+    await insertDomain(teamId, "acme.dev");
+    await insertDomain(teamId, "acme.com", "us-east-1");
+    await noteTenantStopped(db, deps(), { teamId, region });
+    const set: string[] = [];
+    const setStatus = async (at: string, to: string) => void set.push(`${at} ${to}`);
+    await syncTenantSendingStatus(db, { teamId, setStatus });
+    expect(set).toEqual(["us-east-1 ENABLED"]);
+  });
+
+  it("does not keep the retry from lifting our own DISABLED, recorded while it was still outstanding", async () => {
+    await insertDomain(teamId, "acme.dev");
+    await db.insert(schema.auditLog).values({
+      teamId,
+      actorId: "user:op",
+      action: "team.reinstated",
+      target: `team:${teamId}`,
+      createdAt: new Date(Date.now() - 60_000),
+    });
+    // Reinstated, but the ENABLED call failed: SES still refuses, and it reads as SES's doing.
+    await noteTenantStopped(db, deps(), { teamId, region });
+    const set: string[] = [];
+    const setStatus = async (at: string, to: string) => void set.push(`${at} ${to}`);
+    await syncTenantSendingStatus(db, { teamId, setStatus });
+    expect(set).toEqual(["sa-east-1 ENABLED"]);
+  });
+
+  it("holds the instance's own team too: SES refuses its mail like any other", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("NOTIFICATIONS_EMAIL_FROM", "Ops <ops@acme.dev>");
+    const domainId = await insertDomain(teamId, "acme.dev");
+    await db
+      .update(schema.domains)
+      .set({ status: "verified", verifiedAt: new Date() })
+      .where(eq(schema.domains.id, domainId));
+    await db.update(schema.teams).set({ plan: "system" }).where(eq(schema.teams.id, teamId));
+    await noteTenantStopped(db, deps(), { teamId, region });
+    expect(await deliverabilityHold(db, teamId)).toBe(true);
+    // The mail about it waits with the rest, so the log has to say it.
+    expect(String(error.mock.calls[0]?.[0])).toContain(
+      "the team that sends this instance's own mail",
+    );
+    vi.unstubAllEnvs();
+  });
 });
