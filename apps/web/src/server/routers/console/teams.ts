@@ -44,7 +44,7 @@ import {
   createSesv2Client,
   type SesTenantClient,
   setTenantSendingStatus,
-  tenantSends,
+  tenantStop,
 } from "@millionsend/ses";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, ilike, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
@@ -188,7 +188,7 @@ function reasonText(
 /** SES and Stripe access for a suspension; tests swap them with setConsoleTeamsDeps. */
 export interface ConsoleTeamsDeps {
   tenantClient(region: string): SesTenantClient;
-  /** Hands a failed update to the worker's tenant.status job, which retries it with backoff. */
+  /** Hands an update that failed, or left a pause behind, to the worker's tenant.status job. */
   retryTenantStatus(teamId: string): Promise<void>;
   stripe(): BillingStripe;
 }
@@ -226,7 +226,12 @@ async function syncTenant(ctx: OperatorCtx, teamId: string): Promise<TenantStatu
       setTenantSendingStatus(deps.tenantClient(region), { tenantName: teamId, status }),
   });
   if (!outcome) return null;
-  if (outcome.failed.length > 0) await deps.retryTenantStatus(teamId);
+  // A pause not reported yet: a send refused before ENABLED landed, which the
+  // job forgets, or SES's own stop found just now, which it reports.
+  const unsettled =
+    outcome.status === "ENABLED" &&
+    (await sesTenantPauses(ctx.db, teamId)).some((p) => p.stoppedBy !== "ses");
+  if (outcome.failed.length > 0 || unsettled) await deps.retryTenantStatus(teamId);
   await recordTenantStatus(ctx.db, { teamId, actor: { userId: ctx.operator.id }, outcome });
   return outcome;
 }
@@ -745,6 +750,10 @@ export const consoleTeamsRouter = router({
     .input(z.object({ id: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const team = await loadTeam(ctx.db, input.id);
+      // Read while the team is suspended: a send refused from here on may meet our own hold.
+      const stoppedBefore = (await sesTenantPauses(ctx.db, team.id)).filter(
+        (p) => p.stoppedBy !== "ours",
+      );
       await ctx.db
         .update(t)
         .set({ suspendedAt: null, suspensionReason: null, suspensionNote: null })
@@ -777,11 +786,6 @@ export const consoleTeamsRouter = router({
         target: { type: "team", id: team.id },
         metadata: { name: team.name, reason: team.suspensionReason },
       });
-      // The mail says sends go out again, which waits on SES where it stopped the team itself.
-      const sesStopped = (await sesTenantPauses(ctx.db, team.id)).map((p) => p.region);
-      if (team.suspendedAt && !isSilentlySuspended(team) && sesStopped.length === 0) {
-        await mailTeamOwners(ctx.db, team, "team.reinstated", "/emails", () => ({}));
-      }
       if (team.suspensionReason === "review") {
         // Releasing a hold clears the monitor flag it kept open, in the
         // operator's name, which the safety cron does not reopen while the
@@ -814,6 +818,17 @@ export const consoleTeamsRouter = router({
       }
       // Before the drain: SES refuses a disabled tenant's sends.
       const tenant = await syncTenant(ctx, team.id);
+      // The sync finds a stop SES made while the team was suspended.
+      const sesStopped = [
+        ...new Set([...stoppedBefore.map((p) => p.region), ...(tenant?.held ?? [])]),
+      ].sort();
+      if (team.suspendedAt && !isSilentlySuspended(team)) {
+        const kind = "team.reinstated";
+        const key = sesStopped.length > 0 ? "ses.stopped" : "resumed";
+        await mailTeamOwners(ctx.db, team, kind, "/emails", (locale) => ({
+          sending: accountMailPhrase({ locale, kind, key }),
+        }));
+      }
       await kickQuotaDrain();
       return { tenant, sesStopped };
     }),
@@ -845,7 +860,7 @@ export const consoleTeamsRouter = router({
         try {
           await setTenantSendingStatus(client, { tenantName: team.id, status: "REINSTATED" });
           // Unreadable counts as resumed: SES took the change, and a refusal would record it again.
-          if (await tenantSends(client, { tenantName: team.id }).catch(() => true)) {
+          if (!(await tenantStop(client, { tenantName: team.id }).catch(() => null))) {
             await clearSesTenantPause(ctx.db, { teamId: team.id, region });
             resumed.push(region);
           } else held.push(region);

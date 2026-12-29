@@ -6,7 +6,7 @@ import {
   buildUnsubscribeUrl,
   bumpFreePoolUsage,
   bumpHourlyUsage,
-  CREDENTIAL_MAIL_KINDS,
+  CREDENTIAL_MAIL_TTL_MS,
   complaintReportingRecipients,
   countDistinctRecipients,
   decryptEmailBody,
@@ -711,6 +711,13 @@ async function sendQueued(
       ? "failed"
       : "skipped";
 
+  // Account mail that waited out a hold: past its lifetime, the link or code
+  // in it is dead, and everyone who asked while mail was held would get one.
+  const credentialTtl = CREDENTIAL_MAIL_TTL_MS.get(email.tags?.[SYSTEM_MAIL_TAG] ?? "");
+  if (credentialTtl !== undefined && Date.now() - email.createdAt.getTime() > credentialTtl) {
+    return fail("credential_expired");
+  }
+
   let eligibility = await checkSendEligibility(db, email);
   if (!eligibility.eligible) return refuse(db, deps, email, eligibility.reason);
   if (eligibility.strip) await stripRecipients(db, email, eligibility.strip);
@@ -1123,7 +1130,7 @@ async function sendQueued(
   // carry only dashboard links and keep their body for the normal retention
   // window.
   const purgeCredential = async () => {
-    if (!systemMail || !CREDENTIAL_MAIL_KINDS.has(email.tags?.[SYSTEM_MAIL_TAG] ?? "")) return;
+    if (credentialTtl === undefined) return;
     await db
       .update(schema.emails)
       .set(purgedEmailBodyColumns(new Date()))

@@ -496,7 +496,8 @@ it("defers a forward_to pass it runs again, under the same key", async () => {
   await queue.enqueueInboxForward({ receivedEmailId: "r1", inboxId: "i1" }, at);
   expect(sent.map((s) => s.name)).toEqual(["inbox.forward", "inbox.forward"]);
   expect(sent[0]?.opts).not.toHaveProperty("startAfter");
-  expect(sent[1]?.opts).toMatchObject({ singletonKey: "r1:i1", startAfter: at });
+  expect(sent[0]?.opts).toMatchObject({ priority: 1 });
+  expect(sent[1]?.opts).toMatchObject({ singletonKey: "r1:i1", startAfter: at, priority: 0 });
 });
 
 it("settles each team's shared subdomain under the team's key, later when asked, with no dead letter", async () => {

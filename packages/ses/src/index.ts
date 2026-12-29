@@ -130,5 +130,6 @@ export {
   type SesTenantClient,
   setTenantSendingStatus,
   type TenantCommand,
-  tenantSends,
+  type TenantStop,
+  tenantStop,
 } from "./tenants.js";

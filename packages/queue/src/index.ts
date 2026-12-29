@@ -480,12 +480,15 @@ export class Queue {
 
   /**
    * A delivered message's pass to its inbox's forward_to owners; `startAfter`
-   * runs it again later. The running job may enqueue its own successor: the
-   * short policy only collapses a key while a job is still created.
+   * runs it again later, behind the first passes, so one paused team's held
+   * copies never delay another team's mail. The running job may enqueue its
+   * own successor: the short policy only collapses a key while a job is still
+   * created.
    */
   async enqueueInboxForward(p: JobPayloads["inbox.forward"], startAfter?: Date): Promise<void> {
     await this.send("inbox.forward", p, {
       dedupeKey: `${p.receivedEmailId}:${p.inboxId}`,
+      priority: startAfter ? 0 : 1,
       startAfter,
     });
   }

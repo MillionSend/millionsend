@@ -6,11 +6,11 @@ import {
   findInstanceOperator,
   findSenderDomainOwner,
   isTeamSuspended,
-  markSesTenantPauseNotified,
   recordSesTenantPause,
   recordTenantAudit,
   recordTenantStatus,
   syncTenantSendingStatus,
+  updateSesTenantPause,
 } from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
@@ -19,7 +19,7 @@ import {
   type SesIdentityClient,
   type SesTenantClient,
   setTenantSendingStatus,
-  tenantSends,
+  tenantStop,
 } from "@millionsend/ses";
 import { asc, eq, isNull, or, sql } from "drizzle-orm";
 import { sesTenantPausedMail, sesTenantResumedMail } from "../notifications/templates.js";
@@ -222,11 +222,35 @@ async function mailOperator(
   }
 }
 
+/** Mails the operator that SES stopped the team; a mail that failed goes again at the next recheck. */
+async function tellPaused(db: Db, deps: TenantPauseDeps, pause: TenantPause): Promise<void> {
+  if (await mailOperator(db, deps, pause, true)) {
+    await updateSesTenantPause(db, pause, { notifiedAt: new Date() });
+  }
+}
+
+/** The pause is SES's doing: on record as such, audited, and the operator told. */
+async function reportPause(db: Db, deps: TenantPauseDeps, pause: TenantPause): Promise<void> {
+  await updateSesTenantPause(db, pause, { stoppedBy: "ses" });
+  await auditPause(db, pause, true);
+  await tellPaused(db, deps, pause);
+}
+
+/**
+ * How long our own hold may outlive a reinstatement, or a status stay
+ * unreadable, before it is reported as SES's: the tenant.status retry
+ * usually lifts the one within seconds.
+ */
+const QUIET_PAUSE_MS = 15 * 60_000;
+
 /**
  * SES just refused a send for the team's tenant. The first refusal records
  * the pause, which holds the team's queue and refuses new mail, and tells the
  * operator. SES is asked first: right after a reinstatement it still refuses
- * for a moment, and a team we suspended ourselves is not SES's doing.
+ * for a moment, and a team we suspended ourselves is not SES's doing. Our own
+ * hold, whose ENABLED is still on its way, and a status SES would not give
+ * hold the mail without a word: tenant.status lifts the one, and the recheck
+ * asks again about the other.
  */
 export async function noteTenantStopped(
   db: Db,
@@ -234,40 +258,59 @@ export async function noteTenantStopped(
   pause: TenantPause,
 ): Promise<void> {
   if (!(await recordSesTenantPause(db, pause))) return;
-  const sends = await tenantSends(deps.clientForRegion(pause.region), {
+  const stop = await tenantStop(deps.clientForRegion(pause.region), {
     tenantName: pause.teamId,
-  }).catch(() => false);
-  if (sends || (await isTeamSuspended(db, pause.teamId))) {
+  }).catch(() => "unreadable" as const);
+  if (!stop || (await isTeamSuspended(db, pause.teamId))) {
     await clearSesTenantPause(db, pause);
-    return;
+  } else if (stop === "ses") {
+    await reportPause(db, deps, pause);
+  } else if (stop === "ours") {
+    await updateSesTenantPause(db, pause, { stoppedBy: "ours" });
   }
-  await auditPause(db, pause, true);
-  if (await mailOperator(db, deps, pause, true)) await markSesTenantPauseNotified(db, pause);
 }
 
 /**
- * Asks SES about every tenant it stopped and forgets the pauses it lifted,
- * whoever lifted them; one still standing whose operator mail never went out
- * is mailed again. A failed read leaves the pause as it is. Returns how many
- * were lifted, for the caller to drain their queues.
+ * Asks SES about every stopped tenant, or one team's, and forgets the pauses
+ * it lifted, whoever lifted them; one still standing that the operator was
+ * never told of is reported, unless it is ours to lift or too fresh to tell.
+ * A failed read leaves the pause as it is. Returns how many were lifted, for
+ * the caller to drain their queues.
  */
-export async function recheckTenantPauses(db: Db, deps: TenantPauseDeps): Promise<number> {
+export async function recheckTenantPauses(
+  db: Db,
+  deps: TenantPauseDeps,
+  teamId?: string,
+): Promise<number> {
   let lifted = 0;
-  for (const { notifiedAt, ...pause } of await allSesTenantPauses(db)) {
-    const sends = await tenantSends(deps.clientForRegion(pause.region), {
+  for (const { stoppedBy, notifiedAt, pausedAt, ...pause } of await allSesTenantPauses(
+    db,
+    teamId,
+  )) {
+    const stop = await tenantStop(deps.clientForRegion(pause.region), {
       tenantName: pause.teamId,
     }).catch((err: unknown) => {
       console.warn(`ses tenant: status unreadable for team ${pause.teamId}`, err);
-      return false;
+      return "unreadable" as const;
     });
-    if (!sends) {
-      if (!notifiedAt && (await mailOperator(db, deps, pause, true))) {
-        await markSesTenantPauseNotified(db, pause);
+    // A row from before stopped_by existed says it by the mail alone.
+    const reported = stoppedBy === "ses" || notifiedAt !== null;
+    if (stop) {
+      if (reported) {
+        if (!notifiedAt) await tellPaused(db, deps, pause);
+        continue;
       }
+      const quiet =
+        stop !== "ses" &&
+        (Date.now() - pausedAt.getTime() < QUIET_PAUSE_MS ||
+          (await isTeamSuspended(db, pause.teamId)));
+      if (!quiet) await reportPause(db, deps, pause);
       continue;
     }
     if (!(await clearSesTenantPause(db, pause))) continue;
     lifted += 1;
+    // Never reported, so there is nothing to call off.
+    if (!reported) continue;
     await auditPause(db, pause, false);
     await mailOperator(db, deps, pause, false);
   }

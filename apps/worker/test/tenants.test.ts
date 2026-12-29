@@ -250,6 +250,7 @@ function statusSes(failing: string[] = []) {
       if (command.constructor.name === "GetTenantCommand") {
         return { Tenant: { TenantArn: `arn:aws:ses:${region}:123456789012:tenant/t/tn-1` } };
       }
+      if (command.constructor.name === "GetReputationEntityCommand") return {};
       const input = (command as unknown as { input: { SendingStatus: string } }).input;
       updates.push({ region, status: input.SendingStatus });
       return {};
@@ -433,6 +434,7 @@ it("tells a stopped tenant from every other refusal", () => {
 describe("a tenant SES stopped", () => {
   const region = "sa-east-1";
   let status: string | Error;
+  let cause: string | undefined;
   let mailFails: boolean;
   let mails: { to: string; subject: string; text: string; kind: string }[];
   let teamId: string;
@@ -443,7 +445,12 @@ describe("a tenant SES stopped", () => {
         // As AWS documents it: only the entity's aggregate counts both statuses.
         return command.constructor.name === "GetTenantCommand"
           ? { Tenant: { TenantArn: "arn:tenant", SendingStatus: "ENABLED" } }
-          : { ReputationEntity: { SendingStatusAggregate: status } };
+          : {
+              ReputationEntity: {
+                SendingStatusAggregate: status,
+                CustomerManagedStatus: { Status: status, Cause: cause },
+              },
+            };
       },
     }),
     mailer: {
@@ -460,6 +467,7 @@ describe("a tenant SES stopped", () => {
   beforeEach(async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     status = "DISABLED";
+    cause = undefined;
     mailFails = false;
     mails = [];
     await db.insert(schema.user).values({ id: "op", name: "Op", email: "op@example.com" });
@@ -523,6 +531,53 @@ describe("a tenant SES stopped", () => {
     await recheckTenantPauses(db, deps());
     await recheckTenantPauses(db, deps());
     expect(mails.map((m) => m.kind)).toEqual(["team.ses_paused"]);
+    // On record from the first refusal, whatever became of the mail.
+    expect(await audited()).toEqual([[null, "team.ses_tenant_paused", `team:${teamId}`]]);
+  });
+
+  it("does not report again a pause told before the column that says whose it is", async () => {
+    await db.insert(schema.sesTenantPauses).values({ teamId, region, notifiedAt: new Date() });
+    await recheckTenantPauses(db, deps());
+    expect(mails).toEqual([]);
+    status = "ENABLED";
+    expect(await recheckTenantPauses(db, deps())).toBe(1);
+    expect(mails.map((m) => m.kind)).toEqual(["team.ses_resumed"]);
+  });
+
+  it("remembers a stop SES made on a team we then suspended, and says so after the reinstatement", async () => {
+    await insertDomain(teamId, "acme.dev");
+    const byPolicy = async () => true;
+    await db
+      .update(schema.teams)
+      .set({ suspendedAt: new Date(), suspensionReason: "manual" })
+      .where(eq(schema.teams.id, teamId));
+    await syncTenantSendingStatus(db, { teamId, setStatus: byPolicy });
+    // Our DISABLED wrote over the policy's cause: SES now reads as if the hold were ours.
+    cause = "Status manually updated.";
+    await recheckTenantPauses(db, deps());
+    expect(mails).toEqual([]);
+
+    await db.update(schema.teams).set({ suspendedAt: null, suspensionReason: null });
+    const set: string[] = [];
+    const setStatus = async (at: string, to: string) => set.push(`${at} ${to}`) < 1;
+    expect(await syncTenantSendingStatus(db, { teamId, setStatus })).toBeNull();
+    expect(set).toEqual([]);
+    await db.update(schema.sesTenantPauses).set({ pausedAt: new Date(Date.now() - 16 * 60_000) });
+    await recheckTenantPauses(db, deps());
+    expect(mails.map((m) => m.kind)).toEqual(["team.ses_paused"]);
+  });
+
+  it("does not call a region SES's policy holds re-enabled", async () => {
+    await insertDomain(teamId, "acme.dev");
+    await insertDomain(teamId, "acme.com", "us-east-1");
+    const setStatus = async (at: string) => at === "us-east-1";
+    expect(await syncTenantSendingStatus(db, { teamId, setStatus })).toEqual({
+      status: "ENABLED",
+      updated: ["sa-east-1"],
+      held: ["us-east-1"],
+      failed: [],
+    });
+    expect(await db.select().from(schema.sesTenantPauses)).toMatchObject([{ region: "us-east-1" }]);
   });
 
   it("falls back to the tenant's own status under an IAM policy without GetReputationEntity", async () => {
@@ -550,7 +605,7 @@ describe("a tenant SES stopped", () => {
     await insertDomain(teamId, "acme.com", "us-east-1");
     await noteTenantStopped(db, deps(), { teamId, region });
     const set: string[] = [];
-    const setStatus = async (at: string, to: string) => void set.push(`${at} ${to}`);
+    const setStatus = async (at: string, to: string) => set.push(`${at} ${to}`) < 1;
     await syncTenantSendingStatus(db, { teamId, setStatus });
     expect(set).toEqual(["us-east-1 ENABLED"]);
   });
@@ -567,9 +622,65 @@ describe("a tenant SES stopped", () => {
     // Reinstated, but the ENABLED call failed: SES still refuses, and it reads as SES's doing.
     await noteTenantStopped(db, deps(), { teamId, region });
     const set: string[] = [];
-    const setStatus = async (at: string, to: string) => void set.push(`${at} ${to}`);
+    const setStatus = async (at: string, to: string) => set.push(`${at} ${to}`) < 1;
     await syncTenantSendingStatus(db, { teamId, setStatus });
     expect(set).toEqual(["sa-east-1 ENABLED"]);
+  });
+
+  it("holds our own DISABLED without a word until ENABLED lands, and speaks up when it does not", async () => {
+    await insertDomain(teamId, "acme.dev");
+    cause = "Status manually updated.";
+    await noteTenantStopped(db, deps(), { teamId, region });
+    expect(await deliverabilityHold(db, teamId)).toBe(true);
+    expect(await recheckTenantPauses(db, deps(), teamId)).toBe(0);
+    expect([mails, await audited()]).toEqual([[], []]);
+
+    // Suspended and reinstated again meanwhile: the hold is still ours to lift.
+    await db.insert(schema.auditLog).values({
+      teamId,
+      actorId: "user:op",
+      action: "team.reinstated",
+      target: `team:${teamId}`,
+      createdAt: new Date(Date.now() + 1000),
+    });
+    const set: string[] = [];
+    const setStatus = async (at: string, to: string) => set.push(`${at} ${to}`) < 1;
+    await syncTenantSendingStatus(db, { teamId, setStatus });
+    expect(set).toEqual(["sa-east-1 ENABLED"]);
+    const rows = await audited();
+
+    status = "ENABLED";
+    const other = await createTeam(db, "Other");
+    expect(await recheckTenantPauses(db, deps(), other)).toBe(0);
+    expect(await recheckTenantPauses(db, deps(), teamId)).toBe(1);
+    expect(await deliverabilityHold(db, teamId)).toBe(false);
+    expect([mails, await audited()]).toEqual([[], rows]);
+
+    // The retries ran out: a quarter of an hour on, the operator hears of it.
+    status = "DISABLED";
+    await noteTenantStopped(db, deps(), { teamId, region });
+    await db.update(schema.sesTenantPauses).set({ pausedAt: new Date(Date.now() - 16 * 60_000) });
+    await db
+      .update(schema.teams)
+      .set({ suspendedAt: new Date(), suspensionReason: "manual" })
+      .where(eq(schema.teams.id, teamId));
+    await recheckTenantPauses(db, deps());
+    expect(mails).toEqual([]);
+    await db.update(schema.teams).set({ suspendedAt: null, suspensionReason: null });
+    await recheckTenantPauses(db, deps());
+    expect(mails.map((m) => m.kind)).toEqual(["team.ses_paused"]);
+  });
+
+  it("waits for the recheck when SES would not say who stopped the team", async () => {
+    status = Object.assign(new Error("throttled"), { name: "TooManyRequestsException" });
+    await noteTenantStopped(db, deps(), { teamId, region });
+    expect(await deliverabilityHold(db, teamId)).toBe(true);
+    // The check right after ENABLED lands may meet the same throttle.
+    await recheckTenantPauses(db, deps(), teamId);
+    expect(mails).toEqual([]);
+    status = "DISABLED";
+    await recheckTenantPauses(db, deps());
+    expect(mails.map((m) => m.kind)).toEqual(["team.ses_paused"]);
   });
 
   it("holds the instance's own team too: SES refuses its mail like any other", async () => {

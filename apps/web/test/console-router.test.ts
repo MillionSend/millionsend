@@ -1378,6 +1378,7 @@ describe("suspend / reinstate and the team's SES tenant", () => {
     expect(suspended.tenant).toEqual({
       status: "DISABLED",
       updated: ["sa-east-1", "us-east-1"],
+      held: [],
       failed: [],
     });
     expect((await auditRows("team.ses_tenant_updated"))[0]).toMatchObject({
@@ -1392,6 +1393,48 @@ describe("suspend / reinstate and the team's SES tenant", () => {
     expect(ses.updates()).toEqual([status("sa-east-1", "ENABLED"), status("us-east-1", "ENABLED")]);
     expect(reinstated.tenant?.status).toBe("ENABLED");
     expect(ses.retried).toEqual([]);
+  });
+
+  it("reinstating tells the owners whether SES still stops the team, and hands a pause of our own to the retry", async () => {
+    vi.stubEnv("SES_TENANTS", "true");
+    vi.stubEnv("NOTIFICATIONS_EMAIL_FROM", "Ops <ops@example.com>");
+    const ses = fakeTenants();
+    const pause = { teamId: tenantTeam, region: "sa-east-1" };
+    await db
+      .insert(schema.teamMembers)
+      .values({ teamId: tenantTeam, userId: MEMBER, role: "owner" })
+      .onConflictDoNothing();
+    const reinstate = async () => {
+      await db
+        .update(schema.teams)
+        .set({ suspendedAt: new Date(), suspensionReason: "manual" })
+        .where(eq(schema.teams.id, tenantTeam));
+      ses.calls.length = 0;
+      ses.retried.length = 0;
+      h.sent.length = 0;
+      const { sesStopped } = await operator().console.teams.reinstate({ id: tenantTeam });
+      expect(h.sent.every((m) => m.subject === "Your team is reinstated")).toBe(true);
+      return { sesStopped, text: h.sent[0]?.text, regions: ses.updates().length };
+    };
+
+    // SES's own pause: ENABLED leaves that region alone.
+    await db.insert(schema.sesTenantPauses).values({ ...pause, stoppedBy: "ses" });
+    expect(await reinstate()).toEqual({
+      sesStopped: ["sa-east-1"],
+      text: expect.stringContaining("Amazon SES, which delivers its mail, still has it stopped"),
+      regions: 1,
+    });
+    expect(ses.retried).toEqual([]);
+
+    // A send refused while our own hold still stood.
+    await db.update(schema.sesTenantPauses).set({ stoppedBy: "ours" });
+    expect(await reinstate()).toEqual({
+      sesStopped: [],
+      text: expect.stringContaining("Sends go out again"),
+      regions: 2,
+    });
+    expect(ses.retried).toEqual([tenantTeam]);
+    await db.delete(schema.sesTenantPauses).where(eq(schema.sesTenantPauses.teamId, tenantTeam));
   });
 
   it("resumes a team SES stopped, and says where AWS itself still holds it", async () => {
@@ -1473,6 +1516,7 @@ describe("suspend / reinstate and the team's SES tenant", () => {
     expect(tenant).toEqual({
       status: "DISABLED",
       updated: ["sa-east-1"],
+      held: [],
       failed: [{ region: "us-east-1", error: "AccessDeniedException" }],
     });
     expect(ses.retried).toEqual([tenantTeam]);

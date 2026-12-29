@@ -14,9 +14,11 @@ import {
   fillMailTemplate as fill,
   formatMailDate,
   type MailLocale,
+  RESET_TOKEN_TTL_MINUTES,
   type SystemMailMessage,
   type SystemMailOptions,
   sendSystemMail,
+  VERIFY_TOKEN_TTL_MINUTES,
 } from "@millionsend/core";
 import { type Db, getDb, schema } from "@millionsend/db";
 import { createSesSendClient, sendSimpleEmail } from "@millionsend/ses";
@@ -37,8 +39,7 @@ import { getKeyring } from "./keyring";
 import { accountMailLocale } from "./locale";
 import { enqueueEmailSend } from "./queue";
 
-export const RESET_TOKEN_TTL_MINUTES = 30;
-export const VERIFY_TOKEN_TTL_MINUTES = 60;
+export { RESET_TOKEN_TTL_MINUTES, VERIFY_TOKEN_TTL_MINUTES };
 
 /** Repeat reset requests for the same account inside this window send nothing. */
 export const RESET_EMAIL_THROTTLE_MS = 2 * 60 * 1000;

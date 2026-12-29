@@ -40,7 +40,7 @@ import { undeliverableRecipientMessage } from "../recipient-domains.js";
 import { screeningTier } from "../screening.js";
 import { formatMailbox, parseMailbox, parseSingleSender } from "../sender-address.js";
 import { QUOTA_COLUMNS } from "../team-plan.js";
-import { sendRefusalError } from "../team-standing.js";
+import { sendRefusal, sendRefusalError } from "../team-standing.js";
 import { secondsUntil, utcDay } from "../utc-day.js";
 import { enqueueTeamWebhookEvents, type WebhookEnqueue } from "../webhooks.js";
 import { type InboxActor, isAgentActor, recordInboxActivity } from "./activity.js";
@@ -2235,7 +2235,7 @@ export async function sendNewFromInbox(
   });
 }
 
-/** A forward_to copy the shared domain holds back for now: the job runs again at `until`. */
+/** A forward_to copy held back for now: the job runs again at `until`. */
 export type ForwardWait = { kind: "wait"; until: Date };
 
 /**
@@ -2244,8 +2244,9 @@ export type ForwardWait = { kind: "wait"; until: Date };
  * there is nothing to forward: not delivered, no live target, malware, the
  * content purged, or a message that is already one of our forwards, which
  * stops two inboxes forwarding to each other after one hop. A copy held
- * back for now (the shared domain paused, or the team past today's cap or
- * with a full backlog of waiting mail) waits until FORWARD_WAIT_MAX after
+ * back for now (the shared domain or the team's sending paused, or the team
+ * past today's cap or with a full backlog of waiting mail) waits until
+ * FORWARD_WAIT_MAX after
  * delivery; past that, the refusal is final.
  */
 export async function forwardToForwardTargets(
@@ -2284,8 +2285,11 @@ export async function forwardToForwardTargets(
   // Read ahead of the content, so a held copy costs no decrypt and leaves no
   // refusal row each time it looks; past the deadline the send below refuses it.
   // ponytail: each held copy polls every SHARED_PAUSED_RETRY_MS until the
-  // deadline; re-arm held copies when the switch turns on if long pauses make that count.
-  if (shared && !(await instanceSettings(db, deps)).sharedInboxSend) {
+  // deadline; re-arm held copies when the hold ends if long pauses make that count.
+  if (
+    (shared && !(await instanceSettings(db, deps)).sharedInboxSend) ||
+    (await sendRefusal(db, teamId))?.reason === "sending_paused"
+  ) {
     const wait = waitFor(SHARED_PAUSED_RETRY_MS);
     if (wait) return wait;
   }

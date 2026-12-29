@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   CONSOLE_CODE_MINUTES,
-  CREDENTIAL_MAIL_KINDS,
+  CREDENTIAL_MAIL_TTL_MS,
   EnvKeyring,
   encryptEmailBody,
   noteConsoleCodeUndelivered,
@@ -519,7 +519,7 @@ describe("the emailed code in front of a start", () => {
     // The operator's own account mail names no team, so no suspension mutes it.
     expect(mail.aboutTeamId).toBeUndefined();
     // The worker drops the body once SES holds it, as for a reset link.
-    expect(CREDENTIAL_MAIL_KINDS.has(mail.kind)).toBe(true);
+    expect(CREDENTIAL_MAIL_TTL_MS.has(mail.kind)).toBe(true);
     expect(mail.html).toContain(code);
     expect(mail.text).toContain(`It works once, for ${CONSOLE_CODE_MINUTES} minutes.`);
     expect(mail.text).toContain("Didn't ask for it?");

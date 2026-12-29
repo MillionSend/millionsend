@@ -596,6 +596,13 @@
       "when": 1798507716425,
       "tag": "0084_inbox_forwards_signature",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1798514019997,
+      "tag": "0085_ses_tenant_pause_stopped_by",
+      "breakpoints": true
     }
   ]
 }

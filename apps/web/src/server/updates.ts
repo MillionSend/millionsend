@@ -4,6 +4,7 @@ import {
   deriveUpdatesKey,
   findSenderDomainOwner,
   makeUpdatesToken,
+  UPDATES_TOKEN_TTL_HOURS,
   type UpdatesSource,
   verifyUpdatesToken,
 } from "@millionsend/core";
@@ -15,8 +16,6 @@ import {
   defaultSystemMailDeps,
   type SystemMailDeps,
 } from "./system-mail";
-
-export const UPDATES_TOKEN_TTL_HOURS = 24;
 
 function updatesKey(): Buffer | null {
   return env.MASTER_ENCRYPTION_KEY

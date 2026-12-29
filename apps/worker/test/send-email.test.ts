@@ -637,6 +637,28 @@ it("SES failure leaves the email queued for the job retry", async () => {
   expect(row?.sentAt).toBeNull();
 });
 
+it("ends account mail whose link or code expired while it waited, and sends the rest", async () => {
+  const waited = (kind: string, minutes: number) =>
+    insertEmail({
+      tags: { [SYSTEM_MAIL_TAG]: kind },
+      createdAt: new Date(Date.now() - minutes * 60_000),
+    });
+  const send = (emailId: string) =>
+    sendEmail(db, { keyring, ses: fakeSes(`mid-${emailId}`).ses }, { emailId });
+  const dead = await waited("password_reset", 31);
+  expect(await send(dead)).toBe("failed");
+  const [event] = await db
+    .select({ type: schema.emailEvents.type, data: schema.emailEvents.data })
+    .from(schema.emailEvents)
+    .where(eq(schema.emailEvents.emailId, dead));
+  expect(event).toMatchObject({ type: "failed", data: { reason: "credential_expired" } });
+
+  expect(await send(await waited("password_reset", 29))).toBe("sent");
+  // Three days for an invitation, and no limit on mail that carries no credential.
+  expect(await send(await waited("invitation", 48 * 60))).toBe("sent");
+  expect(await send(await waited("member.joined", 30 * 24 * 60))).toBe("sent");
+});
+
 it("a send cut off at its deadline keeps the claim: SES may have it, so the retry sends nothing", async () => {
   let attempts = 0;
   const ses: SesSender = {
