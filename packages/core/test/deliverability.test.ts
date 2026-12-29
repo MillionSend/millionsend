@@ -325,6 +325,10 @@ describe("pauseLiftRefusal", () => {
     expect(refusal({ openFlag: null })).toBeNull();
   });
 
+  it("waits while SES itself stopped the team, which a lift would not undo", () => {
+    expect(refusal({ sesStopped: true })).toBe("ses");
+  });
+
   it("names each refusal", () => {
     expect(refusal({ suspended: true })).toBe("suspended");
     expect(refusal({ freePool: true })).toBe("free");

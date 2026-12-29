@@ -1,6 +1,13 @@
+import { notificationsEmailFrom } from "@millionsend/config";
 import {
+  allSesTenantPauses,
   associateDomainTenant,
+  clearSesTenantPause,
+  findInstanceOperator,
+  findSenderDomainOwner,
   isTeamSuspended,
+  markSesTenantPauseNotified,
+  recordSesTenantPause,
   recordTenantAudit,
   recordTenantStatus,
   syncTenantSendingStatus,
@@ -12,8 +19,11 @@ import {
   type SesIdentityClient,
   type SesTenantClient,
   setTenantSendingStatus,
+  tenantSends,
 } from "@millionsend/ses";
 import { asc, eq, isNull, or, sql } from "drizzle-orm";
+import { sesTenantPausedMail, sesTenantResumedMail } from "../notifications/templates.js";
+import type { SystemMailer } from "../system-mail.js";
 
 export interface SyncTenantsDeps {
   clientForRegion: (region: string) => SesIdentityClient;
@@ -151,6 +161,117 @@ export function isTenantNotAssociated(error: unknown): boolean {
     name === "AccessDeniedException" &&
     /^Tenant not associated with resources\b/.test(String(message ?? ""))
   );
+}
+
+/** SES refused a tenant send because the tenant is stopped: by SES itself, or by our own suspension. */
+export function isTenantStopped(error: unknown): boolean {
+  const { name, message } = (error ?? {}) as { name?: unknown; message?: unknown };
+  return name === "MessageRejected" && /^Sending disabled for\b/.test(String(message ?? ""));
+}
+
+export interface TenantPauseDeps {
+  clientForRegion: (region: string) => SesTenantClient;
+  mailer: SystemMailer;
+  appBaseUrl?: string | undefined;
+}
+
+type TenantPause = { teamId: string; region: string };
+
+async function auditPause(db: Db, { teamId, region }: TenantPause, paused: boolean) {
+  console.warn(`ses tenant: SES ${paused ? "stopped" : "resumed"} team ${teamId} in ${region}`);
+  await recordTenantAudit(db, {
+    teamId,
+    actor: "system",
+    action: paused ? "team.ses_tenant_paused" : "team.ses_tenant_resumed",
+    metadata: { regions: region },
+  });
+}
+
+/** Mails the operator that SES stopped the team, or takes its mail again; false when that failed. */
+async function mailOperator(
+  db: Db,
+  deps: TenantPauseDeps,
+  { teamId, region }: TenantPause,
+  paused: boolean,
+): Promise<boolean> {
+  try {
+    const operator = await findInstanceOperator(db);
+    if (!operator) return true;
+    const [team] = await db
+      .select({ name: schema.teams.name })
+      .from(schema.teams)
+      .where(eq(schema.teams.id, teamId));
+    const from = notificationsEmailFrom();
+    if (paused && from && (await findSenderDomainOwner(db, from))?.teamId === teamId) {
+      // Our own mail goes through the tenant that stopped: this line is what gets out.
+      console.error(
+        `ses tenant: SES stopped the team that sends this instance's own mail in ${region}; account mail, this notice included, waits until it is resumed from /console/safety/${teamId}`,
+      );
+    }
+    const content = (paused ? sesTenantPausedMail : sesTenantResumedMail)({
+      team: team?.name ?? teamId,
+      region,
+      url: `${deps.appBaseUrl ?? ""}/console/safety/${teamId}`,
+    });
+    const kind = paused ? "team.ses_paused" : "team.ses_resumed";
+    await deps.mailer.send(operator.email, { ...content, kind });
+    return true;
+  } catch (err) {
+    console.error(`ses tenant: operator mail about team ${teamId} failed`, err);
+    return false;
+  }
+}
+
+/**
+ * SES just refused a send for the team's tenant. The first refusal records
+ * the pause, which holds the team's queue and refuses new mail, and tells the
+ * operator. SES is asked first: right after a reinstatement it still refuses
+ * for a moment, and a team we suspended ourselves is not SES's doing.
+ */
+export async function noteTenantStopped(
+  db: Db,
+  deps: TenantPauseDeps,
+  pause: TenantPause,
+): Promise<void> {
+  if (!(await recordSesTenantPause(db, pause))) return;
+  const sends = await tenantSends(deps.clientForRegion(pause.region), {
+    tenantName: pause.teamId,
+  }).catch(() => false);
+  if (sends || (await isTeamSuspended(db, pause.teamId))) {
+    await clearSesTenantPause(db, pause);
+    return;
+  }
+  await auditPause(db, pause, true);
+  if (await mailOperator(db, deps, pause, true)) await markSesTenantPauseNotified(db, pause);
+}
+
+/**
+ * Asks SES about every tenant it stopped and forgets the pauses it lifted,
+ * whoever lifted them; one still standing whose operator mail never went out
+ * is mailed again. A failed read leaves the pause as it is. Returns how many
+ * were lifted, for the caller to drain their queues.
+ */
+export async function recheckTenantPauses(db: Db, deps: TenantPauseDeps): Promise<number> {
+  let lifted = 0;
+  for (const { notifiedAt, ...pause } of await allSesTenantPauses(db)) {
+    const sends = await tenantSends(deps.clientForRegion(pause.region), {
+      tenantName: pause.teamId,
+    }).catch((err: unknown) => {
+      console.warn(`ses tenant: status unreadable for team ${pause.teamId}`, err);
+      return false;
+    });
+    if (!sends) {
+      if (!notifiedAt && (await mailOperator(db, deps, pause, true))) {
+        await markSesTenantPauseNotified(db, pause);
+      }
+      continue;
+    }
+    if (!(await clearSesTenantPause(db, pause))) continue;
+    lifted += 1;
+    await auditPause(db, pause, false);
+    await mailOperator(db, deps, pause, false);
+  }
+  return lifted;
 }
 
 export interface TenantStatusDeps {

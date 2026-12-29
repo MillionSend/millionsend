@@ -131,8 +131,9 @@ remaining deltas are deliberate and loud:
 - Broadcasts support `canceled`, a status outside Resend's union, and
   broadcast sends, `POST /emails` and `POST /emails/batch` can return
   `403 sending_paused` when your bounce or complaint rate crosses the SES
-  enforcement thresholds, and broadcast sends also while the team's sending
-  is paused pending review. Broadcast sends alone can also return
+  enforcement thresholds or while Amazon SES itself has stopped your team's
+  mail, and broadcast sends also while the team's sending is paused pending
+  review. Broadcast sends alone can also return
   `403 broadcasts_paused` while the platform's aggregate rate in the sender's
   SES region is recovering: a bounce rate refuses every team in the region, a
   complaint rate only the teams whose own complaint rate over the last 30

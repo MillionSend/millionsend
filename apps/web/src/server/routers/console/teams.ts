@@ -7,6 +7,7 @@ import {
 import { env, isCloudDeployment, sesTenantsEnabled, supportViewEnabled } from "@millionsend/config";
 import {
   accountMailPhrase,
+  clearSesTenantPause,
   fetchAccountScore,
   fetchDeliverabilityHealth,
   forgetAbuseRecords,
@@ -24,12 +25,14 @@ import {
   parentDomain,
   raisesQuota,
   recordPhishingFingerprints,
+  recordTenantAudit,
   recordTenantStatus,
   resumeMonitorPause,
   SILENT_SUSPENSIONS,
   SUPPORT_VIEW_REASONS,
   SUPPORT_VIEW_SIGN_IN_MINUTES,
   SUSPENSION_REASONS,
+  sesTenantPauses,
   startSupportView,
   suspendTeam,
   syncTenantSendingStatus,
@@ -37,7 +40,12 @@ import {
   teamQuota,
 } from "@millionsend/core";
 import { schema } from "@millionsend/db";
-import { createSesv2Client, type SesTenantClient, setTenantSendingStatus } from "@millionsend/ses";
+import {
+  createSesv2Client,
+  type SesTenantClient,
+  setTenantSendingStatus,
+  tenantSends,
+} from "@millionsend/ses";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, ilike, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -769,7 +777,9 @@ export const consoleTeamsRouter = router({
         target: { type: "team", id: team.id },
         metadata: { name: team.name, reason: team.suspensionReason },
       });
-      if (team.suspendedAt && !isSilentlySuspended(team)) {
+      // The mail says sends go out again, which waits on SES where it stopped the team itself.
+      const sesStopped = (await sesTenantPauses(ctx.db, team.id)).map((p) => p.region);
+      if (team.suspendedAt && !isSilentlySuspended(team) && sesStopped.length === 0) {
         await mailTeamOwners(ctx.db, team, "team.reinstated", "/emails", () => ({}));
       }
       if (team.suspensionReason === "review") {
@@ -805,6 +815,59 @@ export const consoleTeamsRouter = router({
       // Before the drain: SES refuses a disabled tenant's sends.
       const tenant = await syncTenant(ctx, team.id);
       await kickQuotaDrain();
-      return { tenant };
+      return { tenant, sesStopped };
+    }),
+
+  /**
+   * Lifts SES's own pause of the team in every region it stopped it in.
+   * SES keeps a tenant that AWS Trust & Safety stopped DISABLED while still
+   * accepting the update, so the status is read back: those regions come
+   * back as `held`, and the worker's recheck clears them once AWS lets go.
+   */
+  resumeSes: operatorProcedure
+    .input(z.object({ id: z.uuid(), reason: z.string().trim().min(1).max(500) }))
+    .mutation(async ({ ctx, input }) => {
+      const team = await loadTeam(ctx.db, input.id);
+      if (team.suspendedAt) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "This team is suspended: reinstate it first.",
+        });
+      }
+      const resumed: string[] = [];
+      const held: string[] = [];
+      const failed: string[] = [];
+      const pauses = await sesTenantPauses(ctx.db, team.id);
+      // The worker's recheck got there first.
+      if (pauses.length === 0) return { resumed, held, failed };
+      for (const { region } of pauses) {
+        const client = deps.tenantClient(region);
+        try {
+          await setTenantSendingStatus(client, { tenantName: team.id, status: "REINSTATED" });
+          // Unreadable counts as resumed: SES took the change, and a refusal would record it again.
+          if (await tenantSends(client, { tenantName: team.id }).catch(() => true)) {
+            await clearSesTenantPause(ctx.db, { teamId: team.id, region });
+            resumed.push(region);
+          } else held.push(region);
+        } catch (error) {
+          console.warn(`ses tenant: resume failed for team ${team.id} in ${region}`, error);
+          // The name only: an AWS message carries ARNs and the account id.
+          failed.push(`${region} (${(error as { name?: string } | null)?.name ?? "Error"})`);
+        }
+      }
+      await recordTenantAudit(ctx.db, {
+        teamId: team.id,
+        actor: { userId: ctx.operator.id },
+        action: resumed.length > 0 ? "team.ses_tenant_resumed" : "team.ses_tenant_update_failed",
+        metadata: {
+          status: "REINSTATED",
+          regions: resumed.join(", "),
+          ...(held.length > 0 ? { held: held.join(", ") } : {}),
+          ...(failed.length > 0 ? { failed: failed.join(", ") } : {}),
+          reason: input.reason,
+        },
+      });
+      if (resumed.length > 0) await kickQuotaDrain();
+      return { resumed, held, failed };
     }),
 });

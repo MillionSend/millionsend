@@ -11,7 +11,7 @@ import { useTRPC } from "@/lib/trpc";
  * unresolved or "ok" (a thin strip needs no ghost — it would itself be the
  * layout shift it means to avoid). "warning" is an amber nudge; "paused" is a
  * red strip that mirrors the send guard's block. Both link to /metrics,
- * except on /metrics itself.
+ * except on /metrics itself. SES stopping the team is a red strip too.
  */
 export function DeliverabilityBanner() {
   const t = useTranslations("deliverability");
@@ -20,7 +20,10 @@ export function DeliverabilityBanner() {
   const trpc = useTRPC();
   const { data } = useQuery(trpc.metrics.health.queryOptions());
 
-  if (!data || data.status === "ok") return null;
+  if (!data) return null;
+  // Not the rates' to explain, so it links nowhere.
+  if (data.sesStopped) return <NoticeStrip tone="danger" text={t("sendGuard.sesPaused")} />;
+  if (data.status === "ok") return null;
 
   const reason =
     data.status === "paused"

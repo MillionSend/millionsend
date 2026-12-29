@@ -478,6 +478,7 @@
       "suspended": "{team} suspensa · {reason}",
       "reinstated": "{team} reativada",
       "suspendedTenantFailed": "{team} suspensa · o SES não desativou o tenant em {regions}; nova tentativa em segundo plano",
+      "reinstatedSesStopped": "{team} reativada, mas o próprio SES ainda para os e-mails dela em {regions}. Retome no SES pela página da equipe.",
       "reinstatedTenantFailed": "{team} reativada · o SES não reativou o tenant em {regions}; nova tentativa em segundo plano",
       "limits": "Limites salvos para {team}",
       "plan": "{team} · {from} → {to}",
@@ -661,6 +662,7 @@
       "suspended": "Equipe suspensa ou em revisão. Reative ou libere a equipe em vez disso.",
       "free": "As equipes Free de uma mesma pessoa dividem um só histórico de bounces, então a pausa sai sozinha em até {window} dias.",
       "not_paused": "A equipe não está mais pausada.",
+      "ses": "O próprio SES parou esta equipe. Retome a equipe no SES primeiro.",
       "flagged": "Decida antes sobre a sinalização aberta: encerre a sinalização ou suspenda a equipe.",
       "monitor": "O risco do monitor de conteúdo está acima do limite de sinalização. Só dá para retirar a pausa quando ele voltar a ficar abaixo."
     },
@@ -1057,6 +1059,19 @@
           "until": "Até {date}",
           "foreverSub": "Revogar leva um clique e fica registrado",
           "confirm": "Dispensar"
+        }
+      },
+      "sesPause": {
+        "title": "Parada pelo Amazon SES",
+        "since": "O SES recusa os e-mails desta equipe em {region} desde {date}. Os e-mails na fila esperam e novos envios são recusados.",
+        "action": "Retomar no SES",
+        "toast": "{team} · o SES voltou a aceitar os e-mails",
+        "held": "A própria AWS ainda segura a equipe em {regions}. Responda ao caso de suporte da AWS; o envio volta sozinho quando a AWS liberar.",
+        "failed": "O SES não aceitou a mudança: {regions}.",
+        "dialog": {
+          "title": "Retomar {team} no SES",
+          "lead": "O SES parou esta equipe por causa dos hard bounces ou das reclamações dela. Retomar diz ao SES para ignorar essas constatações até elas passarem, então confirme que a causa foi resolvida: as taxas da equipe continuam contando para a conta que todas as equipes dividem. Uma pausa nossa, como a de bounces, continua valendo.",
+          "confirm": "Retomar"
         }
       },
       "bouncePause": {

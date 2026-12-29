@@ -181,7 +181,8 @@ or the Secret, except the ones the chart sets itself (`WORKER_REPLICAS`,
 The AWS step of `npx @millionsend/setup` creates everything MillionSend needs in
 AWS — IAM policy + user + access key, the SNS event topic, the SQS events queue
 the worker long-polls, and the SES configuration set. The policy also carries the
-`ses:*Tenant*` actions and `ses:UpdateReputationEntityCustomerManagedStatus`
+`ses:*Tenant*` actions, `ses:GetReputationEntity` and
+`ses:UpdateReputationEntityCustomerManagedStatus`
 behind `SES_TENANTS` (one SES tenant per team, disabled while the team is
 suspended); a deployment set up before those existed re-runs the wizard, or
 updates the `millionsend-ses` policy, before enabling the flag. It also
@@ -1194,7 +1195,9 @@ content insights (never email bodies), and an instance-wide audit log.
   every region it has a domain or a shared-domain association in, and
   reinstating enables it again; an AWS failure never holds
   the suspension back: the console warns, the audit log records it, and the
-  worker retries.
+  worker retries. When SES stops a tenant by itself, the team's queued email
+  waits, its new sends answer `403 sending_paused`, the operator is emailed,
+  and the team's page offers to resume it at SES.
 - **Sign-up records:** every sign-up's IP and browser are kept in a record
   only the console reads, apart from the sessions, which expire. The hourly
   retention sweep deletes it 90 days after the account is deleted, or 12

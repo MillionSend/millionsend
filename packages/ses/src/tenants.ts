@@ -4,6 +4,8 @@ import {
   CreateTenantResourceAssociationCommand,
   DeleteTenantCommand,
   DeleteTenantResourceAssociationCommand,
+  GetReputationEntityCommand,
+  type GetReputationEntityCommandOutput,
   GetTenantCommand,
   type GetTenantCommandOutput,
   UpdateReputationEntityCustomerManagedStatusCommand,
@@ -16,14 +18,16 @@ import type { TenantSendingStatus } from "@millionsend/core";
  * tenant only succeeds when its identity AND configuration set are
  * associated with it, so association is a precondition, not a nicety.
  *
- * Reputation policies are not attached here: SES-managed defaults apply to
- * each identity. UpdateReputationEntityPolicy on the identity ARN is the
- * follow-up if a stricter per-customer policy is wanted.
+ * Reputation policies are not set here: SES gives every new tenant its
+ * Standard policy, which stops the tenant by itself on a high-severity
+ * finding (hard bounces around 15%, measured over as little as a few hundred
+ * emails).
  */
 
 export type TenantCommand =
   | CreateTenantCommand
   | GetTenantCommand
+  | GetReputationEntityCommand
   | DeleteTenantCommand
   | CreateTenantResourceAssociationCommand
   | DeleteTenantResourceAssociationCommand
@@ -147,12 +151,13 @@ export async function deleteTenant(
 /**
  * Sets the tenant's customer-managed sending status. The reputation entity is
  * addressed by the ARN GetTenant returns, which carries an id SES assigns.
- * Lifting a hold sends ENABLED, never REINSTATED: REINSTATED would also
- * override SES's own reputation findings until they resolve.
+ * Lifting our own hold sends ENABLED, never REINSTATED: REINSTATED also
+ * overrides SES's reputation findings until they resolve, which is for an
+ * operator who chose to lift SES's pause.
  */
 export async function setTenantSendingStatus(
   client: SesTenantClient,
-  params: { tenantName: string; status: TenantSendingStatus },
+  params: { tenantName: string; status: TenantSendingStatus | "REINSTATED" },
 ): Promise<void> {
   const out = (await client.send(
     new GetTenantCommand({ TenantName: params.tenantName }),
@@ -166,4 +171,38 @@ export async function setTenantSendingStatus(
       SendingStatus: params.status,
     }),
   );
+}
+
+/**
+ * Whether SES takes the tenant's mail, the customer-managed status and SES's
+ * own combined. A tenant AWS Trust & Safety stopped stays DISABLED whatever
+ * setTenantSendingStatus sets, and that call still succeeds: read this after
+ * it. An IAM policy from before ses:GetReputationEntity was asked for falls
+ * back to the tenant's own status, which AWS does not say includes both.
+ */
+export async function tenantSends(
+  client: SesTenantClient,
+  params: { tenantName: string },
+): Promise<boolean> {
+  const out = (await client.send(
+    new GetTenantCommand({ TenantName: params.tenantName }),
+  )) as GetTenantCommandOutput;
+  const arn = out.Tenant?.TenantArn;
+  try {
+    const entity = (await client.send(
+      new GetReputationEntityCommand({
+        ReputationEntityType: "RESOURCE",
+        ReputationEntityReference: arn,
+      }),
+    )) as GetReputationEntityCommandOutput;
+    const status = entity.ReputationEntity?.SendingStatusAggregate;
+    if (status) return status !== "DISABLED";
+  } catch (error) {
+    const name = errorName(error);
+    if (name !== "AccessDeniedException" && name !== "NotFoundException") throw error;
+    console.warn(
+      `ses tenant: ses:GetReputationEntity answered ${name}; reading the tenant's own status, which may leave out a hold AWS made`,
+    );
+  }
+  return out.Tenant?.SendingStatus !== "DISABLED";
 }

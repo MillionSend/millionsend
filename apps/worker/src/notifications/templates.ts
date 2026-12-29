@@ -183,6 +183,38 @@ export function sesEnforcementMail(input: SesEnforcementChange & { url: string }
   });
 }
 
+export function sesTenantPausedMail(input: {
+  team: string;
+  region: string;
+  url: string;
+}): MailContent {
+  return layout({
+    subject: `SES stopped a team's mail in ${input.region}: ${inertText(input.team)}`,
+    paragraphs: [
+      `Amazon SES stopped sending for ${inertText(input.team)} in ${input.region}. SES does this by itself to one team when its hard bounces or complaints are high, at around 15% hard bounces, and AWS Trust & Safety can too.`,
+      "The team's queued email waits and new sends are refused until SES takes its mail again. Other teams are not affected.",
+      "Once the cause is dealt with, resume the team from its review page. If AWS opened a support case about it, only answering that case lifts the pause.",
+    ],
+    button: { label: "Open team review", url: input.url },
+    footnote: "Sent to the instance operator when SES stops a team's tenant.",
+  });
+}
+
+export function sesTenantResumedMail(input: {
+  team: string;
+  region: string;
+  url: string;
+}): MailContent {
+  return layout({
+    subject: `SES takes a team's mail again in ${input.region}: ${inertText(input.team)}`,
+    paragraphs: [
+      `Amazon SES reports ${inertText(input.team)} as sending again in ${input.region}. Its queued email goes out over the next minutes and new sends are accepted, unless a pause of our own, such as its bounce rate, still holds it.`,
+    ],
+    button: { label: "Open team review", url: input.url },
+    footnote: "Sent to the instance operator when SES lifts its pause of a team's tenant.",
+  });
+}
+
 export function teamsHeldMail(input: {
   region: string;
   teams: readonly string[];

@@ -1670,6 +1670,50 @@ it("names the team's SES tenant only once the domain's resources are associated"
   expect(plain.sends[0]?.tenantName).toBeUndefined();
 });
 
+it("holds the mail of a team SES stopped instead of failing it, and says which team and region", async () => {
+  const [domain] = await db
+    .insert(schema.domains)
+    .values({
+      teamId,
+      name: "stopped.dev",
+      region: "sa-east-1",
+      status: "verified",
+      verifiedAt: new Date(),
+      sesTenantAssociatedAt: new Date(),
+    })
+    .returning({ id: schema.domains.id });
+  await db.update(schema.teams).set({ sesTenantName: teamId }).where(eq(schema.teams.id, teamId));
+  let calls = 0;
+  const ses: SesSender = {
+    async sendRaw() {
+      calls += 1;
+      throw Object.assign(
+        new Error("Sending disabled for arn:aws:ses:sa-east-1:123456789012:tenant/t/tn-1"),
+        { name: "MessageRejected" },
+      );
+    },
+  };
+  const told: unknown[] = [];
+  const tenantStopped = async (...args: unknown[]) => void told.push(args);
+  const emailId = await insertEmail({ domainId: domain?.id, from: "Acme <a@stopped.dev>" });
+  expect(await sendEmail(db, { keyring, ses, tenantStopped }, { emailId })).toBe("parked");
+  const read = async (id: string) =>
+    (await db.select().from(schema.emails).where(eq(schema.emails.id, id)))[0];
+  expect(await read(emailId)).toMatchObject({
+    latestStatus: "queued_quota",
+    sentAt: null,
+    parkReason: null,
+  });
+  expect(told).toEqual([[teamId, "sa-east-1"]]);
+
+  // Once the pause is on record, the next email waits without asking SES.
+  await db.insert(schema.sesTenantPauses).values({ teamId, region: "sa-east-1" });
+  const next = await insertEmail({ domainId: domain?.id, from: "Acme <a@stopped.dev>" });
+  expect(await sendEmail(db, { keyring, ses, tenantStopped }, { emailId: next })).toBe("parked");
+  expect(calls).toBe(1);
+  await db.delete(schema.sesTenantPauses).where(eq(schema.sesTenantPauses.teamId, teamId));
+});
+
 it("drops the tenant when the send's configuration set is not the one associated", async () => {
   const [drifted] = await db
     .insert(schema.domains)

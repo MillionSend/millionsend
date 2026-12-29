@@ -1,5 +1,5 @@
 {
-  "id": "ada737d8-ddb8-4eea-a024-f1ff6c1c4147",
+  "id": "3739e543-0d21-49da-9ab6-e004a2034ed6",
   "prevId": "822634a5-b097-4c0e-b560-629bcda1a7da",
   "version": "7",
   "dialect": "postgresql",
@@ -4392,12 +4392,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "forward_of": {
-          "name": "forward_of",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "first_contact": {
           "name": "first_contact",
           "type": "boolean",
@@ -6242,12 +6236,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'inbox'"
-        },
-        "signature": {
-          "name": "signature",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "safety": {
           "name": "safety",
@@ -8655,6 +8643,66 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ses_tenant_pauses": {
+      "name": "ses_tenant_pauses",
+      "schema": "",
+      "columns": {
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "region": {
+          "name": "region",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "paused_at": {
+          "name": "paused_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "notified_at": {
+          "name": "notified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ses_tenant_pauses_team_id_teams_id_fk": {
+          "name": "ses_tenant_pauses_team_id_teams_id_fk",
+          "tableFrom": "ses_tenant_pauses",
+          "tableTo": "teams",
+          "columnsFrom": [
+            "team_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "ses_tenant_pauses_team_id_region_pk": {
+          "name": "ses_tenant_pauses_team_id_region_pk",
+          "columns": [
+            "team_id",
+            "region"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

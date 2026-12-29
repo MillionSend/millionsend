@@ -1,6 +1,6 @@
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { type AuditActor, recordAudit } from "./audit.js";
 
 /**
@@ -75,7 +75,11 @@ export interface TenantStatusOutcome {
  * Sets the team's SES tenant to DISABLED while the team is suspended and to
  * ENABLED otherwise, in every region the team has a domain in and in the one
  * its shared-domain mail was associated in (each is what creates the tenant
- * there). The team is read at call time, so a late retry applies the
+ * there). ENABLED skips a region SES itself had stopped the team in before it
+ * was last reinstated: SES stops a tenant through the same field, and lifting
+ * that is the operator's call (console.teams.resumeSes). A pause recorded
+ * since may be our own DISABLED that ENABLED has yet to replace. The team is
+ * read at call time, so a late retry applies the
  * operator's latest decision. The SES call is injected (core does not depend
  * on the SES package) and one region's failure never stops the others. Null
  * when there is nothing to update.
@@ -99,11 +103,15 @@ export async function syncTenantSendingStatus(
     .select({ region: schema.sharedInboxDomains.sesTenantRegion })
     .from(schema.sharedInboxDomains)
     .where(eq(schema.sharedInboxDomains.teamId, params.teamId));
+  if (!team) return null;
+  const status: TenantSendingStatus = team.suspendedAt ? "DISABLED" : "ENABLED";
+  const stopped = status === "ENABLED" ? await stoppedBeforeReinstatement(db, params.teamId) : [];
   const regions = [
     ...new Set([...domains.map((d) => d.region), ...(shared?.region ? [shared.region] : [])]),
-  ].sort();
-  if (!team || regions.length === 0) return null;
-  const status: TenantSendingStatus = team.suspendedAt ? "DISABLED" : "ENABLED";
+  ]
+    .filter((region) => !stopped.includes(region))
+    .sort();
+  if (regions.length === 0) return null;
   const results = await Promise.all(
     regions.map(async (region) => {
       try {
@@ -133,7 +141,11 @@ export async function recordTenantAudit(
   params: {
     teamId: string;
     actor: AuditActor;
-    action: "team.ses_tenant_updated" | "team.ses_tenant_update_failed";
+    action:
+      | "team.ses_tenant_updated"
+      | "team.ses_tenant_update_failed"
+      | "team.ses_tenant_paused"
+      | "team.ses_tenant_resumed";
     metadata: Record<string, unknown>;
   },
 ): Promise<void> {
@@ -177,4 +189,81 @@ export function recordTenantStatus(
         : {}),
     },
   });
+}
+
+/**
+ * The regions where SES itself stopped the team's tenant.
+ * ponytail: one region stops the team's mail in all of them, since a send is
+ * admitted before its domain is known; key the hold by the domain's region if
+ * a team that sends from two ever needs one to go on.
+ */
+export async function sesTenantPauses(
+  db: Db,
+  teamId: string,
+): Promise<{ region: string; pausedAt: Date }[]> {
+  const p = schema.sesTenantPauses;
+  return db
+    .select({ region: p.region, pausedAt: p.pausedAt })
+    .from(p)
+    .where(eq(p.teamId, teamId))
+    .orderBy(p.region);
+}
+
+/** The regions SES had stopped the team in when an operator last reinstated it; all of them if none did. */
+async function stoppedBeforeReinstatement(db: Db, teamId: string): Promise<string[]> {
+  const pauses = await sesTenantPauses(db, teamId);
+  if (pauses.length === 0) return [];
+  const a = schema.auditLog;
+  const [reinstated] = await db
+    .select({ at: sql<Date | null>`max(${a.createdAt})`.mapWith(a.createdAt) })
+    .from(a)
+    .where(and(eq(a.teamId, teamId), eq(a.action, "team.reinstated")));
+  const at = reinstated?.at;
+  return pauses.filter((p) => !at || p.pausedAt < at).map((p) => p.region);
+}
+
+/** Every tenant SES holds, for the sweep that asks SES whether it still does. */
+export async function allSesTenantPauses(
+  db: Db,
+): Promise<{ teamId: string; region: string; notifiedAt: Date | null }[]> {
+  const p = schema.sesTenantPauses;
+  return db.select({ teamId: p.teamId, region: p.region, notifiedAt: p.notifiedAt }).from(p);
+}
+
+/** The operator's mail about the pause went out. */
+export async function markSesTenantPauseNotified(
+  db: Db,
+  params: { teamId: string; region: string },
+): Promise<void> {
+  const p = schema.sesTenantPauses;
+  await db
+    .update(p)
+    .set({ notifiedAt: new Date() })
+    .where(and(eq(p.teamId, params.teamId), eq(p.region, params.region)));
+}
+
+/** Records SES's pause; true for the one caller that found it first. */
+export async function recordSesTenantPause(
+  db: Db,
+  params: { teamId: string; region: string },
+): Promise<boolean> {
+  const rows = await db
+    .insert(schema.sesTenantPauses)
+    .values(params)
+    .onConflictDoNothing()
+    .returning({ region: schema.sesTenantPauses.region });
+  return rows.length > 0;
+}
+
+/** Forgets SES's pause; true when there was one. */
+export async function clearSesTenantPause(
+  db: Db,
+  params: { teamId: string; region: string },
+): Promise<boolean> {
+  const p = schema.sesTenantPauses;
+  const rows = await db
+    .delete(p)
+    .where(and(eq(p.teamId, params.teamId), eq(p.region, params.region)))
+    .returning({ region: p.region });
+  return rows.length > 0;
 }
