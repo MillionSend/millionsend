@@ -200,18 +200,22 @@ export function recordTenantStatus(
 export async function sesTenantPauses(
   db: Db,
   teamId: string,
-): Promise<{ region: string; pausedAt: Date }[]> {
+): Promise<{ region: string; pausedAt: Date; notifiedAt: Date | null }[]> {
   const p = schema.sesTenantPauses;
   return db
-    .select({ region: p.region, pausedAt: p.pausedAt })
+    .select({ region: p.region, pausedAt: p.pausedAt, notifiedAt: p.notifiedAt })
     .from(p)
     .where(eq(p.teamId, teamId))
     .orderBy(p.region);
 }
 
-/** The regions SES had stopped the team in when an operator last reinstated it; all of them if none did. */
+/**
+ * The regions SES had stopped the team in when an operator last reinstated
+ * it; all of them if none did. A pause the operator was never told of may be
+ * our own hold, so it does not count.
+ */
 async function stoppedBeforeReinstatement(db: Db, teamId: string): Promise<string[]> {
-  const pauses = await sesTenantPauses(db, teamId);
+  const pauses = (await sesTenantPauses(db, teamId)).filter((p) => p.notifiedAt);
   if (pauses.length === 0) return [];
   const a = schema.auditLog;
   const [reinstated] = await db
@@ -222,12 +226,16 @@ async function stoppedBeforeReinstatement(db: Db, teamId: string): Promise<strin
   return pauses.filter((p) => !at || p.pausedAt < at).map((p) => p.region);
 }
 
-/** Every tenant SES holds, for the sweep that asks SES whether it still does. */
+/** Every tenant SES holds, or one team's, for the check that asks SES whether it still does. */
 export async function allSesTenantPauses(
   db: Db,
-): Promise<{ teamId: string; region: string; notifiedAt: Date | null }[]> {
+  teamId?: string,
+): Promise<{ teamId: string; region: string; pausedAt: Date; notifiedAt: Date | null }[]> {
   const p = schema.sesTenantPauses;
-  return db.select({ teamId: p.teamId, region: p.region, notifiedAt: p.notifiedAt }).from(p);
+  return db
+    .select()
+    .from(p)
+    .where(teamId ? eq(p.teamId, teamId) : undefined);
 }
 
 /** The operator's mail about the pause went out. */

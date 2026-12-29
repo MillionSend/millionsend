@@ -44,7 +44,7 @@ import {
   createSesv2Client,
   type SesTenantClient,
   setTenantSendingStatus,
-  tenantSends,
+  tenantStop,
 } from "@millionsend/ses";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, ilike, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
@@ -188,7 +188,7 @@ function reasonText(
 /** SES and Stripe access for a suspension; tests swap them with setConsoleTeamsDeps. */
 export interface ConsoleTeamsDeps {
   tenantClient(region: string): SesTenantClient;
-  /** Hands a failed update to the worker's tenant.status job, which retries it with backoff. */
+  /** Hands an update that failed, or left a pause behind, to the worker's tenant.status job. */
   retryTenantStatus(teamId: string): Promise<void>;
   stripe(): BillingStripe;
 }
@@ -226,7 +226,11 @@ async function syncTenant(ctx: OperatorCtx, teamId: string): Promise<TenantStatu
       setTenantSendingStatus(deps.tenantClient(region), { tenantName: teamId, status }),
   });
   if (!outcome) return null;
-  if (outcome.failed.length > 0) await deps.retryTenantStatus(teamId);
+  // A send refused before ENABLED landed left a pause on record, which the job forgets.
+  const refused =
+    outcome.status === "ENABLED" &&
+    (await sesTenantPauses(ctx.db, teamId)).some((p) => !p.notifiedAt);
+  if (outcome.failed.length > 0 || refused) await deps.retryTenantStatus(teamId);
   await recordTenantStatus(ctx.db, { teamId, actor: { userId: ctx.operator.id }, outcome });
   return outcome;
 }
@@ -777,10 +781,16 @@ export const consoleTeamsRouter = router({
         target: { type: "team", id: team.id },
         metadata: { name: team.name, reason: team.suspensionReason },
       });
-      // The mail says sends go out again, which waits on SES where it stopped the team itself.
-      const sesStopped = (await sesTenantPauses(ctx.db, team.id)).map((p) => p.region);
-      if (team.suspendedAt && !isSilentlySuspended(team) && sesStopped.length === 0) {
-        await mailTeamOwners(ctx.db, team, "team.reinstated", "/emails", () => ({}));
+      // A pause the operator was never told of may be our own hold, which ENABLED lifts below.
+      const sesStopped = (await sesTenantPauses(ctx.db, team.id))
+        .filter((p) => p.notifiedAt)
+        .map((p) => p.region);
+      if (team.suspendedAt && !isSilentlySuspended(team)) {
+        const kind = "team.reinstated";
+        const key = sesStopped.length > 0 ? "ses.stopped" : "resumed";
+        await mailTeamOwners(ctx.db, team, kind, "/emails", (locale) => ({
+          sending: accountMailPhrase({ locale, kind, key }),
+        }));
       }
       if (team.suspensionReason === "review") {
         // Releasing a hold clears the monitor flag it kept open, in the
@@ -845,7 +855,7 @@ export const consoleTeamsRouter = router({
         try {
           await setTenantSendingStatus(client, { tenantName: team.id, status: "REINSTATED" });
           // Unreadable counts as resumed: SES took the change, and a refusal would record it again.
-          if (await tenantSends(client, { tenantName: team.id }).catch(() => true)) {
+          if (!(await tenantStop(client, { tenantName: team.id }).catch(() => null))) {
             await clearSesTenantPause(ctx.db, { teamId: team.id, region });
             resumed.push(region);
           } else held.push(region);

@@ -6,6 +6,7 @@ import {
   ensureTenant,
   type SesTenantClient,
   setTenantSendingStatus,
+  tenantStop,
 } from "../src/tenants.js";
 
 const ARN = "arn:aws:ses:us-east-1:123456789012:tenant/team-1";
@@ -153,4 +154,56 @@ describe("setTenantSendingStatus", () => {
     ).rejects.toMatchObject({ name: "NotFoundException" });
     expect(calls).toHaveLength(1);
   });
+});
+
+// Causes as live tenants answered them on 2026-12-29.
+const BY_HAND = "Status manually updated.";
+const BY_POLICY =
+  "Entity is evaluated to be DISABLED by configured standard reputation policy and evaluated reputation findings";
+
+function entityClient(ReputationEntity: Record<string, unknown> | Error) {
+  return fakeClient({
+    GetTenantCommand: { Tenant: { TenantArn: ARN, SendingStatus: "DISABLED" } },
+    GetReputationEntityCommand:
+      ReputationEntity instanceof Error ? ReputationEntity : { ReputationEntity },
+  });
+}
+
+it.each([
+  ["our own hold", { Status: "DISABLED", Cause: BY_HAND }, true],
+  ["a tenant already enabled", { Status: "ENABLED", Cause: BY_HAND }, true],
+  ["a cause AWS reworded", { Status: "DISABLED", Cause: "Updated by the account" }, true],
+  ["SES's reputation policy", { Status: "DISABLED", Cause: BY_POLICY }, false],
+  ["an operator's REINSTATED", { Status: "REINSTATED", Cause: BY_HAND }, false],
+])("ENABLED over %s", async (_what, CustomerManagedStatus, updates) => {
+  const { client, calls } = entityClient({ CustomerManagedStatus });
+  await setTenantSendingStatus(client, { tenantName: "team-1", status: "ENABLED" });
+  expect(calls.some((c) => c.name.startsWith("Update"))).toBe(updates);
+  // The operator's own choices are never second-guessed.
+  for (const status of ["DISABLED", "REINSTATED"] as const) {
+    const direct = entityClient({ CustomerManagedStatus });
+    await setTenantSendingStatus(direct.client, { tenantName: "team-1", status });
+    expect(direct.calls.at(-1)?.input).toMatchObject({ SendingStatus: status });
+  }
+});
+
+it.each([
+  ["sending", { SendingStatusAggregate: "REINSTATED" }, null],
+  ["our hold", { CustomerManagedStatus: { Status: "DISABLED", Cause: BY_HAND } }, "ours"],
+  ["SES's policy", { CustomerManagedStatus: { Status: "DISABLED", Cause: BY_POLICY } }, "ses"],
+  ["a cause AWS reworded", { CustomerManagedStatus: { Status: "DISABLED", Cause: "?" } }, "ses"],
+  [
+    "AWS's hold beside ours",
+    {
+      CustomerManagedStatus: { Status: "DISABLED", Cause: BY_HAND },
+      AwsSesManagedStatus: { Status: "DISABLED" },
+    },
+    "ses",
+  ],
+  ["an IAM policy without GetReputationEntity", named("AccessDeniedException"), "ses"],
+])("tenantStop reads %s", async (_what, entity, expected) => {
+  const { client } = entityClient(
+    entity instanceof Error ? entity : { SendingStatusAggregate: "DISABLED", ...entity },
+  );
+  expect(await tenantStop(client, { tenantName: "team-1" })).toBe(expected);
 });

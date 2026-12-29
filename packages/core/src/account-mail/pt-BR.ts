@@ -500,10 +500,14 @@ export const ptBR = {
   },
   "team.reinstated": {
     subject: "Sua equipe foi reativada",
-    body: [
-      "O operador da instância reativou {team}. Os envios voltam a sair, e as transmissões em espera são retomadas automaticamente em até 15 minutos.",
-    ],
+    body: ["O operador da instância reativou {team}. {sending}"],
     button: "Abrir painel",
+    extra: {
+      resumed:
+        "Os envios voltam a sair, e as transmissões em espera são retomadas automaticamente em até 15 minutos.",
+      "ses.stopped":
+        "O Amazon SES, que entrega os e-mails da equipe, ainda está com os envios dela parados, então novos envios são recusados por enquanto. Os e-mails que já estavam esperando saem automaticamente quando o SES liberar a equipe.",
+    },
   },
   "team.sending_pause_lifted": {
     subject: "A pausa de envios da sua equipe foi retirada",

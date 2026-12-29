@@ -8,6 +8,7 @@ import {
   type GetReputationEntityCommandOutput,
   GetTenantCommand,
   type GetTenantCommandOutput,
+  type ReputationEntity,
   UpdateReputationEntityCustomerManagedStatusCommand,
 } from "@aws-sdk/client-sesv2";
 import type { TenantSendingStatus } from "@millionsend/core";
@@ -148,22 +149,68 @@ export async function deleteTenant(
   }
 }
 
+/** Who stops a tenant's mail: our own hold, or SES (its reputation policy, or AWS itself). */
+export type TenantStop = "ours" | "ses";
+
+// SES's reputation policy writes the same customer-managed status we do, and
+// only the cause tells them apart. Read from live tenants on 2026-12-29:
+// "Status manually updated." after our update, "Entity is evaluated to be
+// ENABLED by configured standard reputation policy and evaluated reputation
+// findings" after the policy's. AWS documents neither text, so each reader
+// below matches the one whose absence is the safe answer for it.
+const SET_THROUGH_API = /manually updated/i;
+const SET_BY_POLICY = /reputation policy/i;
+
+async function readTenant(client: SesTenantClient, tenantName: string) {
+  const out = (await client.send(
+    new GetTenantCommand({ TenantName: tenantName }),
+  )) as GetTenantCommandOutput;
+  return out.Tenant;
+}
+
+/** The tenant's reputation entity; undefined under an IAM policy from before ses:GetReputationEntity was asked for. */
+async function readReputation(
+  client: SesTenantClient,
+  tenantArn: string | undefined,
+): Promise<ReputationEntity | undefined> {
+  try {
+    const out = (await client.send(
+      new GetReputationEntityCommand({
+        ReputationEntityType: "RESOURCE",
+        ReputationEntityReference: tenantArn,
+      }),
+    )) as GetReputationEntityCommandOutput;
+    return out.ReputationEntity;
+  } catch (error) {
+    const name = errorName(error);
+    if (name !== "AccessDeniedException" && name !== "NotFoundException") throw error;
+    console.warn(
+      `ses tenant: ses:GetReputationEntity answered ${name}; reading the tenant's own status, which may leave out a hold AWS made`,
+    );
+    return undefined;
+  }
+}
+
 /**
  * Sets the tenant's customer-managed sending status. The reputation entity is
  * addressed by the ARN GetTenant returns, which carries an id SES assigns.
- * Lifting our own hold sends ENABLED, never REINSTATED: REINSTATED also
- * overrides SES's reputation findings until they resolve, which is for an
- * operator who chose to lift SES's pause.
+ * ENABLED lifts our own hold alone: a tenant an operator REINSTATED keeps
+ * that, and one SES's reputation policy stopped stays stopped, so a retry
+ * that comes back to a region already settled never undoes either. Lifting
+ * SES's pause takes REINSTATED, which overrides its reputation findings
+ * until they resolve and is for an operator to choose.
  */
 export async function setTenantSendingStatus(
   client: SesTenantClient,
   params: { tenantName: string; status: TenantSendingStatus | "REINSTATED" },
 ): Promise<void> {
-  const out = (await client.send(
-    new GetTenantCommand({ TenantName: params.tenantName }),
-  )) as GetTenantCommandOutput;
-  const arn = out.Tenant?.TenantArn;
+  const arn = (await readTenant(client, params.tenantName))?.TenantArn;
   if (!arn) throw new Error("SES tenant response carried no ARN");
+  if (params.status === "ENABLED") {
+    const held = (await readReputation(client, arn))?.CustomerManagedStatus;
+    const byPolicy = held?.Status === "DISABLED" && SET_BY_POLICY.test(held.Cause ?? "");
+    if (held?.Status === "REINSTATED" || byPolicy) return;
+  }
   await client.send(
     new UpdateReputationEntityCustomerManagedStatusCommand({
       ReputationEntityType: "RESOURCE",
@@ -174,35 +221,23 @@ export async function setTenantSendingStatus(
 }
 
 /**
- * Whether SES takes the tenant's mail, the customer-managed status and SES's
- * own combined. A tenant AWS Trust & Safety stopped stays DISABLED whatever
- * setTenantSendingStatus sets, and that call still succeeds: read this after
- * it. An IAM policy from before ses:GetReputationEntity was asked for falls
- * back to the tenant's own status, which AWS does not say includes both.
+ * Who stops the tenant's mail, the customer-managed status and SES's own
+ * combined; null while SES takes it. A tenant AWS Trust & Safety stopped
+ * stays DISABLED whatever setTenantSendingStatus sets, and that call still
+ * succeeds: read this after it.
  */
-export async function tenantSends(
+export async function tenantStop(
   client: SesTenantClient,
   params: { tenantName: string },
-): Promise<boolean> {
-  const out = (await client.send(
-    new GetTenantCommand({ TenantName: params.tenantName }),
-  )) as GetTenantCommandOutput;
-  const arn = out.Tenant?.TenantArn;
-  try {
-    const entity = (await client.send(
-      new GetReputationEntityCommand({
-        ReputationEntityType: "RESOURCE",
-        ReputationEntityReference: arn,
-      }),
-    )) as GetReputationEntityCommandOutput;
-    const status = entity.ReputationEntity?.SendingStatusAggregate;
-    if (status) return status !== "DISABLED";
-  } catch (error) {
-    const name = errorName(error);
-    if (name !== "AccessDeniedException" && name !== "NotFoundException") throw error;
-    console.warn(
-      `ses tenant: ses:GetReputationEntity answered ${name}; reading the tenant's own status, which may leave out a hold AWS made`,
-    );
-  }
-  return out.Tenant?.SendingStatus !== "DISABLED";
+): Promise<TenantStop | null> {
+  const tenant = await readTenant(client, params.tenantName);
+  const entity = await readReputation(client, tenant?.TenantArn);
+  // AWS does not say the tenant's own status includes a hold it made, so it only stands in.
+  if ((entity?.SendingStatusAggregate ?? tenant?.SendingStatus) !== "DISABLED") return null;
+  const own = entity?.CustomerManagedStatus;
+  return own?.Status === "DISABLED" &&
+    SET_THROUGH_API.test(own.Cause ?? "") &&
+    entity?.AwsSesManagedStatus?.Status !== "DISABLED"
+    ? "ours"
+    : "ses";
 }

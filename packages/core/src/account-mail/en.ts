@@ -484,10 +484,13 @@ export const en = {
   },
   "team.reinstated": {
     subject: "Your team is reinstated",
-    body: [
-      "The instance operator reinstated {team}. Sends go out again, and held broadcasts resume on their own within 15 minutes.",
-    ],
+    body: ["The instance operator reinstated {team}. {sending}"],
     button: "Open dashboard",
+    extra: {
+      resumed: "Sends go out again, and held broadcasts resume on their own within 15 minutes.",
+      "ses.stopped":
+        "Amazon SES, which delivers its mail, still has it stopped, so new sends are refused for now. Mail already waiting goes out on its own once SES resumes the team.",
+    },
   },
   "team.sending_pause_lifted": {
     subject: "Your sending pause is lifted",

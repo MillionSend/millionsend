@@ -318,6 +318,12 @@ const syncTenant = async (teamId: string): Promise<void> => {
 // Account mail rides the pipeline, so the mailer needs the queue it enqueues into.
 const mailer = createSystemMailer({ db, keyring, enqueueSend });
 const tenantPauseDeps = { clientForRegion, mailer, appBaseUrl: env.APP_BASE_URL };
+/** Forgets the SES pauses that ended, one team's or all, and lets their mail go. */
+const recheckPauses = async (teamId?: string): Promise<void> => {
+  if ((await recheckTenantPauses(db, tenantPauseDeps, teamId)) > 0) {
+    await queue.runCronNow("quota.drain");
+  }
+};
 
 // The content monitor: off unless ABUSE_JUDGE names a provider. When on, a
 // new team's mail is judged before SES and an accepted send may be drawn and
@@ -595,9 +601,7 @@ await queue.scheduleCrons({
   "platform.breaker": async () => {
     // First and on its own: a failure here must not cost the breaker its run.
     try {
-      if ((await recheckTenantPauses(db, tenantPauseDeps)) > 0) {
-        await queue.runCronNow("quota.drain");
-      }
+      await recheckPauses();
     } catch (err) {
       console.error("ses tenant: the pause recheck failed; the next run tries again", err);
     }
@@ -1043,7 +1047,11 @@ await queue.work(
 
 await queue.work(
   "tenant.status",
-  ({ teamId }) => retryTenantStatus(db, { clientForRegion, enabled: sesTenantsEnabled() }, teamId),
+  async ({ teamId }) => {
+    await retryTenantStatus(db, { clientForRegion, enabled: sesTenantsEnabled() }, teamId);
+    // A send refused before ENABLED landed left a pause on record.
+    await recheckPauses(teamId);
+  },
   { pollingIntervalSeconds: 30 },
 );
 
