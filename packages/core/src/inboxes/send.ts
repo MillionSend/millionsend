@@ -40,7 +40,7 @@ import { undeliverableRecipientMessage } from "../recipient-domains.js";
 import { screeningTier } from "../screening.js";
 import { formatMailbox, parseMailbox, parseSingleSender } from "../sender-address.js";
 import { QUOTA_COLUMNS } from "../team-plan.js";
-import { deliverabilityHold, sendRefusalError } from "../team-standing.js";
+import { sendRefusal, sendRefusalError } from "../team-standing.js";
 import { secondsUntil, utcDay } from "../utc-day.js";
 import { enqueueTeamWebhookEvents, type WebhookEnqueue } from "../webhooks.js";
 import { type InboxActor, isAgentActor, recordInboxActivity } from "./activity.js";
@@ -2288,7 +2288,7 @@ export async function forwardToForwardTargets(
   // deadline; re-arm held copies when the hold ends if long pauses make that count.
   if (
     (shared && !(await instanceSettings(db, deps)).sharedInboxSend) ||
-    (await deliverabilityHold(db, teamId))
+    (await sendRefusal(db, teamId))?.reason === "sending_paused"
   ) {
     const wait = waitFor(SHARED_PAUSED_RETRY_MS);
     if (wait) return wait;
