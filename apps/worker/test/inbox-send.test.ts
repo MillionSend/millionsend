@@ -409,4 +409,28 @@ describe("the inbox.forward job", () => {
       await db.select().from(schema.emails).where(eq(schema.emails.inboxId, inbox.id)),
     ).toEqual([]);
   });
+
+  it("holds a copy while SES has the team stopped and passes it on after", async () => {
+    const team = await seedWorld(db, "worker-forward-ses");
+    const inbox = await addInbox(team, {
+      local: "forwarder",
+      safety: { forward_to: [team.owner] },
+    });
+    const threadId = await addThread(team, inbox.id);
+    const received = await receive(team, { inbox, threadId });
+    const job = { receivedEmailId: received.id, inboxId: inbox.id };
+    const again: Date[] = [];
+    const run = () => forwardToOwners(db, team.deps, job, async (at) => void again.push(at));
+    const forwarded = () =>
+      db.select().from(schema.emails).where(eq(schema.emails.inboxId, inbox.id));
+    await db.insert(schema.sesTenantPauses).values({ teamId: team.teamId, region: "sa-east-1" });
+    await run();
+    expect(again).toHaveLength(1);
+    expect(await forwarded()).toEqual([]);
+
+    await db.delete(schema.sesTenantPauses).where(eq(schema.sesTenantPauses.teamId, team.teamId));
+    await run();
+    expect(again).toHaveLength(1);
+    expect(await forwarded()).toHaveLength(1);
+  });
 });
