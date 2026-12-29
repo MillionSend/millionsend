@@ -5,8 +5,11 @@
     "15": "Últimos 15 dias",
     "30": "Últimos 30 dias"
   },
+  "view": {
+    "sent": "Enviados",
+    "received": "Recebidos"
+  },
   "kpi": {
-    "emails": "E-mails",
     "deliverability": "Taxa de entrega",
     "allTimeDelivered": "E-mails entregues — total histórico"
   },
@@ -95,5 +98,16 @@
   "emptyHint": "As métricas aparecem após o primeiro envio — <code>POST /emails</code>.",
   "guardrail": {
     "window": "últimos {days} dias"
+  },
+  "received": {
+    "held": "Retidos para revisão",
+    "allTime": "E-mails recebidos — total histórico",
+    "heldNote": "dos recebidos",
+    "heldRow": "Retidos",
+    "noneHeld": "Nada ficou retido neste período.",
+    "released": "Liberados depois da revisão",
+    "ofReceived": "{count} de {received} recebidos",
+    "top": "Caixas que mais receberam",
+    "all": "Ver todos os e-mails recebidos"
   }
 }
