@@ -18,8 +18,8 @@ import { useTRPC } from "@/lib/trpc";
 import { useLocalDraft } from "@/lib/use-local-draft";
 import { AddressField, CopyFields, CopyLink } from "../address-field";
 import {
+  AttachedFiles,
   AttachmentList,
-  AttachmentPicker,
   FromLine,
   type InboxDetail,
   MessageBody,
@@ -63,6 +63,7 @@ function WritingField<T>({
   placeholder,
   ariaLabel,
   onSubmit,
+  attached,
   disabled,
   autoFocus = false,
 }: {
@@ -74,6 +75,8 @@ function WritingField<T>({
   placeholder: string;
   ariaLabel: string;
   onSubmit: () => void;
+  /** The files that go with it; absent where none can be added. */
+  attached?: ReturnType<typeof useAttachedFiles>;
   disabled: boolean;
   autoFocus?: boolean;
 }) {
@@ -89,6 +92,12 @@ function WritingField<T>({
           onSubmit,
           autoFocus: autoFocus || seed > 0,
           disabled,
+          ...(attached
+            ? {
+                onAttach: attached.add,
+                footer: <AttachedFiles attached={attached} disabled={disabled} />,
+              }
+            : {}),
         }}
         onChange={(change) => writing.setHtml(change.html ?? "")}
       />
@@ -116,6 +125,9 @@ function reveal(box: HTMLElement | null, field: string) {
   box?.scrollIntoView({ block: "nearest" });
   box?.querySelector<HTMLElement>(field)?.focus({ preventScroll: true });
 }
+
+/** What `reveal` keeps under a composer: what its thread's own end keeps (components.css). */
+const CLEAR_OF_EDGE: React.CSSProperties = { scrollMarginBottom: "var(--ms-thread-end)" };
 
 /** Marks a composer that holds something Esc must not close over (ThreadPane reads it). */
 const written = (is: boolean) => ({ "data-draft-editing": is ? "" : undefined });
@@ -242,7 +254,12 @@ export function ReplyComposer({
   const { button, sendFrom, onKeyDown } = useSending(send);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: ⌘↵ for the inputs inside, not a control
-    <div ref={box} style={{ ...COLUMN, gap: 8 }} onKeyDown={onKeyDown(false)} {...written(holds)}>
+    <div
+      ref={box}
+      style={{ ...COLUMN, ...CLEAR_OF_EDGE, gap: 8 }}
+      onKeyDown={onKeyDown(false)}
+      {...written(holds)}
+    >
       <FromLine inbox={inbox} pick={pick} onPick={setPick} disabled={pending} />
       <div
         style={{
@@ -282,6 +299,7 @@ export function ReplyComposer({
         placeholder={t("compose.replyPlaceholder")}
         ariaLabel={t("compose.message")}
         onSubmit={() => send(false)}
+        attached={attached}
         disabled={pending}
         autoFocus={focusAt > 0}
       />
@@ -307,7 +325,6 @@ export function ReplyComposer({
           {t("compose.quote")}
         </label>
       ) : null}
-      <AttachmentPicker attached={attached} disabled={pending} />
       {reply.error || unreadable ? (
         <div role="alert" className="ms-field-error" style={{ margin: 0 }}>
           {unreadable ? t("compose.fileUnreadable") : reply.error?.message}
@@ -468,6 +485,7 @@ export function ForwardComposer({
       aria-label={t("detail.forward")}
       style={{
         ...COLUMN,
+        ...CLEAR_OF_EDGE,
         gap: 14,
         padding: 16,
         border: "1px solid var(--ms-line-strong)",

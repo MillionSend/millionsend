@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, createElement, useState } from "react";
+import { act, createElement, Fragment, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MailyEditorCompact } from "@/components/maily-editor";
@@ -62,20 +62,34 @@ vi.mock("@/lib/trpc", () => {
   const root = at("");
   return { useTRPC: () => root };
 });
-// The editor's html as a plain field: what it is seeded with and what it reports.
+// The editor's html as a plain field: what it is seeded with, what it reports,
+// and the files its paperclip picks (message-editor.test.ts mounts the real one).
+const picked = vi.hoisted(() => ({ files: [] as File[] }));
 vi.mock("@/components/maily-editor/lazy", () => ({
   MessageEditor: (p: {
     value: { html: string };
     onChange: (change: { document: null; html: string }) => void;
     compact: MailyEditorCompact;
   }) =>
-    createElement("input", {
-      "aria-label": p.compact.ariaLabel,
-      defaultValue: p.value.html,
-      autoFocus: p.compact.autoFocus,
-      onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
-        p.onChange({ document: null, html: event.target.value }),
-    }),
+    createElement(
+      Fragment,
+      null,
+      createElement("input", {
+        "aria-label": p.compact.ariaLabel,
+        defaultValue: p.value.html,
+        autoFocus: p.compact.autoFocus,
+        disabled: p.compact.disabled,
+        onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+          p.onChange({ document: null, html: event.target.value }),
+      }),
+      p.compact.onAttach &&
+        createElement(
+          "button",
+          { type: "button", onClick: () => p.compact.onAttach?.(picked.files) },
+          "Attach files",
+        ),
+      p.compact.footer,
+    ),
 }));
 
 const { SendDialog } = await import("@/app/(dashboard)/inboxes/[id]/send-dialog");
@@ -346,6 +360,37 @@ describe("a new email", () => {
     await press("Enter", { metaKey: true });
     expect(send.calls.mock.calls[1]?.[0]).toMatchObject({
       to: ["leo@acme.example", "ops@northwind.example"],
+    });
+  });
+
+  it("sends its files, with nothing to edit while they are read", async () => {
+    await mount();
+    await write();
+    await type(to(), "leo@acme.example");
+    await press(",");
+    const read = FileReader.prototype.readAsDataURL;
+    let finish = () => {};
+    vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementationOnce(function (
+      this: FileReader,
+      file,
+    ) {
+      finish = () => read.call(this, file);
+    });
+    picked.files = [new File(["%PDF"], "invoice.pdf", { type: "application/pdf" })];
+    await click(button("Attach files"));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("invoice.pdf");
+    await click(button("Send"));
+    expect(send.calls).not.toHaveBeenCalled();
+    for (const field of [to(), $<HTMLInputElement>("#send-subject"), message()]) {
+      expect(field.disabled).toBe(true);
+    }
+    expect(button("Remove invoice.pdf").disabled).toBe(true);
+    await act(async () => finish());
+    await vi.waitFor(() => expect(send.calls).toHaveBeenCalledOnce());
+    expect(send.calls.mock.calls[0]?.[0]).toMatchObject({
+      attachments: [
+        { filename: "invoice.pdf", content: btoa("%PDF"), contentType: "application/pdf" },
+      ],
     });
   });
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxDetail } from "@/app/(dashboard)/inboxes/parts";
@@ -32,6 +32,7 @@ const server = vi.hoisted(() => ({
   thread: {} as Record<string, unknown> | undefined,
   threadFailed: false,
   messages: [] as unknown[],
+  drafts: [] as { id: string }[],
   hasNextPage: false,
   refetchInterval: undefined as unknown,
   calls: [] as [string, Record<string, unknown>][],
@@ -49,7 +50,8 @@ vi.mock("@tanstack/react-query", async () => {
         "inboxes.threads.get.queryOptions": server.thread,
         "inboxes.labels.list.queryOptions": [],
         "inboxes.addresses.queryOptions": [],
-        "inboxes.drafts.list.queryOptions": { items: [] },
+        "inboxes.drafts.list.queryOptions": { items: server.drafts },
+        "inboxes.drafts.get.queryOptions": server.drafts[0],
       }[path],
     }),
     useInfiniteQuery: ({ refetchInterval }: { refetchInterval: () => number | false }) => {
@@ -108,22 +110,35 @@ vi.mock("@/lib/trpc", () => {
   const root = at("");
   return { useTRPC: () => root };
 });
-// The editor as a plain field: what it is seeded with, what it reports, and
-// the contenteditable a composer looks for to focus it.
+// The editor as a plain field: what it is seeded with, what it reports, the
+// contenteditable a composer looks for to focus it, and the files its
+// paperclip picks (message-editor.test.ts mounts the real one).
+const picked = vi.hoisted(() => ({ files: [] as File[] }));
 vi.mock("@/components/maily-editor/lazy", () => ({
   MessageEditor: (p: {
     value: { html: string };
     onChange: (change: { document: null; html: string }) => void;
     compact: MailyEditorCompact;
   }) =>
-    createElement("input", {
-      contentEditable: true,
-      "aria-label": p.compact.ariaLabel,
-      defaultValue: p.value.html,
-      autoFocus: p.compact.autoFocus,
-      onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
-        p.onChange({ document: null, html: event.target.value }),
-    }),
+    createElement(
+      Fragment,
+      null,
+      createElement("input", {
+        contentEditable: true,
+        "aria-label": p.compact.ariaLabel,
+        defaultValue: p.value.html,
+        autoFocus: p.compact.autoFocus,
+        onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+          p.onChange({ document: null, html: event.target.value }),
+      }),
+      p.compact.onAttach &&
+        createElement(
+          "button",
+          { type: "button", onClick: () => p.compact.onAttach?.(picked.files) },
+          "Attach files",
+        ),
+      p.compact.footer,
+    ),
 }));
 
 const { ThreadPane } = await import("@/app/(dashboard)/inboxes/[id]/thread-pane");
@@ -204,6 +219,7 @@ beforeEach(() => {
   Object.assign(server, {
     threadFailed: false,
     messages: [],
+    drafts: [],
     hasNextPage: false,
     calls: [],
     fail: {},
@@ -577,6 +593,62 @@ describe("forwarding a message", () => {
     await click(primary(replyBox()));
     expect(last()?.[1]).toMatchObject({ emailId: "m1" });
     expect(replyBox().textContent).toContain("To leo@northwind.example");
+  });
+});
+
+describe("attaching files", () => {
+  async function attach(within: ParentNode, ...files: File[]) {
+    picked.files = files;
+    await click(button("Attach files", within));
+  }
+  const pdf = new File(["%PDF"], "label.pdf", { type: "application/pdf" });
+  const notes = new File(["hello"], "notes.txt", { type: "text/plain" });
+  const asSent = { filename: "label.pdf", content: btoa("%PDF"), contentType: "application/pdf" };
+
+  it("sends the files picked, without one taken off again, and lets none change on the way", async () => {
+    await open([received("m1", LEO)]);
+    await type(reply(), "The label is attached.");
+    await attach(replyBox(), pdf, notes);
+    expect(replyBox().textContent).toContain("label.pdf");
+    await click(button("Remove notes.txt"));
+    server.held = [];
+    await click(primary(replyBox()));
+    await vi.waitFor(() => expect(last()?.[0]).toBe("reply"));
+    expect(last()?.[1].attachments).toEqual([asSent]);
+    expect(button("Remove label.pdf").disabled).toBe(true);
+    await answered();
+    await vi.waitFor(() => expect(replyBox().textContent).not.toContain("label.pdf"));
+  });
+
+  it("offers no paperclip on a forward, which carries the original's files", async () => {
+    await open([received("m1", LEO)]);
+    await click(button("Forward", replyBox()));
+    expect(button("Attach files", forwardBox())).toBeUndefined();
+  });
+
+  it("keeps a held draft's files until they are removed, then takes new ones", async () => {
+    server.drafts = [
+      {
+        id: "d1",
+        thread_id: "t1",
+        status: "pending_approval",
+        approval_reasons: [],
+        created_at: at,
+        html: "<p>Hello</p>",
+        text: "Hello",
+        attachments: [{ id: "a1", filename: "old.pdf", size: 10 }],
+      } as { id: string },
+    ];
+    await open([]);
+    await click(button("Edit"));
+    expect(container.textContent).toContain("old.pdf");
+    expect(button("Attach files")).toBeUndefined();
+    await click(button("Remove files"));
+    expect(container.textContent).not.toContain("old.pdf");
+    await attach(container, pdf);
+    await click(button("Save"));
+    await vi.waitFor(() => expect(last()?.[0]).toBe("drafts.update"));
+    expect(last()?.[1].patch).toMatchObject({ attachments: [asSent] });
   });
 });
 
