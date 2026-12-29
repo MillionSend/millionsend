@@ -535,6 +535,15 @@ describe("a tenant SES stopped", () => {
     expect(await audited()).toEqual([[null, "team.ses_tenant_paused", `team:${teamId}`]]);
   });
 
+  it("does not report again a pause told before the column that says whose it is", async () => {
+    await db.insert(schema.sesTenantPauses).values({ teamId, region, notifiedAt: new Date() });
+    await recheckTenantPauses(db, deps());
+    expect(mails).toEqual([]);
+    status = "ENABLED";
+    expect(await recheckTenantPauses(db, deps())).toBe(1);
+    expect(mails.map((m) => m.kind)).toEqual(["team.ses_resumed"]);
+  });
+
   it("remembers a stop SES made on a team we then suspended, and says so after the reinstatement", async () => {
     await insertDomain(teamId, "acme.dev");
     const byPolicy = async () => true;

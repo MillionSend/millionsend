@@ -293,8 +293,10 @@ export async function recheckTenantPauses(
       console.warn(`ses tenant: status unreadable for team ${pause.teamId}`, err);
       return "unreadable" as const;
     });
+    // A row from before stopped_by existed says it by the mail alone.
+    const reported = stoppedBy === "ses" || notifiedAt !== null;
     if (stop) {
-      if (stoppedBy === "ses") {
+      if (reported) {
         if (!notifiedAt) await tellPaused(db, deps, pause);
         continue;
       }
@@ -308,7 +310,7 @@ export async function recheckTenantPauses(
     if (!(await clearSesTenantPause(db, pause))) continue;
     lifted += 1;
     // Never reported, so there is nothing to call off.
-    if (stoppedBy !== "ses") continue;
+    if (!reported) continue;
     await auditPause(db, pause, false);
     await mailOperator(db, deps, pause, false);
   }
