@@ -281,10 +281,14 @@ async function receivedOverview(db: Db, teamId: string) {
  * Each message with what the pane shows beyond the wire: for received mail
  * who released it and when, named as the Received page names them (both null
  * for mail never released), and signed links to its files and source (null
- * for mail carrying malware); for sent mail the message it passed on, and
+ * for mail carrying malware, and without `links`); for sent mail the message it passed on, and
  * when it goes out while it still waits to.
  */
-async function threadMessages(db: Db, teamId: string, inboxId: string, items: ThreadEmailWire[]) {
+async function threadMessages(
+  db: Db,
+  p: { teamId: string; inboxId: string; items: ThreadEmailWire[]; links: boolean },
+) {
+  const { teamId, inboxId, items } = p;
   const m = schema.receivedEmailInboxes;
   const ids = items.flatMap((item) =>
     item.direction === "inbound" && item.screening.verdict === "released" ? [item.id] : [],
@@ -334,7 +338,7 @@ async function threadMessages(db: Db, teamId: string, inboxId: string, items: Th
       };
     }
     const link = (attachmentId?: string) =>
-      item.virus_verdict === "fail"
+      !p.links || item.virus_verdict === "fail"
         ? null
         : signReceivedDownload({ ...signing, teamId, emailId: item.id, attachmentId }).url;
     return {
@@ -349,14 +353,13 @@ async function threadMessages(db: Db, teamId: string, inboxId: string, items: Th
   });
 }
 
-/** Support view: thread messages and drafts read as their envelope, never their content or a link to it. */
+/** Support view: thread messages and drafts read as their envelope, never their content. */
 function withoutContent<T extends { html: string | null; text: string | null }>(item: T): T {
   return {
     ...item,
     html: null,
     text: null,
     ...("extracted_text" in item ? { extracted_text: null } : {}),
-    ...("raw_url" in item ? { raw_url: null } : {}),
   };
 }
 
@@ -770,7 +773,12 @@ export const inboxesRouter = router({
         });
         if ("error" in result) throw inboxFailure(result.error);
         const page = idPage(result);
-        const items = await threadMessages(ctx.db, ctx.teamId, input.inboxId, page.items);
+        const items = await threadMessages(ctx.db, {
+          teamId: ctx.teamId,
+          inboxId: input.inboxId,
+          items: page.items,
+          links: !envelopeOnly,
+        });
         return { ...page, items: envelopeOnly ? items.map(withoutContent) : items };
       }),
 

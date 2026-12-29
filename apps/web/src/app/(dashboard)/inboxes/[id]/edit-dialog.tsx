@@ -1,6 +1,6 @@
 "use client";
 
-import { FROM_NAME_MAX, INBOX_NAME_MAX } from "@millionsend/core/inbox-username";
+import { FROM_NAME_MAX, INBOX_NAME_MAX, SIGNATURE_MAX } from "@millionsend/core/inbox-username";
 import { REPLY_FROM_NAMES, teammateNames } from "@millionsend/core/reply-from-rules";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -16,7 +16,7 @@ import { type InboxDetail, nameReviewError, type ReplyFromMode } from "../parts"
 const KEEP = "keep";
 const EXPIRY = [KEEP, "never", "1h", "24h", "7d", "30d"] as const;
 
-/** The inbox's name, the sender name on its mail, how teammates' sends are named, and a new lifetime counted from now. */
+/** The inbox's name, the sender name on its mail, how teammates' sends are named and signed, and a new lifetime counted from now. */
 export function EditDialog({
   inbox,
   open,
@@ -33,6 +33,7 @@ export function EditDialog({
   const [name, setName] = useState(inbox.name);
   const [fromName, setFromName] = useState(inbox.from_name ?? "");
   const [replyFrom, setReplyFrom] = useState(inbox.reply_from_name);
+  const [signature, setSignature] = useState(inbox.signature ?? "");
   const [expires, setExpires] = useState<(typeof EXPIRY)[number]>(KEEP);
   // biome-ignore lint/correctness/useExhaustiveDependencies: seeded on open only; a refetch while open must not overwrite what is being typed
   useEffect(() => {
@@ -40,6 +41,7 @@ export function EditDialog({
     setName(inbox.name);
     setFromName(inbox.from_name ?? "");
     setReplyFrom(inbox.reply_from_name);
+    setSignature(inbox.signature ?? "");
     setExpires(KEEP);
   }, [open]);
   const save = useMutation(
@@ -62,6 +64,7 @@ export function EditDialog({
     ...(name.trim() !== inbox.name ? { name: name.trim() } : {}),
     ...(fromName.trim() !== (inbox.from_name ?? "") ? { fromName: fromName.trim() } : {}),
     ...(replyFrom !== inbox.reply_from_name ? { replyFromName: replyFrom } : {}),
+    ...(signature.trim() !== (inbox.signature ?? "") ? { signature: signature.trim() } : {}),
     ...(expires === KEEP ? {} : { expiresIn: expires === "never" ? null : expires }),
   };
   const submit = () => {
@@ -140,6 +143,22 @@ export function EditDialog({
             </p>
           </fieldset>
         )}
+        <div className="ms-field">
+          <label htmlFor="inbox-edit-signature">{t("edit.signature")}</label>
+          <textarea
+            id="inbox-edit-signature"
+            className="ms-input"
+            style={{ display: "block", width: "100%", minHeight: 76, resize: "vertical" }}
+            value={signature}
+            maxLength={SIGNATURE_MAX}
+            placeholder={t("edit.signaturePlaceholder")}
+            disabled={save.isPending}
+            onChange={(event) => setSignature(event.target.value)}
+          />
+          <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--ms-muted)" }}>
+            {t("edit.signatureHint")}
+          </p>
+        </div>
         <div className="ms-field">
           <label htmlFor="inbox-edit-expires">{t("expires.label")}</label>
           <Select

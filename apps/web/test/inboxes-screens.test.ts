@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import * as core from "@millionsend/core";
 import { LABEL_COLORS } from "@millionsend/core/inbox-organize";
 import type { InboxSafety } from "@millionsend/db/schema";
 import { type ComponentProps, createElement } from "react";
@@ -7,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InboxDetail, ThreadMessage, ThreadRow } from "@/app/(dashboard)/inboxes/parts";
 import { authenticatedSender, dkimSignerDomains, grayExplanation } from "@/lib/auth-result";
 import { typedAllowlistEntry } from "@/lib/email-input";
+import { forwardSubject } from "@/lib/email-preview";
 import { WEBHOOK_EVENT_META, WEBHOOK_EVENT_TYPES } from "@/lib/webhook-events";
 
 const en = {
@@ -141,6 +143,7 @@ const {
   FromLine,
   QuarantinedBadge,
   replyAllAdds,
+  replyGoesTo,
   replyTarget,
   TrustBadge,
 } = await import("@/app/(dashboard)/inboxes/parts");
@@ -837,13 +840,32 @@ describe("inbox screens", () => {
   it("answers the newest message the inbox sent or let in, never held mail", () => {
     const inbound = (id: string, verdict: string) =>
       ({ id, direction: "inbound", screening: { verdict } }) as ThreadMessage;
-    const sent = { id: "sent", direction: "outbound" } as ThreadMessage;
+    const sent = {
+      id: "sent",
+      direction: "outbound",
+      forward_of: null,
+      scheduled_at: null,
+    } as ThreadMessage;
     const held = [inbound("quarantined", "quarantined"), inbound("pending", "pending")];
     expect(replyTarget([inbound("clean", "clean"), sent, ...held])?.id).toBe("sent");
     expect(
       replyTarget([inbound("suspicious", "suspicious"), inbound("released", "released")])?.id,
     ).toBe("released");
     expect(replyTarget(held)).toBeUndefined();
+  });
+
+  it("starts a forward's subject as the server words one left out", () => {
+    for (const subject of [
+      "Invoice",
+      "Re: Invoice",
+      " fwd: Invoice",
+      "FW: Invoice",
+      "Enc: x",
+      "",
+      null,
+    ]) {
+      expect(forwardSubject(subject), String(subject)).toBe(core.forwardSubject(subject));
+    }
   });
 
   it("offers Reply all only when it adds someone, as the server copies them", () => {
@@ -858,6 +880,7 @@ describe("inbox screens", () => {
       to: ["support@acme.example", "Bruno Lima <bruno@example.com>"],
       cc: ["CARLA@example.com", "ana@example.com", "support@mx.acme.example"],
     };
+    expect(replyGoesTo(inbound)).toEqual(["ana@example.com"]);
     expect(replyAllAdds(inbound, inbox)).toEqual(["bruno@example.com", "CARLA@example.com"]);
     // A Reply-To takes the reply, and reply all copies only To and Cc, never the sender.
     expect(
@@ -866,6 +889,8 @@ describe("inbox screens", () => {
         inbox,
       ),
     ).toEqual([]);
+    const twoDesks = { ...inbound, reply_to: ["Help <help@example.com>", "desk@example.com"] };
+    expect(replyGoesTo(twoDesks)).toEqual(["help@example.com", "desk@example.com"]);
     // The inbox's own send: its To gets the reply, its Cc the reply all.
     const sent = {
       direction: "outbound" as const,
@@ -874,6 +899,7 @@ describe("inbox screens", () => {
       to: ["ana@example.com", "bruno@example.com"],
       cc: [],
     };
+    expect(replyGoesTo(sent)).toEqual(sent.to);
     expect(replyAllAdds(sent, inbox)).toEqual([]);
     expect(
       replyAllAdds({ ...sent, cc: ["carla@example.com", "support@acme.example"] }, inbox),
@@ -1418,6 +1444,35 @@ describe("where held mail is released", () => {
     expect(html.match(/type="checkbox"/g)).toHaveLength(2);
   });
 
+  it("links a draft's subject to its thread, and opens one that has none from a button", () => {
+    const draft = (id: string, thread_id: string | null) => ({
+      id,
+      status: "pending_approval",
+      to: ["x@other.example"],
+      subject: `About ${id}`,
+      snippet: null,
+      thread_id,
+      approval_reasons: ["send_policy"],
+      answered_from: null,
+    });
+    const html = answered(
+      {
+        "inboxes.drafts.list.queryOptions": { items: [draft("d1", "t1"), draft("d2", null)] },
+        "inboxes.quarantine.list.queryOptions": { items: [] },
+      },
+      () =>
+        renderToStaticMarkup(
+          createElement(ReviewTab, {
+            inbox: { id: "i1", kind: "agent", expired: false } as InboxDetail,
+          }),
+        ),
+    );
+    expect(html).toMatch(/<a [^>]*href="\/inboxes\/i1\?thread=t1"[^>]*>.*?About d1.*?<\/a>/);
+    expect(html).toMatch(
+      /<button type="button" class="ms-lead-value"[^>]*aria-haspopup="dialog"[^>]*><span class="ms-truncate">About d2<\/span><\/button>/,
+    );
+  });
+
   const receivedPage = {
     id: "e1",
     from: "security@acme-it-support.test",
@@ -1488,6 +1543,28 @@ describe("where held mail is released", () => {
     );
     expect(banner).toContain(RELEASE);
     expect(html.split(RELEASE)).toHaveLength(2);
+  });
+
+  it("offers Forward only once the inbox it goes out from let the mail in", () => {
+    const FORWARD = ">Forward</button>";
+    const member = (verdict: string, deliveredAt: Date | null, inboxId = "i1") => ({
+      ...receivedPage.memberships[0],
+      inboxId,
+      verdict,
+      deliveredAt,
+    });
+    const page = (...memberships: ReturnType<typeof member>[]) =>
+      renderReceived({ memberships: memberships as never });
+    expect(page(member("quarantined", null))).not.toContain(FORWARD);
+    expect(page(member("pending", null))).not.toContain(FORWARD);
+    expect(page(member("released", new Date()))).toContain(FORWARD);
+    // Held in one inbox and let into another, it goes out from the second.
+    expect(page(member("quarantined", null), member("clean", new Date(), "i2"))).toContain(FORWARD);
+    // A catch-all's mail belongs to no inbox, and nothing screens it.
+    expect(page()).toContain(FORWARD);
+    expect(
+      renderReceived({ memberships: [], virus: { verdict: "fail", signature: null } }),
+    ).not.toContain(FORWARD);
   });
 
   it("tells a person why a flagged message reached their inbox", () => {

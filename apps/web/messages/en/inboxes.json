@@ -265,7 +265,7 @@
     "save": "Save draft",
     "removeFiles": "Remove files",
     "approve": "Approve and send",
-    "view": "Read and decide",
+    "closeEditing": "Your changes to this draft aren't saved. Close anyway?",
     "to": "To {addresses}",
     "cc": "Cc {addresses}",
     "bcc": "Bcc {addresses}"

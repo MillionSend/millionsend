@@ -2,9 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Breakable } from "@/components/breakable";
+import { confirmDialog } from "@/components/confirm-dialog";
 import { LeadCell } from "@/components/lead-cell";
+import { Modal } from "@/components/modal";
 import { RelativeTime } from "@/components/relative-time";
 import { Skeleton } from "@/components/skeleton";
 import { mutedDash, Table } from "@/components/table";
@@ -15,6 +17,7 @@ import { useTRPC } from "@/lib/trpc";
 import { StateCard } from "../../emails/list-parts";
 import { approvalReasonList, confirmDiscard, type InboxDetail, TrustTile } from "../parts";
 import { ReleaseButton } from "../release-dialog";
+import { DraftCard } from "./thread-pane";
 
 const heading: React.CSSProperties = { margin: "0 0 10px" };
 
@@ -50,8 +53,40 @@ export function ReviewTab({ inbox }: { inbox: InboxDetail }) {
   const [bulkBusy, setBulkBusy] = useState(false);
   const busy = approve.isPending || reject.isPending || bulkBusy;
 
-  if (drafts.isPending || held.isPending) return <Skeleton width="50%" height={14} />;
   const pending = (drafts.data?.items ?? []).filter((d) => d.status === "pending_approval");
+  // Approved or discarded, a draft leaves the list, which closes its dialog.
+  const [openId, setOpenId] = useState<string | null>(null);
+  const opened = pending.find((draft) => draft.id === openId);
+  const closeDraft = useCallback(async () => {
+    const editing = document.querySelector("[data-draft-editing]");
+    if (editing) {
+      const ok = await confirmDialog({
+        message: t("draft.closeEditing"),
+        confirmLabel: t("close"),
+        danger: true,
+        local: true,
+      });
+      if (!ok) {
+        editing.querySelector<HTMLElement>('[contenteditable="true"]')?.focus();
+        return;
+      }
+    }
+    setOpenId(null);
+  }, [t]);
+  const opener = useRef<HTMLElement | null>(null);
+  const isOpen = opened !== undefined;
+  // Focus goes back to the subject, or to this tab once its row is gone.
+  useEffect(() => {
+    const subject = opener.current;
+    if (isOpen || !subject) return;
+    opener.current = null;
+    (subject.isConnected
+      ? subject
+      : document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    )?.focus();
+  }, [isOpen]);
+
+  if (drafts.isPending || held.isPending) return <Skeleton width="50%" height={14} />;
   const quarantined = held.data?.items ?? [];
   // A refresh can drop a selected draft; only what is still pending counts.
   const chosen = pending.filter((draft) => selected.has(draft.id));
@@ -153,7 +188,12 @@ export function ReviewTab({ inbox }: { inbox: InboxDetail }) {
                     value={draft.subject ?? t("noSubject")}
                     {...(draft.thread_id
                       ? { href: `/inboxes/${inbox.id}?thread=${draft.thread_id}` }
-                      : {})}
+                      : {
+                          onOpen: (event) => {
+                            opener.current = event.currentTarget;
+                            setOpenId(draft.id);
+                          },
+                        })}
                     tail={draft.snippet}
                   />
                   <td style={{ fontSize: 12.5, whiteSpace: "normal", minWidth: 200 }}>
@@ -226,6 +266,25 @@ export function ReviewTab({ inbox }: { inbox: InboxDetail }) {
               </button>
             </div>
           ) : null}
+          <Modal
+            open={isOpen}
+            onClose={closeDraft}
+            size="wide"
+            title={opened?.subject ?? t("noSubject")}
+          >
+            {opened ? (
+              <div style={{ padding: "12px 0 28px" }}>
+                <DraftCard
+                  key={opened.id}
+                  inboxId={inbox.id}
+                  draftId={opened.id}
+                  reasons={opened.approval_reasons}
+                  onChange={refresh}
+                  envelope
+                />
+              </div>
+            ) : null}
+          </Modal>
         </section>
       ) : null}
 

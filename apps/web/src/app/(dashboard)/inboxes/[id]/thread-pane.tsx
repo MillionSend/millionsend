@@ -7,15 +7,14 @@ import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { DotParts } from "@/components/dot-parts";
 import {
-  ArchiveIcon,
+  ClockIcon,
   FolderInputIcon,
+  ForwardIcon,
   InboxIcon,
+  ReplyIcon,
   RestoreIcon,
-  SpamIcon,
-  TrashIcon,
   XIcon,
 } from "@/components/icons/mail-icons";
-import { MailFrame, MailText } from "@/components/mail-frame";
 import { MessageEditor } from "@/components/maily-editor/lazy";
 import { PopoverMenu } from "@/components/popover-menu";
 import { RelativeTime } from "@/components/relative-time";
@@ -25,9 +24,8 @@ import { StatusBadge } from "@/components/status-badge";
 import { toast } from "@/components/toast";
 import { Tooltip } from "@/components/tooltip";
 import { WarnCard } from "@/components/warn-card";
-import { authenticatedSender } from "@/lib/auth-result";
 import { isForwardSubject } from "@/lib/email-preview";
-import { addrSpec, formatBytes, formatRelative, mailDomain, senderName } from "@/lib/format";
+import { addrSpec, formatDayTime, formatRelative, senderName } from "@/lib/format";
 import { htmlToText, textAsHtml } from "@/lib/html";
 import { isReadOnly } from "@/lib/read-only";
 import { useTRPC } from "@/lib/trpc";
@@ -35,13 +33,18 @@ import { useEscape } from "@/lib/use-escape";
 import { useRefreshInboxUnread } from "@/lib/use-inbox-unread";
 import { StateCard } from "../../emails/list-parts";
 import {
+  AttachmentList,
   AttachmentPicker,
   approvalReasonWords,
   confirmDiscard,
+  FOLDER_ICONS,
   heldWhy,
   holdOf,
   type InboundScreening,
   type InboxDetail,
+  MessageBody,
+  MOVE_TO,
+  type MoveFolder,
   messageHref,
   QuarantinedBadge,
   ReleasedBadge,
@@ -52,16 +55,9 @@ import {
   useAttachedFiles,
 } from "../parts";
 import { ReleaseButton } from "../release-dialog";
-import { ReplyComposer } from "./composers";
+import { ForwardComposer, type ForwardMode, ReplyComposer } from "./composers";
 import { LabelBadge, LabelsMenu } from "./labels";
 
-const MOVE_TO = ["inbox", "archive", "spam", "trash"] as const;
-const FOLDER_ICONS: Record<(typeof MOVE_TO)[number], React.ReactNode> = {
-  inbox: <InboxIcon />,
-  archive: <ArchiveIcon />,
-  spam: <SpamIcon />,
-  trash: <TrashIcon />,
-};
 // Longhands, not the border shorthand: when a card's own borderColor goes away,
 // React clears it to "", which would leave the shorthand's border in currentColor.
 const card: React.CSSProperties = {
@@ -71,8 +67,29 @@ const card: React.CSSProperties = {
   borderRadius: 12,
   background: "var(--ms-panel)",
   padding: "14px 16px",
+  // A long address or file name is cut or wrapped, never widening the pane.
+  minWidth: 0,
 };
 const muted: React.CSSProperties = { fontSize: 12, color: "var(--ms-muted)" };
+const notice: React.CSSProperties = {
+  margin: "10px 0 0",
+  fontSize: 13,
+  color: "var(--ms-muted)",
+};
+
+/**
+ * What a message offers: held mail waits for its release, malware is never
+ * passed on, and a send that is canceled or still waits has reached no one to
+ * write to again.
+ */
+function offersOf(message: ThreadMessage): { reply: boolean; forward: boolean } {
+  if (message.direction === "outbound") {
+    return { reply: message.scheduled_at === null && message.status !== "canceled", forward: true };
+  }
+  const { verdict } = message.screening;
+  const held = verdict === "pending" || verdict === "quarantined";
+  return { reply: !held, forward: !held && message.virus_verdict !== "fail" };
+}
 
 export function ThreadPane({
   inbox,
@@ -161,21 +178,69 @@ export function ThreadPane({
     }
     update.mutate({ ...ref, removeLabelId: labelId });
   };
-  // A draft being edited is held nowhere else: Esc leaves the pane open with it.
+  // The message picked to answer; none means the thread's own reply target.
+  const [answering, setAnswering] = useState<string | null>(null);
+  const [forwarding, setForwarding] = useState<{
+    message: ThreadMessage;
+    mode: ForwardMode;
+  } | null>(null);
+  // Goes up each time a click asks to write: the composer then takes focus.
+  const [focusAt, setFocusAt] = useState(0);
+  const answer = (message: ThreadMessage) => {
+    setAnswering(message.id);
+    setForwarding(null);
+    setFocusAt((n) => n + 1);
+  };
+  const forward = (message: ThreadMessage, mode: ForwardMode) => {
+    setForwarding({ message, mode });
+    setFocusAt((n) => n + 1);
+  };
+  const items = messages.data?.pages.flatMap((page) => page.items) ?? [];
+  // Messages load oldest first: the newest is known once the last page is in.
+  const newest = messages.hasNextPage ? undefined : items[items.length - 1];
+  const target =
+    items.find((message) => message.id === answering) ??
+    (messages.hasNextPage ? undefined : replyTarget(items));
+  // The reply box under it takes focus as it shows again; with none, the forwarded card does.
+  const closeForward = () => {
+    setForwarding(null);
+    if (target || !forwarding) return;
+    setFocusAt(0);
+    paneRef.current
+      ?.querySelector<HTMLElement>(
+        `[data-message="${CSS.escape(forwarding.message.id)}"] [aria-haspopup="menu"]`,
+      )
+      ?.focus();
+  };
+  // Esc closes the innermost thing, and nothing that holds what someone wrote.
   useEscape(() => {
-    if (!paneRef.current?.querySelector("textarea, [data-draft-editing]")) close();
+    const writing = (within: string) =>
+      paneRef.current?.querySelector(`${within}[data-draft-editing]`);
+    if (forwarding) {
+      if (!writing("section")) closeForward();
+    } else if (!writing("")) close();
   });
-  const moveTo = (folder: (typeof MOVE_TO)[number]) =>
+  const moveTo = (folder: MoveFolder) => {
+    // A thread can't be moved back to Sent, so one that came from there has no Undo.
+    const from = MOVE_TO.find((name) => name === thread.data?.folder);
     update.mutate(
       { ...ref, folder },
       {
         // The thread has left the list beside it, so the pane goes too.
         onSuccess: () => {
-          toast(t("movedTo", { folder }));
+          toast(
+            t("movedTo", { folder }),
+            "success",
+            from && {
+              label: t("undo"),
+              onSelect: () => update.mutate({ ...ref, folder: from }),
+            },
+          );
           closePane(true);
         },
       },
     );
+  };
 
   if (thread.isError) {
     return (
@@ -187,13 +252,10 @@ export function ThreadPane({
       />
     );
   }
-  const items = messages.data?.pages.flatMap((page) => page.items) ?? [];
   const pending = (drafts.data?.items ?? []).filter(
     (draft) => draft.thread_id === threadId && draft.status === "pending_approval",
   );
-  // Messages load oldest first: the newest is known once the last page is in.
-  const newest = messages.hasNextPage ? undefined : items[items.length - 1];
-  const target = messages.hasNextPage ? undefined : replyTarget(items);
+  const canSend = !inbox.expired && !isReadOnly();
   const summary = thread.data;
   const labelIds = summary?.labels.map((label) => label.id) ?? [];
 
@@ -313,7 +375,18 @@ export function ThreadPane({
         </div>
       ) : (
         items.map((message) => (
-          <MessageCard key={message.id} message={message} inbox={inbox} onChange={refresh} />
+          <MessageCard
+            key={message.id}
+            message={message}
+            inbox={inbox}
+            onChange={refresh}
+            {...(canSend
+              ? {
+                  onReply: () => answer(message),
+                  onForward: (mode: ForwardMode) => forward(message, mode),
+                }
+              : {})}
+          />
         ))
       )}
       {messages.hasNextPage ? (
@@ -338,8 +411,39 @@ export function ThreadPane({
         />
       ))}
 
-      {target && !inbox.expired ? (
-        <ReplyComposer inbox={inbox} threadId={threadId} target={target} onSent={refresh} />
+      {forwarding && canSend ? (
+        <ForwardComposer
+          key={forwarding.message.id}
+          inbox={inbox}
+          threadId={threadId}
+          message={forwarding.message}
+          mode={forwarding.mode}
+          onMode={(mode) => setForwarding({ ...forwarding, mode })}
+          focusAt={focusAt}
+          closeLabel={t(target ? "compose.backToReply" : "close")}
+          onClose={closeForward}
+          onSent={() => {
+            refresh();
+            closeForward();
+          }}
+        />
+      ) : null}
+      {target && canSend ? (
+        // Kept under a forward, so a half-written reply is still there after it.
+        <div hidden={forwarding !== null}>
+          <ReplyComposer
+            inbox={inbox}
+            threadId={threadId}
+            target={target}
+            focusAt={forwarding ? 0 : focusAt}
+            onSent={() => {
+              // With newer messages still to load there is no other target to go back to.
+              if (!messages.hasNextPage) setAnswering(null);
+              refresh();
+            }}
+            onForward={offersOf(target).forward ? () => forward(target, "inline") : undefined}
+          />
+        </div>
       ) : null}
     </section>
   );
@@ -349,25 +453,49 @@ export function MessageCard({
   message,
   inbox,
   onChange,
+  onReply,
+  onForward,
 }: {
   message: ThreadMessage;
   inbox: InboxDetail;
   onChange: () => void;
+  /** Answers this message; absent where nothing can be sent. */
+  onReply?: () => void;
+  onForward?: (mode: ForwardMode) => void;
 }) {
   const t = useTranslations("inboxes");
+  const router = useRouter();
   const inbound = message.direction === "inbound";
   const verdict = inbound ? message.screening.verdict : null;
   const held = verdict === "quarantined";
   const releasedAt = inbound && verdict === "released" ? message.screening.released_at : null;
+  const forwarded = !inbound && message.forward_of !== null;
   // A forward's quoted original is what the sender wants read.
-  const forward = isForwardSubject(message.subject);
+  const forward = forwarded || isForwardSubject(message.subject);
+  const offers = offersOf(message);
+  const source = inbound ? message.raw_url : null;
+  const files = [
+    ...(inbound && offers.forward && onForward
+      ? [{ label: t("message.forwardFile"), onSelect: () => onForward("attachment") }]
+      : []),
+    ...(source
+      ? [{ label: t("detail.downloadRaw"), onSelect: () => window.location.assign(source) }]
+      : []),
+  ];
   return (
-    <article style={held ? { ...card, borderColor: "var(--ms-danger-border)" } : card}>
+    <article
+      data-message={message.id}
+      style={held ? { ...card, borderColor: "var(--ms-danger-border)" } : card}
+    >
       <header style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <span style={{ fontWeight: 600, color: "var(--ms-bone)" }}>{senderName(message.from)}</span>
-        <span className="ms-mono" style={muted}>
-          {addrSpec(message.from)}
-        </span>
+        {inbound ? (
+          <span className="ms-mono" style={muted}>
+            {addrSpec(message.from)}
+          </span>
+        ) : (
+          <SentTo message={message} />
+        )}
         {inbound ? (
           <>
             <TrustBadge trust={message.screening.sender_trust} />
@@ -386,34 +514,62 @@ export function MessageCard({
             ) : null}
           </>
         ) : (
-          <StatusBadge status={message.status} />
+          <>
+            {forwarded ? (
+              <span className="ms-badge ms-badge-neutral">{t("message.forwarded")}</span>
+            ) : null}
+            <StatusBadge status={message.status} />
+          </>
         )}
-        <span style={{ ...muted, marginLeft: "auto" }}>
-          <RelativeTime date={message.received_at} />
+        <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <span style={{ ...muted, whiteSpace: "nowrap" }}>
+            <RelativeTime date={message.received_at} />
+          </span>
+          <span style={{ display: "inline-flex", margin: "-4px -8px -4px -4px" }}>
+            {offers.reply && onReply ? (
+              <CardAction label={t("detail.reply")} onClick={onReply}>
+                <ReplyIcon size={15} />
+              </CardAction>
+            ) : null}
+            {offers.forward && onForward ? (
+              <CardAction label={t("detail.forward")} onClick={() => onForward("inline")}>
+                <ForwardIcon size={15} />
+              </CardAction>
+            ) : null}
+            <PopoverMenu
+              ariaLabel={t("message.actions")}
+              items={[
+                ...files,
+                ...(files.length > 0 ? [null] : []),
+                { label: t("openEmail"), onSelect: () => router.push(messageHref(message)) },
+              ]}
+            />
+          </span>
         </span>
       </header>
       {inbound && held ? (
         <HeldNotice kind={inbox.kind} screening={message.screening} />
       ) : verdict === "pending" ? (
-        <p style={{ margin: "10px 0 0", fontSize: 13, color: "var(--ms-muted)" }}>
-          {t("message.screening")}
-        </p>
+        <p style={notice}>{t("message.screening")}</p>
       ) : inbound && message.screening.warning ? (
         <WarnCard>{t(`warning.${message.screening.warning}`)}</WarnCard>
       ) : null}
-      {/* Held mail keeps its text, whole: it is read to decide on a release. */}
-      {message.html && !held ? (
-        <MailFrame
-          html={message.html}
-          title={t("mail.title", { name: senderName(message.from) })}
-          domain={mailDomain(addrSpec(message.from))}
-          authenticated={inbound && authenticatedSender(message.screening.sender_trust)}
-          foldQuote={!forward}
+      {inbound ? null : message.status === "canceled" ? (
+        <p style={notice}>{t("message.canceled")}</p>
+      ) : message.scheduled_at ? (
+        <ScheduledNotice
+          inboxId={inbox.id}
+          emailId={message.id}
+          at={message.scheduled_at}
+          onChange={onChange}
         />
-      ) : message.text ? (
-        <MailText text={message.text} foldQuote={!held && !forward} />
       ) : null}
+      {/* Held mail keeps its text, whole: it is read to decide on a release. */}
+      <MessageBody message={message} foldQuote={!held && !forward} textOnly={held} />
       <AttachmentList attachments={message.attachments} />
+      {inbound && message.virus_verdict === "fail" && message.attachments.length > 0 ? (
+        <p style={{ ...notice, color: "var(--ms-danger)" }}>{t("downloadsBlocked")}</p>
+      ) : null}
       {/* Release comes after the text it is decided on, never before it. */}
       {held ? (
         <footer
@@ -438,16 +594,114 @@ export function MessageCard({
             />
           </span>
         </footer>
-      ) : (
-        <Link
-          href={messageHref(message)}
-          className="ms-link"
-          style={{ display: "inline-block", marginTop: 10, fontSize: 12.5 }}
-        >
-          {t("openEmail")}
-        </Link>
-      )}
+      ) : null}
     </article>
+  );
+}
+
+function CardAction({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tooltip inline focusableChild text={label}>
+      <button
+        type="button"
+        className="ms-menu-trigger-bare"
+        style={{ color: "var(--ms-muted)" }}
+        aria-label={label}
+        onClick={onClick}
+      >
+        {children}
+      </button>
+    </Tooltip>
+  );
+}
+
+/** "to ana@example.com +2": whom a sent message went to, all of them in the tooltip. */
+function SentTo({ message }: { message: ThreadMessage }) {
+  const t = useTranslations("inboxes");
+  const others = message.to.length + message.cc.length + message.bcc.length - 1;
+  const name = `${addrSpec(message.to[0] ?? "")}${others > 0 ? ` +${others}` : ""}`;
+  const line = (
+    <span className="ms-mono" style={{ ...muted, overflowWrap: "anywhere" }}>
+      {t("message.to", { name })}
+    </span>
+  );
+  if (others <= 0) return line;
+  const all = (["to", "cc", "bcc"] as const).flatMap((field) =>
+    message[field].length > 0
+      ? [t(`draft.${field}`, { addresses: message[field].map(addrSpec).join(", ") })]
+      : [],
+  );
+  return (
+    <Tooltip inline text={all.join("\n")}>
+      {line}
+    </Tooltip>
+  );
+}
+
+/** When a send still waiting goes out, and the way to stop it. */
+function ScheduledNotice({
+  inboxId,
+  emailId,
+  at,
+  onChange,
+}: {
+  inboxId: string;
+  emailId: string;
+  at: string;
+  onChange: () => void;
+}) {
+  const t = useTranslations("inboxes");
+  const locale = useLocale();
+  const trpc = useTRPC();
+  const button = useRef<HTMLButtonElement>(null);
+  // The button goes with the wait: focus on it moves to the card's menu, which stays.
+  const done = () => {
+    if (document.activeElement === button.current) {
+      button.current
+        ?.closest("article")
+        ?.querySelector<HTMLElement>('[aria-haspopup="menu"]')
+        ?.focus();
+    }
+    onChange();
+  };
+  const cancel = useMutation(
+    trpc.inboxes.cancelScheduled.mutationOptions({
+      onSuccess: done,
+      onError: (error) => {
+        if (error.message !== "already_sent") return toast(error.message, "danger");
+        toast(t("message.alreadySent"), "warn");
+        done();
+      },
+    }),
+  );
+  return (
+    <div style={{ ...notice, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <ClockIcon />
+      {t("message.scheduled", { time: formatDayTime(at, locale) })}
+      {isReadOnly() ? null : (
+        <button
+          ref={button}
+          type="button"
+          className="ms-btn ms-btn-sm ms-btn-secondary"
+          // Not disabled while it runs, which would drop focus to the page.
+          aria-busy={cancel.isPending}
+          onClick={() => {
+            if (!cancel.isPending) cancel.mutate({ inboxId, emailId });
+          }}
+        >
+          <BtnSpinner on={cancel.isPending} />
+          {t("message.cancelScheduled")}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -472,31 +726,6 @@ function HeldNotice({
         </p>
       ) : null}
     </div>
-  );
-}
-
-/** A message's files: links to download received ones, names alone where there is none to give. */
-function AttachmentList({
-  attachments,
-}: {
-  attachments: readonly {
-    id: string;
-    filename: string | null;
-    size: number | null;
-    download_url?: string | null;
-  }[];
-}) {
-  const t = useTranslations("inboxes");
-  if (attachments.length === 0) return null;
-  return (
-    <ul style={{ margin: "10px 0 0", padding: 0, listStyle: "none", ...muted }}>
-      {attachments.map((attachment) => (
-        <li key={attachment.id} className="ms-mono">
-          {attachment.filename ?? t("detail.unnamed")}
-          {attachment.size !== null ? ` · ${formatBytes(attachment.size)}` : ""}
-        </li>
-      ))}
-    </ul>
   );
 }
 

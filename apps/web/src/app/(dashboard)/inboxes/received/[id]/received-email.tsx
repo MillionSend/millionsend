@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Breakable } from "@/components/breakable";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { CopyChip } from "@/components/copy-chip";
@@ -39,6 +40,7 @@ import {
   dkimSignerDomains,
   grayExplanation,
 } from "@/lib/auth-result";
+import { badAddresses } from "@/lib/email-input";
 import { formatBytes, formatRelative, mailDomain } from "@/lib/format";
 import { htmlToText } from "@/lib/html";
 import { statusGlow } from "@/lib/status-glow";
@@ -46,12 +48,14 @@ import { useTRPC } from "@/lib/trpc";
 import { useRefreshInboxUnread } from "@/lib/use-inbox-unread";
 import { useTeamRole } from "@/lib/use-team-role";
 import type { AppRouter } from "@/server/routers";
+import { AddressField } from "../../address-field";
 import {
   AttachmentPicker,
   FromLine,
   heldWhy,
   QuarantinedBadge,
   type ReplyFromMode,
+  SignatureNote,
   TrustBadge,
   useAttachedFiles,
 } from "../../parts";
@@ -384,6 +388,10 @@ export function ReceivedEmailView() {
   const held = email.memberships.find((m) => m.verdict === "quarantined");
   const pending = email.memberships.some((m) => m.verdict === "pending");
   const warning = email.memberships.find((m) => m.warning !== null)?.warning ?? null;
+  // Answers go out from the first inbox that let it in, or, at a catch-all, from a team address.
+  const delivered = email.memberships.find((m) => m.deliveredAt !== null);
+  const isDelivered =
+    delivered !== undefined || (email.memberships.length === 0 && !email.heldCatchAll);
   const subtitle = [
     formatRelative(email.createdAt, locale),
     formatBytes(email.sizeBytes),
@@ -432,7 +440,8 @@ export function ReceivedEmailView() {
             >
               {t("detail.reply")}
             </button>
-            {virus ? null : (
+            {/* The server refuses to forward mail before its release, and malware even after it. */}
+            {virus || !isDelivered ? null : (
               <button
                 type="button"
                 className="ms-btn ms-btn-secondary"
@@ -715,7 +724,8 @@ export function ReceivedEmailView() {
         mode={composer}
         onClose={closeComposer}
         emailId={email.id}
-        inboxId={email.memberships.find((m) => m.deliveredAt !== null)?.inboxId}
+        inboxId={delivered?.inboxId}
+        quote={isDelivered && delivered?.verdict !== "suspicious"}
         cancelLabel={common("cancel")}
         onSent={refresh}
       />
@@ -729,6 +739,7 @@ function ComposeModal({
   onClose,
   emailId,
   inboxId,
+  quote,
   cancelLabel,
   onSent,
 }: {
@@ -736,15 +747,21 @@ function ComposeModal({
   onClose: () => void;
   emailId: string;
   inboxId: string | undefined;
+  /** Whether a reply quotes the email under it. */
+  quote: boolean;
   cancelLabel: string;
   onSent: () => void;
 }) {
   const t = useTranslations("inboxes");
   const trpc = useTRPC();
-  // The editor seeds from it on mount: the Modal unmounts it on close, so a
-  // reopen shows what was typed and a send leaves it empty.
-  const [html, setHtml] = useState("");
-  const [to, setTo] = useState("");
+  // Each kind keeps its own message. The editor seeds from it on mount: the
+  // Modal unmounts it on close, so a reopen shows what was typed and a send
+  // leaves it empty.
+  const [typed, setTyped] = useState({ reply: "", forward: "" });
+  const html = mode ? typed[mode] : "";
+  const [to, setTo] = useState<string[]>([]);
+  // Suggested recipients come from an inbox: without one, To is plain text.
+  const [toText, setToText] = useState("");
   const [asFile, setAsFile] = useState<"inline" | "attachment">("inline");
   const [pick, setPick] = useState<ReplyFromMode | null>(null);
   const attached = useAttachedFiles();
@@ -759,28 +776,53 @@ function ComposeModal({
   // The From pick is per send: each opening starts from the inbox's setting.
   const close = () => {
     setPick(null);
+    setUnreadable(false);
     onClose();
   };
   const done = (result: { kind: "sent" } | { kind: "draft" }) => {
     toast(result.kind === "sent" ? t("compose.sent") : t("compose.drafted"));
-    setHtml("");
-    setTo("");
-    attached.clear();
     onSent();
     close();
   };
-  const reply = useMutation(trpc.receiving.reply.mutationOptions({ onSuccess: done }));
-  const forward = useMutation(trpc.receiving.forward.mutationOptions({ onSuccess: done }));
+  const reply = useMutation(
+    trpc.receiving.reply.mutationOptions({
+      onSuccess: (result) => {
+        setTyped((all) => ({ ...all, reply: "" }));
+        attached.clear();
+        done(result);
+      },
+    }),
+  );
+  const forward = useMutation(
+    trpc.receiving.forward.mutationOptions({
+      onSuccess: (result) => {
+        setTyped((all) => ({ ...all, forward: "" }));
+        setTo([]);
+        setToText("");
+        done(result);
+      },
+    }),
+  );
   const pending = reply.isPending || forward.isPending || attached.reading;
-  const error = reply.error ?? forward.error;
-  const recipients = to
-    .split(/[,\s]+/)
-    .map((value) => value.trim())
-    .filter(Boolean);
+  const error = mode === "forward" ? forward.error : reply.error;
+  const recipients = inboxId
+    ? to
+    : toText
+        .split(/[,\s]+/)
+        .map((value) => value.trim())
+        .filter(Boolean);
   const text = htmlToText(html);
-  const ready = mode === "reply" ? text !== "" : recipients.length > 0;
+  // An inbox's To may be empty: its address can still be typed, and joins it as Forward is pressed.
+  const ready =
+    mode === "reply"
+      ? text !== ""
+      : (inboxId !== undefined || recipients.length > 0) && badAddresses(to).length === 0;
   const submit = () => {
     if (!ready || pending || !mode) return;
+    if (mode === "forward" && recipients.length === 0) {
+      document.getElementById("forward-to")?.focus();
+      return;
+    }
     const scope = inboxId ? { inboxId, ...(pick ? { fromName: pick } : {}) } : {};
     setUnreadable(false);
     if (mode === "reply")
@@ -790,6 +832,7 @@ function ComposeModal({
             id: emailId,
             html,
             text,
+            quote,
             ...(attachments ? { attachments } : {}),
             ...scope,
           }),
@@ -804,18 +847,26 @@ function ComposeModal({
         ...scope,
       });
   };
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  const sendRef = useRef<HTMLButtonElement>(null);
+  const confirm = () => {
+    // The recipient field adds what is still typed in it as focus leaves it.
+    flushSync(() => sendRef.current?.focus());
+    submitRef.current();
+  };
   return (
     <Modal
       open={mode !== null}
       onClose={close}
-      onConfirm={submit}
+      onConfirm={confirm}
       title={mode === "forward" ? t("detail.forward") : t("detail.reply")}
     >
       <form
         style={{ display: "grid", gap: 14, marginTop: 12 }}
         onSubmit={(event) => {
           event.preventDefault();
-          submit();
+          confirm();
         }}
       >
         {inboxId && inbox.data ? (
@@ -823,19 +874,30 @@ function ComposeModal({
         ) : null}
         {mode === "forward" ? (
           <>
-            <div className="ms-field">
-              <label htmlFor="forward-to">{t("compose.to")}</label>
-              <input
+            {inboxId ? (
+              <AddressField
                 id="forward-to"
-                className="ms-input mono"
-                style={{ width: "100%" }}
+                name="to"
+                inboxId={inboxId}
                 value={to}
+                onChange={setTo}
                 disabled={pending}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => setTo(event.target.value)}
               />
-            </div>
+            ) : (
+              <div className="ms-field">
+                <label htmlFor="forward-to">{t("compose.to")}</label>
+                <input
+                  id="forward-to"
+                  className="ms-input mono"
+                  style={{ width: "100%" }}
+                  value={toText}
+                  disabled={pending}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setToText(event.target.value)}
+                />
+              </div>
+            )}
             <div className="ms-field">
               <label htmlFor="forward-mode">{t("compose.mode")}</label>
               <Select
@@ -865,9 +927,12 @@ function ComposeModal({
               onSubmit: submit,
               disabled: pending,
             }}
-            onChange={(change) => setHtml(change.html ?? "")}
+            onChange={(change) => {
+              if (mode) setTyped((all) => ({ ...all, [mode]: change.html ?? "" }));
+            }}
           />
         </div>
+        <SignatureNote signature={inbox.data?.signature} />
         {mode === "reply" ? <AttachmentPicker attached={attached} disabled={pending} /> : null}
         {error || unreadable ? (
           <div className="ms-field-error" style={{ margin: 0 }}>
@@ -878,7 +943,15 @@ function ComposeModal({
           <button type="button" className="ms-btn ms-btn-secondary" onClick={close}>
             {cancelLabel} <span className="ms-keycap">Esc</span>
           </button>
-          <button type="submit" className="ms-btn ms-btn-primary" disabled={!ready || pending}>
+          <button
+            ref={sendRef}
+            type="submit"
+            className="ms-btn ms-btn-primary"
+            disabled={!ready || pending}
+            // Focus moves on the click, not before it: a recipient joining as the
+            // button goes down resizes the dialog and moves the button away.
+            onMouseDown={(event) => event.preventDefault()}
+          >
             <BtnSpinner on={pending} />
             {mode === "forward" ? t("detail.forward") : t("detail.reply")} <ConfirmKeycap />
           </button>

@@ -21,6 +21,7 @@ export function LeadCell({
   value,
   tip,
   href,
+  onOpen,
   mono = false,
   more = [],
   tail,
@@ -32,6 +33,8 @@ export function LeadCell({
   tip?: string;
   /** Where the value links; the row's own click goes there too. */
   href?: string;
+  /** Opens the row's dialog from its value, for a row with no page to link to. */
+  onOpen?: React.MouseEventHandler<HTMLButtonElement>;
   /** Mono type, for addresses. */
   mono?: boolean;
   /** The addresses behind the first: counted as "+N" and listed in its tooltip. */
@@ -50,6 +53,24 @@ export function LeadCell({
           <Link href={href} className="ms-lead-value" onClick={(event) => event.stopPropagation()}>
             {line}
           </Link>
+        ) : onOpen ? (
+          <button
+            type="button"
+            className="ms-lead-value"
+            style={{
+              font: "inherit",
+              color: "inherit",
+              textAlign: "left",
+              background: "none",
+              border: 0,
+              padding: 0,
+              cursor: "pointer",
+            }}
+            aria-haspopup="dialog"
+            onClick={onOpen}
+          >
+            {line}
+          </button>
         ) : (
           <span className="ms-lead-value">{line}</span>
         )}

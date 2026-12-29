@@ -265,7 +265,7 @@
     "save": "Salvar rascunho",
     "removeFiles": "Remover anexos",
     "approve": "Aprovar e enviar",
-    "view": "Ler e decidir",
+    "closeEditing": "As mudanças neste rascunho não foram salvas. Fechar mesmo assim?",
     "to": "Para {addresses}",
     "cc": "Cc {addresses}",
     "bcc": "Cco {addresses}"
