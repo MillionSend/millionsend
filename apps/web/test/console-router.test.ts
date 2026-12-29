@@ -1396,6 +1396,7 @@ describe("suspend / reinstate and the team's SES tenant", () => {
 
   it("reinstating tells the owners whether SES still stops the team, and hands a pause of our own to the retry", async () => {
     vi.stubEnv("SES_TENANTS", "true");
+    vi.stubEnv("NOTIFICATIONS_EMAIL_FROM", "Ops <ops@example.com>");
     const ses = fakeTenants();
     const pause = { teamId: tenantTeam, region: "sa-east-1" };
     await db
