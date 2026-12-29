@@ -974,8 +974,9 @@ export {
   removeSystemContact,
 } from "./system-contacts.js";
 export {
-  CREDENTIAL_MAIL_KINDS,
+  CREDENTIAL_MAIL_TTL_MS,
   findSenderDomainOwner,
+  RESET_TOKEN_TTL_MINUTES,
   SENT_WHILE_SUSPENDED,
   type SenderDomainOwner,
   type SystemMailKind,
@@ -984,6 +985,8 @@ export {
   SystemMailRefused,
   type SystemSendDeps,
   sendSystemMail,
+  UPDATES_TOKEN_TTL_HOURS,
+  VERIFY_TOKEN_TTL_MINUTES,
 } from "./system-mail.js";
 export {
   computeTeamStandings,

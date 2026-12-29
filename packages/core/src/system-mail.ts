@@ -3,28 +3,36 @@ import { schema } from "@millionsend/db";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { type AcceptEmailDeps, acceptEmail, SYSTEM_MAIL_TAG } from "./accept-email.js";
 import type { AccountMailKind } from "./account-mail.js";
+import { CONSOLE_CODE_MINUTES } from "./console-code.js";
 import { createFixedWindowLimiter } from "./domain-lifecycle.js";
 import { parseSingleSender } from "./sender-address.js";
 import { extractAddrSpec, hashRecipient, mailboxIdentity } from "./suppressions.js";
+import { INVITE_TTL_MS } from "./team-invitations.js";
 import { fetchTeamStanding, SILENT_SUSPENSIONS } from "./team-standing.js";
 import { DAY_MS } from "./utc-day.js";
+
+export const RESET_TOKEN_TTL_MINUTES = 30;
+export const VERIFY_TOKEN_TTL_MINUTES = 60;
+export const UPDATES_TOKEN_TTL_HOURS = 24;
 
 /**
  * Kinds whose body holds a live credential (a signed link that resets a
  * password, verifies an address, accepts an invitation or confirms a
- * subscription, or the console's one-time code). The worker purges these
+ * subscription, or the console's one-time code), each with how long the
+ * credential works: the worker ends one that waited longer than that, which
+ * would only deliver a dead link. The worker purges these
  * the moment SES accepts the message: the row lives in the team that owns
  * the sender domain, where every member, full-access key and connected app
  * could otherwise read the credential while it is valid. Every other kind
  * carries plain dashboard links and keeps its body for the normal retention
  * window.
  */
-export const CREDENTIAL_MAIL_KINDS: ReadonlySet<string> = new Set<SystemMailKind>([
-  "password_reset",
-  "email_verification",
-  "invitation",
-  "updates.confirm",
-  "console_code",
+export const CREDENTIAL_MAIL_TTL_MS: ReadonlyMap<string, number> = new Map<SystemMailKind, number>([
+  ["password_reset", RESET_TOKEN_TTL_MINUTES * 60_000],
+  ["email_verification", VERIFY_TOKEN_TTL_MINUTES * 60_000],
+  ["invitation", INVITE_TTL_MS],
+  ["updates.confirm", UPDATES_TOKEN_TTL_HOURS * 3_600_000],
+  ["console_code", CONSOLE_CODE_MINUTES * 60_000],
 ]);
 
 export type SystemMailKind =
