@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { EnvKeyring, generateApiKey, utcDay } from "@millionsend/core";
+import { decideRecipient, EnvKeyring, generateApiKey, utcDay } from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { createTeam, createTestDb } from "@millionsend/test-utils";
@@ -70,7 +70,7 @@ const json = async <T = Record<string, unknown>>(res: Response) => (await res.js
 async function inbox(token: string, body: Record<string, unknown>) {
   const res = await call(token, "POST", "/inboxes", body);
   if (res.status !== 201) throw new Error(`create ${res.status}: ${await res.text()}`);
-  return json<{ id: string; email_address: string }>(res);
+  return json<{ id: string; email_address: string; receiving: string }>(res);
 }
 
 beforeAll(async () => {
@@ -124,6 +124,7 @@ describe("POST /inboxes and the inbox object", () => {
         "quarantined",
         "pending_approval",
         "reply_from_name",
+        "receiving",
       ].sort(),
     );
     expect(body).toMatchObject({
@@ -133,7 +134,35 @@ describe("POST /inboxes and the inbox object", () => {
       kind: "agent",
       shared: false,
       reply_from_name: "inbox",
+      receiving: "enabled",
     });
+  });
+
+  it("switches an inbox's receiving off and on, in every answer and at RCPT", async () => {
+    const created = await inbox(teamKey, { email_address: "switch@in.acme.test" });
+    const path = `/inboxes/${created.id}`;
+    const patch = (receiving: unknown) => call(teamKey, "PATCH", path, { receiving });
+    expect((await patch("off")).status).toBe(422);
+    const off = await patch("disabled");
+    expect(off.status).toBe(200);
+    expect(await json(off)).toEqual({ ...created, receiving: "disabled" });
+    // A client that doesn't know the field changes the rest and leaves it be.
+    const renamed = await call(teamKey, "PATCH", path, { name: "Desk" });
+    expect(await json(renamed)).toMatchObject({ name: "Desk", receiving: "disabled" });
+    expect(await json(await call(teamKey, "GET", path))).toMatchObject({ receiving: "disabled" });
+    const list = (await json(await call(teamKey, "GET", "/inboxes?limit=100"))) as {
+      data: { id: string; receiving: string }[];
+    };
+    expect(list.data.find((i) => i.id === created.id)?.receiving).toBe("disabled");
+    const rcpt = () => decideRecipient(db, { recipient: "switch@in.acme.test", isCloud: false });
+    expect(await rcpt()).toMatchObject({ accept: false, code: 550, enhanced: "5.2.1" });
+    expect(await json(await patch("enabled"))).toMatchObject({ receiving: "enabled" });
+    expect(await rcpt()).toMatchObject({ accept: true });
+    const born = await inbox(teamKey, {
+      email_address: "born-off@in.acme.test",
+      receiving: "disabled",
+    });
+    expect(born.receiving).toBe("disabled");
   });
 
   it("refuses with Resend's names: 409 in use, 422 domain rules, 403 plan, 429 rate", async () => {

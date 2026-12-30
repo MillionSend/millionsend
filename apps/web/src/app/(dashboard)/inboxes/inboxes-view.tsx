@@ -302,6 +302,7 @@ export function InboxesView() {
                 ];
                 const detail = [
                   ...(inbox.name ? [inbox.name] : []),
+                  ...(inbox.receiving === "disabled" ? [t("notReceiving")] : []),
                   ...(inbox.expires_at
                     ? [
                         t("expiresIn", {

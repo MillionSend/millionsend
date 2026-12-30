@@ -12,6 +12,10 @@ export const INBOX_KEY_SCOPE_MESSAGE = "This API key is restricted to one inbox"
 export const INBOX_KINDS = schema.inboxKindEnum.enumValues;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
+/** The two states of an inbox's receiving on the wire, as a domain's capabilities have them. */
+export const INBOX_RECEIVING = ["enabled", "disabled"] as const;
+export type InboxReceiving = (typeof INBOX_RECEIVING)[number];
+
 export const THREAD_FOLDERS = schema.inboxThreadFolderEnum.enumValues;
 export type ThreadFolder = (typeof THREAD_FOLDERS)[number];
 
@@ -70,6 +74,8 @@ export interface InboxWire {
   /** A shared inbox's is its team's shared subdomain: the GET /domains row with shared: true. */
   domain_id: string;
   receiving_address: string | null;
+  /** disabled: mail to the inbox is refused at RCPT. */
+  receiving: InboxReceiving;
   from_name: string | null;
   /** The From display name of a dashboard person's send (core replyFromName). */
   reply_from_name: ReplyFromName;
@@ -89,6 +95,7 @@ export interface InboxListItemWire {
   id: string;
   name: string | null;
   email_address: string;
+  receiving: InboxReceiving;
   from_name: string | null;
   reply_from_name: ReplyFromName;
   unread: number;

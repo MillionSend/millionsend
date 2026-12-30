@@ -2054,7 +2054,7 @@ function buildServer(
       {
         title: "Create inbox",
         description:
-          "Create an agent inbox: an address on one of the team's verified domains with receiving on or, with email_address and domain_id omitted (or domain_id naming the shared row), an address on the instance's shared inbox domain, which needs no DNS: username picks the part before the @, or it is random. The team's subdomain of the shared domain is the list_domains row with shared: true. On the shared domain a chosen username or from_name is reviewed first, and while that review is unavailable the answer is 503 with retry-after; also 503 while the team's subdomain waits for its name review. The inbox never expires unless expires_in says so; a shared one unused for 90 days is deleted. It screens incoming mail and holds risky sends as drafts for a person; whether a shared address may start conversations depends on the team's plan and the instance. Human inboxes (team mailboxes) are made in the dashboard. accept_from decides who may write in; mail that fails it is quarantined. Every other safety rule keeps the agent default and is changed by a person in the dashboard. Returns the inbox.",
+          "Create an agent inbox: an address on one of the team's verified domains with receiving on or, with email_address and domain_id omitted (or domain_id naming the shared row), an address on the instance's shared inbox domain, which needs no DNS: username picks the part before the @, or it is random. The team's subdomain of the shared domain is the list_domains row with shared: true. On the shared domain a chosen username or from_name is reviewed first, and while that review is unavailable the answer is 503 with retry-after; also 503 while the team's subdomain waits for its name review. The inbox never expires unless expires_in says so; a shared one unused for 90 days is deleted. It screens incoming mail and holds risky sends as drafts for a person; whether a shared address may start conversations depends on the team's plan and the instance. Human inboxes (team mailboxes) are made in the dashboard. accept_from decides who may write in; mail that fails it is quarantined. receiving: disabled creates it refusing mail until update_inbox enables it. Every other safety rule keeps the agent default and is changed by a person in the dashboard. Returns the inbox.",
         inputSchema: z.object({
           email_address: z
             .string()
@@ -2071,6 +2071,7 @@ function buildServer(
           reply_from_name: createInboxRequestSchema.shape.reply_from_name,
           kind: z.literal("agent").optional().describe("Always agent"),
           expires_in: createInboxRequestSchema.shape.expires_in,
+          receiving: createInboxRequestSchema.shape.receiving,
           accept_from: inboxSafetyPatchBodySchema.shape.accept_from,
         }),
       },
@@ -2090,7 +2091,7 @@ function buildServer(
       {
         title: "Update inbox",
         description:
-          'Rename an inbox, change the name recipients see (from_name) or the name on dashboard sends by team members (reply_from_name), or give it a new lifetime counted from now (expires_in, like "24h" or "7d"; null never expires). On the shared domain a new from_name is reviewed first (503 with retry-after while that review is unavailable). An inbox is deleted when it expires, so making it expire sooner takes the owner or admin role. Returns the inbox.',
+          'Rename an inbox, change the name recipients see (from_name) or the name on dashboard sends by team members (reply_from_name), or give it a new lifetime counted from now (expires_in, like "24h" or "7d"; null never expires), or switch its mail off and on (receiving: disabled refuses new mail while the sender is still connected, 550 5.2.1, and keeps everything already in the inbox; it takes the owner or admin role). On the shared domain a new from_name is reviewed first (503 with retry-after while that review is unavailable). An inbox is deleted when it expires, so making it expire sooner takes the owner or admin role. Returns the inbox.',
         inputSchema: updateInboxInput,
         destructive: true,
         idempotent: true,

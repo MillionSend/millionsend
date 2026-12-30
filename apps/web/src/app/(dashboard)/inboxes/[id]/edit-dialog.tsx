@@ -9,6 +9,7 @@ import { Modal } from "@/components/modal";
 import { ConfirmKeycap, ModalFooter } from "@/components/modal-footer";
 import { Select } from "@/components/select";
 import { BtnSpinner } from "@/components/spinner";
+import { Switch } from "@/components/switch";
 import { toast } from "@/components/toast";
 import { useTRPC } from "@/lib/trpc";
 import { type InboxDetail, nameReviewError, type ReplyFromMode } from "../parts";
@@ -16,13 +17,15 @@ import { type InboxDetail, nameReviewError, type ReplyFromMode } from "../parts"
 const KEEP = "keep";
 const EXPIRY = [KEEP, "never", "1h", "24h", "7d", "30d"] as const;
 
-/** The inbox's name, the sender name on its mail, how teammates' sends are named and signed, and a new lifetime counted from now. */
+/** The inbox's name, the sender name on its mail, how teammates' sends are named and signed, a new lifetime counted from now, and whether it receives. */
 export function EditDialog({
   inbox,
+  admin,
   open,
   onClose,
 }: {
   inbox: InboxDetail;
+  admin: boolean;
   open: boolean;
   onClose: () => void;
 }) {
@@ -35,6 +38,7 @@ export function EditDialog({
   const [replyFrom, setReplyFrom] = useState(inbox.reply_from_name);
   const [signature, setSignature] = useState(inbox.signature ?? "");
   const [expires, setExpires] = useState<(typeof EXPIRY)[number]>(KEEP);
+  const [receiving, setReceiving] = useState(inbox.receiving);
   // biome-ignore lint/correctness/useExhaustiveDependencies: seeded on open only; a refetch while open must not overwrite what is being typed
   useEffect(() => {
     if (!open) return;
@@ -43,6 +47,7 @@ export function EditDialog({
     setReplyFrom(inbox.reply_from_name);
     setSignature(inbox.signature ?? "");
     setExpires(KEEP);
+    setReceiving(inbox.receiving);
   }, [open]);
   const save = useMutation(
     trpc.inboxes.update.mutationOptions({
@@ -66,6 +71,7 @@ export function EditDialog({
     ...(replyFrom !== inbox.reply_from_name ? { replyFromName: replyFrom } : {}),
     ...(signature.trim() !== (inbox.signature ?? "") ? { signature: signature.trim() } : {}),
     ...(expires === KEEP ? {} : { expiresIn: expires === "never" ? null : expires }),
+    ...(receiving !== inbox.receiving ? { receiving } : {}),
   };
   const submit = () => {
     if (!ready || save.isPending) return;
@@ -172,6 +178,31 @@ export function EditDialog({
               value,
               label: value === KEEP ? t("edit.expiresKeep") : t(`expires.${value}`),
             }))}
+          />
+        </div>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "space-between",
+            gap: 16,
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <span
+              style={{ display: "block", fontSize: "var(--ms-fs-label)", color: "var(--ms-bone)" }}
+            >
+              {t("edit.receiving")}
+            </span>
+            <span style={{ display: "block", fontSize: 12, color: "var(--ms-muted)" }}>
+              {t(admin ? "edit.receivingHint" : "edit.receivingAdminOnly")}
+            </span>
+          </div>
+          <Switch
+            checked={receiving === "enabled"}
+            disabled={!admin || save.isPending}
+            onChange={(on) => setReceiving(on ? "enabled" : "disabled")}
+            ariaLabel={t("edit.receiving")}
           />
         </div>
         {save.error ? (

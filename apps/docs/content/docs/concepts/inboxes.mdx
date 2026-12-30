@@ -74,6 +74,7 @@ The answer is the whole inbox, with `201`:
   "email_address": "orders@inbound.example.com",
   "domain_id": "af8ad875-319f-4df5-a359-4f2430f3e766",
   "receiving_address": null,
+  "receiving": "enabled",
   "from_name": null,
   "unread": 0,
   "drafts": 0,
@@ -91,8 +92,10 @@ The answer is the whole inbox, with `201`:
 `unread` counts threads with an unread message, `drafts` the unsent drafts,
 `last_received` when a thread was last active, `quarantined` the messages
 held and not released, `pending_approval` the drafts waiting for a
-person, and `reply_from_name` how mail a team member sends from the
-dashboard is named. The last six fields are MillionSend's.
+person, `reply_from_name` how mail a team member sends from the
+dashboard is named, and `receiving` whether the inbox
+[takes mail](#stop-receiving). `receiving` and the last six fields are
+MillionSend's.
 
 | Field | Rules |
 | --- | --- |
@@ -103,6 +106,7 @@ dashboard is named. The last six fields are MillionSend's.
 | `from_name` | The display name of the mail the inbox sends, up to 78 characters: a plain name, without `@`, `:`, `<`, `>`, line breaks, links or phone numbers. On the shared domain it is [reviewed](#shared-domain) first. |
 | `reply_from_name` | The From display name of mail a team member sends from the dashboard: `inbox` (the `from_name`), `teammate_inbox` (their account name, then the `from_name` in parentheses, such as `Ada (Support)`) or `teammate` (their account name alone). An account name a From can't carry falls back to the `from_name`, and a pair longer than 78 characters to the account name alone. On the shared domain the `from_name` always applies. Mail sent with an API key, by an agent or as an automatic forward always carries the `from_name`. Left out, `teammate_inbox` for a `human` inbox and `inbox` for an `agent` one. In the dashboard, each reply can pick another of these names for itself. |
 | `kind` | `agent` (the default) or `human`. |
+| `receiving` | `enabled` (the default) or `disabled`, which refuses the inbox's mail (see [Stop receiving](#stop-receiving)). |
 | `expires_in` | When the inbox [expires](#expiry), such as `1h`, `24h` or `7d`; left out, never. |
 | `safety` | Any of the [safety settings](#safety-settings); the rest take the kind's defaults. |
 | `forwarding` | `true` adds a `receiving_address` on the shared domain, for forwarding a mailbox you keep elsewhere into the inbox (see [Forwarding into an inbox](#forwarding-into-an-inbox)). |
@@ -120,9 +124,10 @@ The other calls:
 - `GET /inboxes` lists inboxes, newest first; `?kind=agent` or `?kind=human`
   narrows it.
 - `GET /inboxes/{id}` reads one, by id or by address.
-- `PATCH /inboxes/{id}` changes `name`, `from_name`, `reply_from_name` or
-  `expires_in` and answers the whole inbox. On the shared domain a new
-  `from_name` is reviewed first, with the same answers as at creation.
+- `PATCH /inboxes/{id}` changes `name`, `from_name`, `reply_from_name`,
+  `expires_in` or `receiving` and answers the whole inbox. On the shared
+  domain a new `from_name` is reviewed first, with the same answers as at
+  creation.
 - `DELETE /inboxes/{id}` deletes the inbox with its threads, drafts and
   labels. Messages sent only to the inbox's address go with it; a message
   that also reached another inbox, or a catch-all address, stays there. The
@@ -320,6 +325,30 @@ hour, whatever its `expires_at`. Use is mail delivered to it (spam doesn't
 count), anything its **Activity** records from a person, an API key or an
 app, such as a send or a code read, and any API or MCP call under
 `/inboxes/{id}/`.
+
+## Stop receiving
+
+A `PATCH` with `"receiving": "disabled"`, or **Receive email** in the
+dashboard's **Edit inbox**, makes the inbox refuse new mail:
+
+```bash
+curl -X PATCH "https://api.millionsend.com/inboxes/{id}" \
+  -H "Authorization: Bearer ms_..." \
+  -H "Content-Type: application/json" \
+  -d '{ "receiving": "disabled" }'
+```
+
+From then on its address, that address with a `+tag` and its
+`receiving_address` answer `550 5.2.1` during the SMTP session, so the
+sender's own server returns the message to its sender. On a domain with
+catch-all on the mail is refused too, never kept in All received.
+
+Nothing else about the inbox changes: its threads stay, mail it already took
+is still screened, delivered or released from quarantine, and it still sends.
+`"receiving": "enabled"` takes mail again at once. Switching it either way
+needs a full access key, or the owner or admin role. The inbox still
+[expires](#expiry) when it would, and from then on its address is one without
+an inbox.
 
 ## Threads
 
@@ -723,8 +752,8 @@ count, since their unread mail is your agent's queue.
 
 Any member can create inboxes, work their threads, approve drafts and release
 quarantine. Owners and admins can also delete inboxes, change safety rules,
-trust the sender of a message they release, create inbox-scoped keys, delete
-received mail and switch catch-all.
+stop or resume an inbox's receiving, trust the sender of a message they
+release, create inbox-scoped keys, delete received mail and switch catch-all.
 
 ## MCP
 

@@ -96,6 +96,7 @@ function wire(id: string, over: Partial<InboxWire> = {}): InboxWire {
     email_address: "orders@in.acme.test",
     domain_id: domainId,
     receiving_address: null,
+    receiving: "enabled",
     from_name: null,
     reply_from_name: "inbox",
     unread: 0,
@@ -1315,6 +1316,24 @@ describe("creating an inbox", () => {
     await update();
     expect(core.createInbox.mock.calls[1]?.[1].judgeSharedNames).toBeTypeOf("function");
     expect(core.updateInbox.mock.calls[1]?.[1].judgeSharedNames).toBeTypeOf("function");
+  });
+
+  it("hands the receiving switch on with whether the person is an owner or admin", async () => {
+    core.updateInbox.mockResolvedValue({ ok: true, inbox: wire(inboxId) });
+    for (const [role, admin] of [
+      ["member", false],
+      ["admin", true],
+    ] as const) {
+      await caller(acme, role).inboxes.update({ id: inboxId, receiving: "disabled" });
+      expect(core.updateInbox).toHaveBeenLastCalledWith(
+        db,
+        expect.anything(),
+        expect.objectContaining({
+          patch: expect.objectContaining({ receiving: "disabled" }),
+          admin,
+        }),
+      );
+    }
   });
 
   it("takes any address as a name, the one an unnamed inbox gets, and refuses longer before the inbox sees it", async () => {

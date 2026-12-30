@@ -1040,6 +1040,7 @@ describe("addresses on the shared domain", () => {
         renderToStaticMarkup(
           createElement(EditDialog, {
             inbox: { id: "i1", name: "Bot", from_name: null, shared: true } as InboxDetail,
+            admin: true,
             open: true,
             onClose: () => {},
           }),
@@ -1053,6 +1054,27 @@ describe("addresses on the shared domain", () => {
     };
     expect(fieldError(edit())).toBe(t("create.errors.nameRefused"));
     rq.error = null;
+  });
+
+  it("shows whether the inbox receives, and lets only owners and admins switch it", () => {
+    const receivingSwitch = (receiving: InboxDetail["receiving"], admin: boolean) => {
+      const inbox = { id: "i1", name: "Bot", shared: true, receiving } as InboxDetail;
+      const html = renderToStaticMarkup(
+        createElement(EditDialog, { inbox, admin, open: true, onClose: () => {} }),
+      );
+      return {
+        html: text(html),
+        button: html.match(/<button[^>]*role="switch"[^>]*>/)?.[0] ?? "",
+      };
+    };
+    const off = receivingSwitch("disabled", true);
+    expect(off.button).toContain('aria-checked="false"');
+    expect(off.button).not.toContain("disabled=");
+    expect(off.html).toContain(text(t("edit.receiving")));
+    const member = receivingSwitch("enabled", false);
+    expect(member.button).toContain('aria-checked="true"');
+    expect(member.button).toContain("disabled=");
+    expect(member.html).toContain(t("edit.receivingAdminOnly"));
   });
 
   it("shows the reply name choice on a custom domain only, with examples from the account name", () => {
@@ -1075,7 +1097,9 @@ describe("addresses on the shared domain", () => {
     } as InboxDetail;
     const edit = (inbox: InboxDetail) =>
       text(
-        renderToStaticMarkup(createElement(EditDialog, { inbox, open: true, onClose: () => {} })),
+        renderToStaticMarkup(
+          createElement(EditDialog, { inbox, admin: true, open: true, onClose: () => {} }),
+        ),
       );
     const custom = edit(legal);
     expect(custom).toContain(t("edit.replyFrom.legend"));

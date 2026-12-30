@@ -164,6 +164,8 @@ export const inboxes = pgTable(
       onDelete: "cascade",
     }),
     receivingAddress: text("receiving_address"),
+    // Off, mail to the inbox is refused at RCPT; everything else about it stays.
+    receivingEnabled: boolean("receiving_enabled").notNull().default(true),
     name: text("name").notNull(),
     fromName: text("from_name"),
     replyFromName: inboxReplyFromNameEnum("reply_from_name").notNull().default("inbox"),

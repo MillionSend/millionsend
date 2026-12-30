@@ -23,6 +23,7 @@ import {
   getThread,
   INBOX_FLAG_ACTIONS,
   INBOX_KINDS,
+  INBOX_RECEIVING,
   type InboxSafety,
   inboxSafetyPatchSchema,
   listDrafts,
@@ -650,6 +651,7 @@ export const inboxesRouter = router({
         signature: z.string().max(SIGNATURE_MAX).optional(),
         replyFromName: replyFromPick,
         expiresIn: z.enum(EXPIRY_CHOICES).nullable().optional(),
+        receiving: z.enum(INBOX_RECEIVING).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -663,8 +665,9 @@ export const inboxesRouter = router({
           signature: input.signature,
           reply_from_name: input.replyFromName,
           expires_in: input.expiresIn,
+          receiving: input.receiving,
         },
-        mayShorten: ctx.role === "owner" || ctx.role === "admin",
+        admin: ctx.role === "owner" || ctx.role === "admin",
       });
       if (!result.ok) throw inboxFailure(result.error);
       return result.inbox;

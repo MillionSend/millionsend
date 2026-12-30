@@ -242,6 +242,7 @@ describe("the signature in Edit inbox", () => {
     await render(
       createElement(EditDialog, {
         inbox: { id: "i1", name: "Support", from_name: null, signature: stored } as InboxDetail,
+        admin: true,
         open: true,
         onClose: () => {},
       }),
@@ -265,6 +266,20 @@ describe("the signature in Edit inbox", () => {
   it("stays out of a save that left it alone", async () => {
     expect(await saved("Ana", "Ana ")).toBeUndefined();
   });
+});
+
+it("saves the receiving switch of Edit inbox alone", async () => {
+  await render(
+    createElement(EditDialog, {
+      inbox: { id: "i1", name: "Support", receiving: "enabled" } as InboxDetail,
+      admin: true,
+      open: true,
+      onClose: () => {},
+    }),
+  );
+  await click(button(t.edit.receiving));
+  await click(button(t.edit.save));
+  expect(rq.calls.at(-1)?.[1]).toEqual({ id: "i1", receiving: "disabled" });
 });
 
 describe("answering from a received email's page", () => {

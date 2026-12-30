@@ -603,6 +603,13 @@
       "when": 1798514019997,
       "tag": "0085_ses_tenant_pause_stopped_by",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1798640240265,
+      "tag": "0086_inbox_receiving_enabled",
+      "breakpoints": true
     }
   ]
 }

@@ -77,6 +77,9 @@
     "title": "Edit inbox",
     "fromName": "Sender name",
     "fromNameHint": "The From name on mail this inbox sends. Empty: the address alone.",
+    "receiving": "Receive email",
+    "receivingHint": "Off, new mail to this inbox is refused and the sender's server tells them. What's already here stays, and it can still send.",
+    "receivingAdminOnly": "Only owners and admins can change this.",
     "expiresKeep": "Keep as it is",
     "replyFrom": {
       "legend": "Name on dashboard replies",
@@ -92,6 +95,8 @@
     "signaturePlaceholder": "Ana Souza\nAcme support"
   },
   "expiresIn": "expires in {time}",
+  "notReceiving": "not receiving",
+  "receivingOff": "This inbox isn't receiving: new mail to it is refused, and the sender's server tells them.",
   "sharedMode": {
     "plan": "replies only on the Free plan",
     "instance": "replies only for now",

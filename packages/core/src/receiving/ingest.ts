@@ -47,6 +47,7 @@ import {
   findReceivingDomains,
   findRoleMailTeam,
   isSharedRoleAddress,
+  MAILBOX_DISABLED,
   type ReceivingDomain,
   receivingRule,
 } from "./rcpt.js";
@@ -231,6 +232,16 @@ export async function ingestReceivedEmail(
     teams.set(domain.teamId, delivery);
   }
   if (teams.size === 0) return { ok: false, ...(suspended ? ALL_SUSPENDED : NO_RECIPIENT) };
+  // A stale RCPT answer. SMTP has one reply for the whole message, so beside a
+  // recipient that takes it, an inbox switched off since RCPT keeps its copy:
+  // dropping it would lose mail nobody hears of.
+  const disabled = [...teams.values()].every(
+    (d) => !d.catchAll && d.inboxTargets.every((t) => !t.inbox.receivingEnabled),
+  );
+  if (disabled) {
+    const { code, enhanced, message } = MAILBOX_DISABLED;
+    return { ok: false, code, enhanced, message };
+  }
 
   const metadata = await parseReceivedMetadata(input.raw);
   let virus: VirusResult | null = null;

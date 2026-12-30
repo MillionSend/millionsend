@@ -62,6 +62,7 @@ import {
   type InboxError,
   type InboxKind,
   type InboxListItemWire,
+  type InboxReceiving,
   type InboxWire,
   type ListQuery,
 } from "./types.js";
@@ -94,6 +95,7 @@ export interface CreateInboxInput {
   /** Default: teammate_inbox for kind human, inbox for agents. */
   reply_from_name?: ReplyFromName | undefined;
   forwarding?: boolean | undefined;
+  receiving?: InboxReceiving | undefined;
   kind?: InboxKind | undefined;
   expires_in?: string | null | undefined;
   safety?: Partial<InboxSafety> | undefined;
@@ -121,6 +123,12 @@ const SHORTEN_NEEDS_ADMIN: InboxError = {
   status: 403,
   name: "forbidden",
   message: "Only owners and admins can make an inbox expire sooner; you can extend it",
+};
+
+const RECEIVING_NEEDS_ADMIN: InboxError = {
+  status: 403,
+  name: "forbidden",
+  message: "Only owners and admins can change whether an inbox receives",
 };
 
 const ADDRESS_TAKEN: InboxError = {
@@ -634,6 +642,7 @@ export async function createInbox(
             sharedDomainId: at.label?.id ?? null,
             receivingAddress:
               !at.shared && at.label ? `fwd-${randomAlnum(16)}@${at.label.name}` : null,
+            receivingEnabled: input.receiving !== "disabled",
             name: name ?? emailAddress,
             fromName,
             replyFromName,
@@ -789,9 +798,13 @@ export async function updateInbox(
       /** The dashboard's alone, like the mail it closes; "" removes it. */
       signature?: string | undefined;
       expires_in?: string | null | undefined;
+      receiving?: InboxReceiving | undefined;
     };
-    /** Owners, admins and full-access keys: an earlier expiry deletes the inbox sooner, as a delete would. */
-    mayShorten: boolean;
+    /**
+     * Owners, admins and full-access keys: an earlier expiry deletes the inbox
+     * sooner, as a delete would, and receiving off refuses everyone's mail.
+     */
+    admin: boolean;
   },
 ): Promise<{ ok: true; inbox: InboxWire } | { ok: false; error: InboxError }> {
   const now = new Date();
@@ -822,8 +835,13 @@ export async function updateInbox(
     if (isInboxError(expiry)) return fail(expiry);
     const earlier =
       expiry.expiresAt !== null && (inbox.expiresAt === null || expiry.expiresAt < inbox.expiresAt);
-    if (earlier && !p.mayShorten) return fail(SHORTEN_NEEDS_ADMIN);
+    if (earlier && !p.admin) return fail(SHORTEN_NEEDS_ADMIN);
     set.expiresAt = expiry.expiresAt;
+  }
+  if (p.patch.receiving !== undefined) {
+    const enabled = p.patch.receiving === "enabled";
+    if (enabled !== inbox.receivingEnabled && !p.admin) return fail(RECEIVING_NEEDS_ADMIN);
+    set.receivingEnabled = enabled;
   }
   // Repeating the stored from_name publishes nothing new, so it isn't reviewed again.
   if (shared && set.fromName && set.fromName !== inbox.fromName) {

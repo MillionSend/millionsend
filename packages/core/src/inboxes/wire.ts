@@ -72,6 +72,7 @@ type InboxFields = Pick<
   | "domainId"
   | "sharedDomainId"
   | "receivingAddress"
+  | "receivingEnabled"
   | "fromName"
   | "replyFromName"
   | "expiresAt"
@@ -88,6 +89,7 @@ export function inboxWire(row: InboxFields, counts: InboxCounts): InboxWire {
     email_address: row.emailAddress,
     domain_id: domainId,
     receiving_address: row.receivingAddress,
+    receiving: row.receivingEnabled ? "enabled" : "disabled",
     from_name: row.fromName,
     reply_from_name: row.replyFromName,
     unread: counts.unread,
@@ -110,6 +112,7 @@ export function inboxListItemWire(
     | "name"
     | "emailAddress"
     | "domainId"
+    | "receivingEnabled"
     | "fromName"
     | "replyFromName"
     | "expiresAt"
@@ -120,6 +123,7 @@ export function inboxListItemWire(
     id: row.id,
     name: row.name,
     email_address: row.emailAddress,
+    receiving: row.receivingEnabled ? "enabled" : "disabled",
     from_name: row.fromName,
     reply_from_name: row.replyFromName,
     unread: counts.unread,

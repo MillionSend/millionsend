@@ -1835,6 +1835,7 @@ describe("receiving tools", () => {
         arguments: { inbox_id: String(lasting.id), ...args },
       });
     expect((await update({ expires_in: "1h" })).isError).toBe(true);
+    expect((await update({ receiving: "disabled" })).isError).toBe(true);
     expect((await update({ name: "Lasting" })).isError).toBeFalsy();
     await member.close();
   });

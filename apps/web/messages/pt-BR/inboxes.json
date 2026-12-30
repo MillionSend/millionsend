@@ -77,6 +77,9 @@
     "title": "Editar caixa",
     "fromName": "Nome do remetente",
     "fromNameHint": "O nome que aparece no De dos e-mails que esta caixa envia. Vazio: só o endereço.",
+    "receiving": "Receber e-mails",
+    "receivingHint": "Desligado, e-mails novos para esta caixa são recusados e o servidor de quem enviou avisa. O que já está aqui continua, e ela ainda pode enviar.",
+    "receivingAdminOnly": "Só donos e admins podem mudar isso.",
     "expiresKeep": "Manter como está",
     "replyFrom": {
       "legend": "Nome nas respostas pelo painel",
@@ -92,6 +95,8 @@
     "signaturePlaceholder": "Ana Souza\nSuporte Acme"
   },
   "expiresIn": "expira em {time}",
+  "notReceiving": "sem receber e-mails",
+  "receivingOff": "Esta caixa não está recebendo: e-mails novos para ela são recusados, e o servidor de quem enviou avisa.",
   "sharedMode": {
     "plan": "só responde no plano Free",
     "instance": "só responde por enquanto",

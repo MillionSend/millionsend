@@ -265,6 +265,27 @@ describe("mx session", () => {
     expect(deliveries()).toEqual([]);
   });
 
+  it("refuses a disabled mailbox with 550 5.2.1, asks again for its domain, and delivers to the other recipient", async () => {
+    answerRcpt = (hit) => ({
+      status: 200,
+      body: hit.body.includes("off@acme.test")
+        ? {
+            accept: false,
+            code: 550,
+            enhanced: "5.2.1",
+            message: "This mailbox is not accepting mail",
+            ttlSeconds: 0,
+          }
+        : { accept: true, ttlSeconds: 0 },
+    });
+    const { port } = await startMx();
+    const { rcpts, done } = await transaction(port, { to: ["off@acme.test", "on@acme.test"] });
+    expect(rcpts[0]).toBe("550 5.2.1 This mailbox is not accepting mail");
+    expect(rcpts[1]).toMatch(/^250 /);
+    expect(done).toMatch(/^250 /);
+    expect(deliveries().map((hit) => envelopeOf(hit)?.recipients)).toEqual([["on@acme.test"]]);
+  });
+
   it("passes the quota answer through as 452 4.2.2", async () => {
     answerRcpt = () => ({
       status: 200,

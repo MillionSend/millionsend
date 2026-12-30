@@ -183,7 +183,7 @@ export function registerInboxRoutes(
       path: "/inboxes",
       summary: "Create an inbox",
       description:
-        "An address that receives into threads, on one of your verified domains (receiving on, or forwarding: true) or, with email_address omitted, an address on the shared inbox domain that needs no DNS: username names it, or it is random. domain_id takes a row of GET /domains instead of email_address: the team's shared subdomain, or one of your domains with username. It never expires unless expires_in says so. Returns the full inbox. MillionSend extensions: username, domain_id, kind (agent by default), expires_in and safety.",
+        "An address that receives into threads, on one of your verified domains (receiving on, or forwarding: true) or, with email_address omitted, an address on the shared inbox domain that needs no DNS: username names it, or it is random. domain_id takes a row of GET /domains instead of email_address: the team's shared subdomain, or one of your domains with username. It never expires unless expires_in says so. Returns the full inbox. MillionSend extensions: username, domain_id, kind (agent by default), expires_in, receiving and safety.",
       request: {
         body: { content: { "application/json": { schema: createInboxRequestSchema } } },
       },
@@ -286,13 +286,14 @@ export function registerInboxRoutes(
       path: "/inboxes/{inbox_id}",
       summary: "Update an inbox",
       description:
-        "Its name or from_name; MillionSend extensions: reply_from_name, and expires_in, a new lifetime counted from now. On a shared-domain inbox a new from_name is reviewed first (503 while that review is unavailable). Returns the full inbox.",
+        "Its name or from_name; MillionSend extensions: reply_from_name, receiving, and expires_in, a new lifetime counted from now. On a shared-domain inbox a new from_name is reviewed first (503 while that review is unavailable). Returns the full inbox.",
       request: {
         params: inboxIdParam,
         body: { content: { "application/json": { schema: updateInboxRequestSchema } } },
       },
       responses: {
         200: json(inboxSchema, "Inbox updated"),
+        403: jsonErr("Restricted API key or role"),
         404: jsonErr("Not found"),
         422: jsonErr("Validation error"),
         429: jsonErr("Too many names reviewed or refused on the shared domain today"),
@@ -309,9 +310,13 @@ export function registerInboxRoutes(
         body.name === undefined &&
         body.from_name === undefined &&
         body.reply_from_name === undefined &&
-        body.expires_in === undefined
+        body.expires_in === undefined &&
+        body.receiving === undefined
       ) {
-        return invalid(c, "Provide at least one of name, from_name, reply_from_name or expires_in");
+        return invalid(
+          c,
+          "Provide at least one of name, from_name, reply_from_name, expires_in or receiving",
+        );
       }
       if (!(await inboxFound(c, inbox_id))) return notFound(c, INBOX_NOT_FOUND_MESSAGE);
       const result = await updateInbox(db, inboxDeps(), {
@@ -320,7 +325,7 @@ export function registerInboxRoutes(
         actor: actorOf(c),
         patch: body,
         // An API key carries no role (only owners and admins mint full-access keys); an MCP call does.
-        mayShorten: auth.role === undefined || isAdminRole(auth.role),
+        admin: auth.role === undefined || isAdminRole(auth.role),
       });
       return result.ok ? c.json(result.inbox, 200) : failure(c, result.error);
     },

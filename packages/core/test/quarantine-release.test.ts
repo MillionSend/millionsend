@@ -331,6 +331,17 @@ afterEach(async () => {
   await db.delete(schema.inboxUsageDaily);
 });
 
+it("releases mail held before the inbox's receiving went off", async () => {
+  const inbox = await addInbox("paused", { accept_from: "allowlist" });
+  const id = await receive(`paused@${DOMAIN}`);
+  await db
+    .update(schema.inboxes)
+    .set({ receivingEnabled: false })
+    .where(eq(schema.inboxes.id, inbox));
+  expect(await release(id, inbox)).toMatchObject({ ok: true });
+  expect((await membership(id, inbox)).deliveredAt).toEqual(NOW);
+});
+
 describe("screening on release", () => {
   it("holds a message made before screening again when the judge finds what it would have held", async () => {
     const inbox = await addInbox("orders", { accept_from: "allowlist" });
