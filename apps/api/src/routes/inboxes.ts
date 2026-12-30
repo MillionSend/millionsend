@@ -121,6 +121,7 @@ export function registerInboxRoutes(
     sharedInboxDomain: deps.sharedInboxDomain ?? null,
     receivingEnabled: Boolean(deps.receiving),
     enqueueWebhookDeliveries: deps.enqueueWebhookDeliveries,
+    unsuppressSes: deps.enqueueSesUnsuppress,
     judgeSharedNames,
   });
   const actorOf = (c: Context<Env>): InboxActor => inboxActorFromAuth(c.get("auth"));

@@ -345,10 +345,12 @@ catch-all on the mail is refused too, never kept in All received.
 
 Nothing else about the inbox changes: its threads stay, mail it already took
 is still screened, delivered or released from quarantine, and it still sends.
-`"receiving": "enabled"` takes mail again at once. Switching it either way
-needs a full access key, or the owner or admin role. The inbox still
-[expires](#expiry) when it would, and from then on its address is one without
-an inbox.
+`"receiving": "enabled"` takes mail again at once. Your own sends to the inbox
+while it was off came back as hard bounces, so turning it on also takes its
+address off your [suppression list](/concepts/suppressions) if a bounce put it
+there. Switching it either way needs a full access key, or the owner or admin
+role. The inbox still [expires](#expiry) when it would, and from then on its
+address is one without an inbox.
 
 ## Threads
 

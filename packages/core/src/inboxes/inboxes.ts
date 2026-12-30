@@ -16,12 +16,14 @@ import {
 } from "drizzle-orm";
 import { recordAudit } from "../audit.js";
 import { cancelScheduledEmail } from "../cancel-email.js";
+import { emitSuppressionEvents, type SesUnsuppressEnqueue } from "../contact-events.js";
 import { dropControls, dropInvisible } from "../customer-text.js";
 import { findSenderDomain, roleAddressAtParent } from "../domain-lookup.js";
 import { imitatedBrandIn } from "../imitated-brands.js";
 import { asciiHostname } from "../org-domain.js";
 import type { Plan } from "../plans.js";
 import { teamMemberEmails } from "../receiving/inbox-routing.js";
+import { suppressionHashesFor } from "../suppressions.js";
 import { DAY_MS } from "../utc-day.js";
 import { type WebhookEnqueue, webhookBatch } from "../webhooks.js";
 import { type InboxActor, recordInboxActivity, webhookSource } from "./activity.js";
@@ -73,6 +75,7 @@ export interface InboxDeps {
   sharedInboxDomain: string | null;
   receivingEnabled: boolean;
   enqueueWebhookDeliveries?: WebhookEnqueue | undefined;
+  unsuppressSes?: SesUnsuppressEnqueue | undefined;
   /**
    * The identity review of names published on the shared domain; absent
    * when no judge is configured, which leaves the deterministic guards to
@@ -854,10 +857,32 @@ export async function updateInbox(
   }
   const i = schema.inboxes;
   const hooks = webhookBatch(deps.enqueueWebhookDeliveries);
-  const wire = await db.transaction(async (tx) => {
+  const { wire, unblocked } = await db.transaction(async (tx) => {
     const t = tx as unknown as Db;
     const [row] = await t.update(i).set(set).where(eq(i.id, inbox.id)).returning();
     if (!row) throw new Error("inbox update returned no row");
+    // While it was off, our own 5.2.1 was a hard bounce to the team's sends to
+    // it, and that suppression would go on blocking them.
+    const s = schema.suppressions;
+    const unblocked =
+      set.receivingEnabled && !inbox.receivingEnabled
+        ? await t
+            .delete(s)
+            .where(
+              and(
+                eq(s.teamId, p.teamId),
+                eq(s.reason, "hard_bounce"),
+                inArray(s.emailHash, suppressionHashesFor(row.emailAddress)),
+              ),
+            )
+            .returning({
+              id: s.id,
+              email: s.email,
+              reason: s.reason,
+              sourceEmailId: s.sourceEmailId,
+              createdAt: s.createdAt,
+            })
+        : [];
     await recordInboxActivity(t, {
       teamId: p.teamId,
       inboxId: row.id,
@@ -868,9 +893,17 @@ export async function updateInbox(
     await hooks.emit(t, p.teamId, [
       inboxEvent("inbox.updated", { source: webhookSource(p.actor), inbox: updated }),
     ]);
-    return updated;
+    return { wire: updated, unblocked };
   });
   await hooks.flush();
+  await emitSuppressionEvents(db, {
+    teamId: p.teamId,
+    type: "suppression.removed",
+    rows: unblocked,
+    source: p.actor.kind === "user" ? "dashboard" : "api",
+    enqueue: deps.enqueueWebhookDeliveries,
+    unsuppressSes: deps.unsuppressSes,
+  });
   return { ok: true, inbox: wire };
 }
 

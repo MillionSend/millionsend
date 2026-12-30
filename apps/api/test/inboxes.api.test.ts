@@ -1,5 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { decideRecipient, EnvKeyring, generateApiKey, utcDay } from "@millionsend/core";
+import {
+  decideRecipient,
+  EnvKeyring,
+  generateApiKey,
+  hashRecipient,
+  utcDay,
+} from "@millionsend/core";
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { createTeam, createTestDb } from "@millionsend/test-utils";
@@ -156,7 +162,16 @@ describe("POST /inboxes and the inbox object", () => {
     expect(list.data.find((i) => i.id === created.id)?.receiving).toBe("disabled");
     const rcpt = () => decideRecipient(db, { recipient: "switch@in.acme.test", isCloud: false });
     expect(await rcpt()).toMatchObject({ accept: false, code: 550, enhanced: "5.2.1" });
-    expect(await json(await patch("enabled"))).toMatchObject({ receiving: "enabled" });
+    // The team's own sends to it bounced meanwhile: on again, nothing blocks them.
+    const email = created.email_address;
+    await db
+      .insert(schema.suppressions)
+      .values({ teamId, email, emailHash: hashRecipient(email), reason: "hard_bounce" });
+    const cleared: unknown[] = [];
+    const via = makeApp({ enqueueSesUnsuppress: async (batch) => void cleared.push(...batch) });
+    const on = await call(teamKey, "PATCH", path, { receiving: "enabled" }, via);
+    expect(await json(on)).toMatchObject({ receiving: "enabled" });
+    expect(cleared).toEqual([{ teamId, email, sourceEmailId: null }]);
     expect(await rcpt()).toMatchObject({ accept: true });
     const born = await inbox(teamKey, {
       email_address: "born-off@in.acme.test",
