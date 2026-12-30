@@ -16,12 +16,14 @@ import {
 } from "drizzle-orm";
 import { recordAudit } from "../audit.js";
 import { cancelScheduledEmail } from "../cancel-email.js";
+import { emitSuppressionEvents, type SesUnsuppressEnqueue } from "../contact-events.js";
 import { dropControls, dropInvisible } from "../customer-text.js";
 import { findSenderDomain, roleAddressAtParent } from "../domain-lookup.js";
 import { imitatedBrandIn } from "../imitated-brands.js";
 import { asciiHostname } from "../org-domain.js";
 import type { Plan } from "../plans.js";
 import { teamMemberEmails } from "../receiving/inbox-routing.js";
+import { suppressionHashesFor } from "../suppressions.js";
 import { DAY_MS } from "../utc-day.js";
 import { type WebhookEnqueue, webhookBatch } from "../webhooks.js";
 import { type InboxActor, recordInboxActivity, webhookSource } from "./activity.js";
@@ -62,6 +64,7 @@ import {
   type InboxError,
   type InboxKind,
   type InboxListItemWire,
+  type InboxReceiving,
   type InboxWire,
   type ListQuery,
 } from "./types.js";
@@ -72,6 +75,7 @@ export interface InboxDeps {
   sharedInboxDomain: string | null;
   receivingEnabled: boolean;
   enqueueWebhookDeliveries?: WebhookEnqueue | undefined;
+  unsuppressSes?: SesUnsuppressEnqueue | undefined;
   /**
    * The identity review of names published on the shared domain; absent
    * when no judge is configured, which leaves the deterministic guards to
@@ -94,6 +98,7 @@ export interface CreateInboxInput {
   /** Default: teammate_inbox for kind human, inbox for agents. */
   reply_from_name?: ReplyFromName | undefined;
   forwarding?: boolean | undefined;
+  receiving?: InboxReceiving | undefined;
   kind?: InboxKind | undefined;
   expires_in?: string | null | undefined;
   safety?: Partial<InboxSafety> | undefined;
@@ -121,6 +126,12 @@ const SHORTEN_NEEDS_ADMIN: InboxError = {
   status: 403,
   name: "forbidden",
   message: "Only owners and admins can make an inbox expire sooner; you can extend it",
+};
+
+const RECEIVING_NEEDS_ADMIN: InboxError = {
+  status: 403,
+  name: "forbidden",
+  message: "Only owners and admins can change whether an inbox receives",
 };
 
 const ADDRESS_TAKEN: InboxError = {
@@ -634,6 +645,7 @@ export async function createInbox(
             sharedDomainId: at.label?.id ?? null,
             receivingAddress:
               !at.shared && at.label ? `fwd-${randomAlnum(16)}@${at.label.name}` : null,
+            receivingEnabled: input.receiving !== "disabled",
             name: name ?? emailAddress,
             fromName,
             replyFromName,
@@ -789,9 +801,13 @@ export async function updateInbox(
       /** The dashboard's alone, like the mail it closes; "" removes it. */
       signature?: string | undefined;
       expires_in?: string | null | undefined;
+      receiving?: InboxReceiving | undefined;
     };
-    /** Owners, admins and full-access keys: an earlier expiry deletes the inbox sooner, as a delete would. */
-    mayShorten: boolean;
+    /**
+     * Owners, admins and full-access keys: an earlier expiry deletes the inbox
+     * sooner, as a delete would, and receiving off refuses everyone's mail.
+     */
+    admin: boolean;
   },
 ): Promise<{ ok: true; inbox: InboxWire } | { ok: false; error: InboxError }> {
   const now = new Date();
@@ -822,8 +838,13 @@ export async function updateInbox(
     if (isInboxError(expiry)) return fail(expiry);
     const earlier =
       expiry.expiresAt !== null && (inbox.expiresAt === null || expiry.expiresAt < inbox.expiresAt);
-    if (earlier && !p.mayShorten) return fail(SHORTEN_NEEDS_ADMIN);
+    if (earlier && !p.admin) return fail(SHORTEN_NEEDS_ADMIN);
     set.expiresAt = expiry.expiresAt;
+  }
+  if (p.patch.receiving !== undefined) {
+    const enabled = p.patch.receiving === "enabled";
+    if (enabled !== inbox.receivingEnabled && !p.admin) return fail(RECEIVING_NEEDS_ADMIN);
+    set.receivingEnabled = enabled;
   }
   // Repeating the stored from_name publishes nothing new, so it isn't reviewed again.
   if (shared && set.fromName && set.fromName !== inbox.fromName) {
@@ -836,10 +857,32 @@ export async function updateInbox(
   }
   const i = schema.inboxes;
   const hooks = webhookBatch(deps.enqueueWebhookDeliveries);
-  const wire = await db.transaction(async (tx) => {
+  const { wire, unblocked } = await db.transaction(async (tx) => {
     const t = tx as unknown as Db;
     const [row] = await t.update(i).set(set).where(eq(i.id, inbox.id)).returning();
     if (!row) throw new Error("inbox update returned no row");
+    // While it was off, our own 5.2.1 was a hard bounce to the team's sends to
+    // it, and that suppression would go on blocking them.
+    const s = schema.suppressions;
+    const unblocked =
+      set.receivingEnabled && !inbox.receivingEnabled
+        ? await t
+            .delete(s)
+            .where(
+              and(
+                eq(s.teamId, p.teamId),
+                eq(s.reason, "hard_bounce"),
+                inArray(s.emailHash, suppressionHashesFor(row.emailAddress)),
+              ),
+            )
+            .returning({
+              id: s.id,
+              email: s.email,
+              reason: s.reason,
+              sourceEmailId: s.sourceEmailId,
+              createdAt: s.createdAt,
+            })
+        : [];
     await recordInboxActivity(t, {
       teamId: p.teamId,
       inboxId: row.id,
@@ -850,9 +893,17 @@ export async function updateInbox(
     await hooks.emit(t, p.teamId, [
       inboxEvent("inbox.updated", { source: webhookSource(p.actor), inbox: updated }),
     ]);
-    return updated;
+    return { wire: updated, unblocked };
   });
   await hooks.flush();
+  await emitSuppressionEvents(db, {
+    teamId: p.teamId,
+    type: "suppression.removed",
+    rows: unblocked,
+    source: p.actor.kind === "user" ? "dashboard" : "api",
+    enqueue: deps.enqueueWebhookDeliveries,
+    unsuppressSes: deps.unsuppressSes,
+  });
   return { ok: true, inbox: wire };
 }
 

@@ -321,6 +321,7 @@ describe("inbox events and endpoint inbox filters", () => {
         domainId,
         sharedDomainId: null,
         receivingAddress: null,
+        receivingEnabled: true,
         fromName: null,
         replyFromName: "inbox",
         expiresAt: null,

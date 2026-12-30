@@ -53,6 +53,7 @@ nunca envia um bounce por conta própria.
 | --- | --- | --- |
 | `550 5.1.1` | O domínio não recebe aqui: é desconhecido ou está com o recebimento desligado. | Devolve a mensagem ao remetente. |
 | `550 5.1.1` | O endereço não tem caixa de entrada, ou a caixa dele expirou, e o pega-tudo do domínio está desligado ("No such recipient here"). | Devolve a mensagem ao remetente. |
+| `550 5.2.1` | A caixa do endereço está com o [recebimento desligado](/pt-BR/concepts/inboxes#parar-de-receber), com ou sem o pega-tudo do domínio ligado. | Devolve a mensagem ao remetente. |
 | `550 5.7.1` | A equipe dona do domínio está suspensa. | Devolve a mensagem ao remetente. |
 | `552 5.3.4` | A mensagem passa de 40 MB. | Devolve a mensagem ao remetente. |
 | `452 4.2.2` | A franquia de recebimento da equipe acabou (veja [preços](#preços)), ou a caixa recebeu mais e-mails do que pode numa hora (200 mensagens numa caixa de agente, 2.000 numa caixa de pessoas). | Guarda a mensagem e tenta de novo mais tarde. |

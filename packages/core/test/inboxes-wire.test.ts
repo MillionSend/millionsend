@@ -107,6 +107,7 @@ const inboxRow = {
   domainId: null,
   sharedDomainId: ids.shared,
   receivingAddress: null,
+  receivingEnabled: true,
   fromName: "Acme",
   replyFromName: "inbox" as const,
   expiresAt: AT,
@@ -186,6 +187,7 @@ describe("wire serializers", () => {
         "quarantined",
         "pending_approval",
         "reply_from_name",
+        "receiving",
       ].sort(),
     );
     expect(wire).toMatchObject({
@@ -195,6 +197,8 @@ describe("wire serializers", () => {
       last_received: AT.toISOString(),
       pending_approval: 1,
     });
+    expect(wire.receiving).toBe("enabled");
+    expect(inboxWire({ ...inboxRow, receivingEnabled: false }, counts).receiving).toBe("disabled");
     const custom = inboxWire({ ...inboxRow, domainId: ids.domain }, counts);
     expect(custom).toMatchObject({ domain_id: ids.domain, shared: false });
     expect(() => inboxWire({ ...inboxRow, sharedDomainId: null }, counts)).toThrow();
@@ -202,7 +206,14 @@ describe("wire serializers", () => {
 
   it("InboxListItem, Label and ThreadSummary", () => {
     expect(keys(inboxListItemWire(inboxRow, counts))).toEqual(
-      [...RESEND.inboxListItem, "kind", "shared", "expires_at", "reply_from_name"].sort(),
+      [
+        ...RESEND.inboxListItem,
+        "kind",
+        "shared",
+        "expires_at",
+        "reply_from_name",
+        "receiving",
+      ].sort(),
     );
     const label = labelWire({ id: ids.label, name: "Billing", color: "#AABBCC", createdAt: AT });
     expect(keys(label)).toEqual([...RESEND.label].sort());

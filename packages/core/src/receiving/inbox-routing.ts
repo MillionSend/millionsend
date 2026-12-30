@@ -18,6 +18,8 @@ export interface InboxTarget {
   domainId: string | null;
   sharedDomainId: string | null;
   emailAddress: string;
+  /** Off, its mail is refused, never passed on to the domain's catch-all. */
+  receivingEnabled: boolean;
 }
 
 const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1);
@@ -68,6 +70,7 @@ export async function findInboxesForRecipients(
       sharedDomainId: i.sharedDomainId,
       emailAddress: i.emailAddress,
       receivingAddress: i.receivingAddress,
+      receivingEnabled: i.receivingEnabled,
     })
     .from(i)
     .where(

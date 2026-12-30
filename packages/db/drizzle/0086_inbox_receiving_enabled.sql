@@ -1,0 +1,1 @@
+ALTER TABLE "inboxes" ADD COLUMN "receiving_enabled" boolean DEFAULT true NOT NULL;

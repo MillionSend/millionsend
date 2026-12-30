@@ -376,6 +376,29 @@ describe("ingest into inboxes", () => {
     expect(refused).toMatchObject({ ok: false, code: 554, enhanced: "5.1.1" });
   });
 
+  it("answers 550 5.2.1 when only switched-off inboxes remain, and loses no copy beside another recipient (stale RCPT)", async () => {
+    const off = await addInbox(acme, "off@in.acme.test", acmeDomain, {
+      safety: { accept_from: "anyone" },
+    });
+    await db
+      .update(schema.inboxes)
+      .set({ receivingEnabled: false })
+      .where(eq(schema.inboxes.id, off));
+    // in.acme.test has catch-all on: the refusal never falls to it.
+    const refused = await ingestReceivedEmail(deps(), {
+      raw: message({}),
+      envelope: envelope(["off@in.acme.test", "off+tag@in.acme.test"]),
+    });
+    expect(refused).toEqual({
+      ok: false,
+      code: 550,
+      enhanced: "5.2.1",
+      message: "This mailbox is not accepting mail",
+    });
+    const id = await ingestOne(message({}), ["off@in.acme.test", "sales@in.acme.test"]);
+    expect((await memberships(id)).map((m) => [m.inboxId, m.verdict])).toEqual([[off, "clean"]]);
+  });
+
   it("never makes a membership from a header: only envelope recipients route (S2)", async () => {
     const id = await ingestOne(
       message({ to: "bot@in.acme.test", headers: ["Cc: desk@strict.acme.test"] }),

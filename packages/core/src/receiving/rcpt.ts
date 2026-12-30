@@ -299,6 +299,14 @@ const NO_SUCH_RECIPIENT = {
   ttlSeconds: 0,
 } as const satisfies RcptResponse;
 
+export const MAILBOX_DISABLED = {
+  accept: false,
+  code: 550,
+  enhanced: "5.2.1",
+  message: "This mailbox is not accepting mail",
+  ttlSeconds: 0,
+} as const satisfies RcptResponse;
+
 const MAILBOX_FLOODED = {
   accept: false,
   code: 452,
@@ -381,10 +389,10 @@ export async function findRoleMailTeam(
  * The MX's question per RCPT TO: recipient → domain (lowercase, IDNA-encoded)
  * → a receiving-enabled domain, a subdomain one takes or a shared subdomain →
  * its team, the address's live inbox (exact, then without its +tag) or the domain's
- * catch-all, then the inbox's hourly flood limit and the team's receiving
- * allowance. The shared domain's role mail goes to the System team before
- * any of that. Only the envelope decides; nothing here reads a header. An
- * answer that depends on the address is never cached by the MX.
+ * catch-all, then whether that inbox receives, its hourly flood limit and the
+ * team's receiving allowance. The shared domain's role mail goes to the System
+ * team before any of that. Only the envelope decides; nothing here reads a
+ * header. An answer that depends on the address is never cached by the MX.
  */
 export async function decideRecipient(
   db: Db,
@@ -417,6 +425,7 @@ export async function decideRecipient(
       recipient.address,
     );
     if (!inbox && !domain.catchAll) return NO_SUCH_RECIPIENT;
+    if (inbox && !inbox.receivingEnabled) return MAILBOX_DISABLED;
     if (inbox && (await inboxFlooded(db, inbox.id, INBOX_FLOOD_PER_HOUR[inbox.kind], now))) {
       return MAILBOX_FLOODED;
     }

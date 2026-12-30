@@ -6,6 +6,7 @@ import {
   INBOX_FORWARD_TO_MAX,
   INBOX_KINDS,
   INBOX_OWNER_ADDRESSES_MAX,
+  INBOX_RECEIVING,
   type ListQuery,
   MOVE_FOLDERS,
   QUARANTINE_REASONS,
@@ -38,6 +39,12 @@ const replyFromNameSchema = z
   .enum(REPLY_FROM_NAMES)
   .describe(
     "MillionSend extension: the From display name of a team member's send from the dashboard. inbox: from_name; teammate_inbox: \"Their name (from_name)\"; teammate: their account name. An account name a From can't carry falls back to from_name, and on the shared domain from_name always applies. Sends with an API key, by an agent or as an automatic forward always use from_name.",
+  );
+
+const receivingSchema = z
+  .enum(INBOX_RECEIVING)
+  .describe(
+    "MillionSend extension: disabled refuses mail to the inbox during the SMTP session (550 5.2.1), so the sending server tells its sender, even where the domain has catch-all on. Its stored mail, threads and sending stay as they are.",
   );
 
 const safetyFields = {
@@ -152,6 +159,9 @@ export const createInboxRequestSchema = z
       .describe(
         "Receive without an MX record: mail forwarded to the inbox's receiving_address lands in it",
       ),
+    receiving: receivingSchema
+      .optional()
+      .describe("MillionSend extension: see the Inbox object; defaults to enabled"),
     kind: inboxKindSchema
       .optional()
       .describe(
@@ -187,6 +197,7 @@ export const updateInboxRequestSchema = z
       .describe(
         'MillionSend extension: a new lifetime counted from now, "1h" to "365d"; null never expires',
       ),
+    receiving: receivingSchema.optional(),
   })
   .openapi("UpdateInboxRequest");
 
@@ -202,6 +213,7 @@ export const inboxSchema = z
         "A shared address's is its team's shared subdomain: the GET /domains row with shared: true",
       ),
     receiving_address: z.string().nullable(),
+    receiving: receivingSchema,
     from_name: z.string().nullable(),
     reply_from_name: replyFromNameSchema,
     unread: z.number().int().describe("Threads with an unread message"),
@@ -220,6 +232,7 @@ const inboxListItemSchema = z.object({
   id: z.uuid(),
   name: z.string().nullable(),
   email_address: z.string(),
+  receiving: receivingSchema,
   from_name: z.string().nullable(),
   reply_from_name: replyFromNameSchema,
   unread: z.number().int(),

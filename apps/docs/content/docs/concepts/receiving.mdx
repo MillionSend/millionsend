@@ -49,6 +49,7 @@ sends a bounce of its own.
 | --- | --- | --- |
 | `550 5.1.1` | The domain doesn't receive here: unknown, or receiving is off. | Returns the message to its sender. |
 | `550 5.1.1` | The address has no inbox, or its inbox expired, and the domain's catch-all is off ("No such recipient here"). | Returns the message to its sender. |
+| `550 5.2.1` | The address's inbox has [receiving off](/concepts/inboxes#stop-receiving), whether or not the domain's catch-all is on. | Returns the message to its sender. |
 | `550 5.7.1` | The team that owns the domain is suspended. | Returns the message to its sender. |
 | `552 5.3.4` | The message is larger than 40 MB. | Returns the message to its sender. |
 | `452 4.2.2` | The team's receiving allowance is used up (see [pricing](#pricing)), or the inbox took more mail than it may in an hour (200 messages for an agent inbox, 2,000 for a people inbox). | Keeps the message and tries again later. |

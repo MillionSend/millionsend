@@ -185,6 +185,9 @@ export function InboxView() {
       />
 
       {inbox.expired ? <NoticeStrip tone="warn" text={t("expired")} /> : null}
+      {inbox.receiving === "disabled" && !inbox.expired ? (
+        <NoticeStrip tone="warn" text={t("receivingOff")} />
+      ) : null}
 
       <div className="ms-tabs bleed" role="tablist" style={{ marginBottom: 18 }}>
         {TABS.map((key) => (
@@ -218,7 +221,7 @@ export function InboxView() {
       )}
 
       <SendDialog open={sending} onClose={closeSend} inbox={inbox} />
-      <EditDialog inbox={inbox} open={editing} onClose={closeEdit} />
+      <EditDialog inbox={inbox} admin={admin} open={editing} onClose={closeEdit} />
     </>
   );
 }

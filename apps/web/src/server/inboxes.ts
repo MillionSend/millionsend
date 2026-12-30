@@ -26,6 +26,7 @@ import {
   type ReleaseResult,
   releaseScreen,
   type SendOutcome,
+  type SesUnsuppressEnqueue,
   SHARED_SUBDOMAIN_FIRST_RETRY_MS,
   type SharedSending,
   settleSharedSubdomain,
@@ -110,6 +111,7 @@ export function userActor(ctx: { session: { user: { id: string } } }): InboxActo
 interface Enqueues {
   enqueueEmailSend?: ((emailId: string, opts?: { startAfter?: Date }) => Promise<void>) | undefined;
   enqueueWebhookDeliveries?: WebhookEnqueue | undefined;
+  enqueueSesUnsuppress?: SesUnsuppressEnqueue | undefined;
 }
 
 export function inboxDeps(ctx: Enqueues): InboxDeps {
@@ -117,6 +119,7 @@ export function inboxDeps(ctx: Enqueues): InboxDeps {
     sharedInboxDomain: sharedInboxDomain() ?? null,
     receivingEnabled: receivingEnabled(),
     enqueueWebhookDeliveries: ctx.enqueueWebhookDeliveries,
+    unsuppressSes: ctx.enqueueSesUnsuppress,
     judgeSharedNames: createSharedNameReview(abuseJudgeConfig()),
   };
 }

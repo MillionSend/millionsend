@@ -80,6 +80,7 @@ A resposta é a caixa inteira, com `201`:
   "email_address": "orders@inbound.example.com",
   "domain_id": "af8ad875-319f-4df5-a359-4f2430f3e766",
   "receiving_address": null,
+  "receiving": "enabled",
   "from_name": null,
   "unread": 0,
   "drafts": 0,
@@ -97,8 +98,9 @@ A resposta é a caixa inteira, com `201`:
 `unread` conta as conversas com alguma mensagem não lida, `drafts` os
 rascunhos não enviados, `last_received` quando uma conversa teve atividade
 pela última vez, `quarantined` as mensagens retidas e ainda não liberadas,
-`pending_approval` os rascunhos esperando uma pessoa, e `reply_from_name` o
-nome dos e-mails que alguém da equipe envia pelo painel. Os seis últimos
+`pending_approval` os rascunhos esperando uma pessoa, `reply_from_name` o
+nome dos e-mails que alguém da equipe envia pelo painel, e `receiving` se a
+caixa [recebe e-mails](#parar-de-receber). O `receiving` e os seis últimos
 campos são do MillionSend.
 
 | Campo | Regras |
@@ -110,6 +112,7 @@ campos são do MillionSend.
 | `from_name` | O nome de exibição dos e-mails que a caixa envia, com até 78 caracteres: um nome simples, sem `@`, `:`, `<`, `>`, quebras de linha, links nem números de telefone. No domínio compartilhado, ele passa por uma [revisão](#domínio-compartilhado) antes. |
 | `reply_from_name` | O nome de exibição dos e-mails que alguém da equipe envia pelo painel: `inbox` (o `from_name`), `teammate_inbox` (o nome da conta da pessoa e, entre parênteses, o `from_name`, como `Ana (Suporte)`) ou `teammate` (só o nome da conta). Um nome de conta que não cabe num remetente volta para o `from_name`, e um par com mais de 78 caracteres fica só com o nome da conta. No domínio compartilhado vale sempre o `from_name`. E-mails enviados com chave de API, por um agente ou como encaminhamento automático levam sempre o `from_name`. Se ficar de fora, `teammate_inbox` numa caixa `human` e `inbox` numa `agent`. No painel, cada resposta pode escolher outro desses nomes só para ela. |
 | `kind` | `agent` (o padrão) ou `human`. |
+| `receiving` | `enabled` (o padrão) ou `disabled`, que recusa os e-mails da caixa (veja [Parar de receber](#parar-de-receber)). |
 | `expires_in` | Quando a caixa [expira](#validade), como `1h`, `24h` ou `7d`; se ficar de fora, nunca. |
 | `safety` | Qualquer uma das [configurações de segurança](#configurações-de-segurança); as outras ficam com os padrões do tipo. |
 | `forwarding` | `true` acrescenta um `receiving_address` no domínio compartilhado, para encaminhar para a caixa uma conta de e-mail que você mantém em outro lugar (veja [Encaminhar para uma caixa](#encaminhar-para-uma-caixa)). |
@@ -127,10 +130,10 @@ As outras chamadas:
 - `GET /inboxes` lista as caixas, das mais novas para as mais antigas;
   `?kind=agent` ou `?kind=human` filtra.
 - `GET /inboxes/{id}` lê uma, pelo id ou pelo endereço.
-- `PATCH /inboxes/{id}` muda `name`, `from_name`, `reply_from_name` ou
-  `expires_in` e devolve a caixa inteira. No domínio compartilhado, um
-  `from_name` novo passa pela revisão antes, com as mesmas respostas da
-  criação.
+- `PATCH /inboxes/{id}` muda `name`, `from_name`, `reply_from_name`,
+  `expires_in` ou `receiving` e devolve a caixa inteira. No domínio
+  compartilhado, um `from_name` novo passa pela revisão antes, com as mesmas
+  respostas da criação.
 - `DELETE /inboxes/{id}` exclui a caixa com as conversas, os rascunhos e as
   etiquetas dela. As mensagens enviadas só para o endereço da caixa vão
   junto; uma mensagem que também chegou a outra caixa, ou a um endereço do
@@ -343,6 +346,34 @@ e-mail entregue nela (spam não conta), qualquer coisa que a **Atividade**
 dela registre de uma pessoa, uma chave de API ou um app, como um envio ou a
 leitura de um código, e qualquer chamada pela API ou pelo MCP em
 `/inboxes/{id}/`.
+
+## Parar de receber
+
+Um `PATCH` com `"receiving": "disabled"`, ou **Receber e-mails** em **Editar
+caixa** no painel, faz a caixa recusar e-mails novos:
+
+```bash
+curl -X PATCH "https://api.millionsend.com/inboxes/{id}" \
+  -H "Authorization: Bearer ms_..." \
+  -H "Content-Type: application/json" \
+  -d '{ "receiving": "disabled" }'
+```
+
+A partir daí, o endereço dela, o mesmo endereço com uma `+tag` e o
+`receiving_address` respondem `550 5.2.1` durante a conversa SMTP, e o próprio
+servidor de quem enviou devolve a mensagem ao remetente. Num domínio com
+pega-tudo ligado o e-mail também é recusado, e nunca fica em Todos os
+recebidos.
+
+Nada mais muda na caixa: as conversas continuam, os e-mails que ela já aceitou
+ainda são analisados, entregues ou liberados da quarentena, e ela continua
+enviando. `"receiving": "enabled"` volta a aceitar e-mails na hora. O que a sua
+própria equipe enviou para a caixa enquanto estava desligada voltou como hard
+bounce, então ligar também tira o endereço dela da sua
+[lista de supressão](/pt-BR/concepts/suppressions), se foi um bounce que o pôs
+lá. Desligar ou ligar exige uma chave de acesso total, ou o papel de
+responsável ou de admin. A caixa ainda [expira](#validade) quando expiraria, e
+a partir daí o endereço dela é um endereço sem caixa.
 
 ## Conversas
 
@@ -762,9 +793,9 @@ do seu agente.
 
 Qualquer pessoa da equipe cria caixas, trabalha nas conversas, aprova
 rascunhos e libera a quarentena. Donos e admins também excluem caixas, mudam
-as regras de segurança, confiam no remetente de uma mensagem que liberam,
-criam chaves restritas a uma caixa, excluem e-mails recebidos e ligam ou
-desligam o pega-tudo.
+as regras de segurança, param ou retomam o recebimento de uma caixa, confiam no
+remetente de uma mensagem que liberam, criam chaves restritas a uma caixa,
+excluem e-mails recebidos e ligam ou desligam o pega-tudo.
 
 ## MCP
 

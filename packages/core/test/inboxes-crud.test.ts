@@ -20,6 +20,7 @@ import {
 import { SHARED_NAME_REVIEWS_PER_DAY } from "../src/inboxes/limits.js";
 import { defaultSafety } from "../src/inboxes/safety.js";
 import type { SharedNameText } from "../src/inboxes/shared-domain.js";
+import { findSuppressed, hashRecipient } from "../src/suppressions.js";
 import { utcDay } from "../src/utc-day.js";
 
 const SHARED = "agents.example.test";
@@ -648,6 +649,7 @@ describe("getInbox and listInboxes", () => {
       name: `l4@${t.receiving}`,
       email_address: `l4@${t.receiving}`,
       from_name: null,
+      receiving: "enabled",
       reply_from_name: "inbox",
       unread: 0,
       last_received: null,
@@ -694,13 +696,87 @@ describe("updateInbox and updateInboxSafety", () => {
       inboxId: agent.id,
       actor: person,
       patch: { reply_from_name: "teammate_inbox" },
-      mayShorten: false,
+      admin: false,
     });
     expect(result.ok && result.inbox.reply_from_name).toBe("teammate_inbox");
     const listed = await listInboxes(db, { teamId: t.teamId, query: {} });
     expect(listed !== "bad_cursor" && listed.data.find((i) => i.id === agent.id)).toMatchObject({
       reply_from_name: "teammate_inbox",
     });
+  });
+
+  it("receives by default, and only an owner, an admin or a full-access key stops it", async () => {
+    const t = await team("receiving-switch");
+    const hook = await createWebhookEndpoint(db, t.teamId, ["inbox.updated"]);
+    const inbox = await created(t.teamId, { email_address: `on@${t.receiving}` });
+    expect(inbox.receiving).toBe("enabled");
+    const off = await created(t.teamId, {
+      email_address: `off@${t.receiving}`,
+      receiving: "disabled",
+    });
+    expect(off.receiving).toBe("disabled");
+    const set = (receiving: "enabled" | "disabled", admin: boolean) =>
+      updateInbox(db, deps, {
+        teamId: t.teamId,
+        inboxId: inbox.id,
+        actor: person,
+        patch: { receiving },
+        admin,
+      });
+    const refused = await set("disabled", false);
+    expect(refused.ok ? null : refused.error).toMatchObject({ status: 403, name: "forbidden" });
+    const stopped = await set("disabled", true);
+    expect(stopped.ok && stopped.inbox).toEqual({ ...inbox, receiving: "disabled" });
+    const listed = await listInboxes(db, { teamId: t.teamId, query: {} });
+    expect(listed !== "bad_cursor" && listed.data.map((i) => i.receiving)).toEqual([
+      "disabled",
+      "disabled",
+    ]);
+    const [announced] = await deliveries(hook);
+    expect(announced?.payload).toMatchObject({ data: { inbox: { receiving: "disabled" } } });
+    // The state it is already in is no change, whoever repeats it.
+    expect((await set("disabled", false)).ok).toBe(true);
+    expect((await set("enabled", false)).ok).toBe(false);
+    const resumed = await set("enabled", true);
+    expect(resumed.ok && resumed.inbox.receiving).toBe("enabled");
+  });
+
+  it("back on, the team can write to it again: the bounce it left goes, and nothing else", async () => {
+    const t = await team("receiving-unblocks");
+    const other = await team("receiving-unblocks-other");
+    const hook = await createWebhookEndpoint(db, t.teamId, ["suppression.removed"]);
+    const back = await created(t.teamId, { email_address: `back@${t.receiving}` });
+    const block = (teamId: string, email: string, reason: "hard_bounce" | "manual") =>
+      db
+        .insert(schema.suppressions)
+        .values({ teamId, email, emailHash: hashRecipient(email), reason });
+    await block(t.teamId, back.email_address, "hard_bounce");
+    await block(t.teamId, `else@${t.receiving}`, "hard_bounce");
+    await block(other.teamId, back.email_address, "hard_bounce");
+    const cleared: unknown[] = [];
+    const set = (patch: Parameters<typeof updateInbox>[2]["patch"]) =>
+      updateInbox(
+        db,
+        { ...deps, unsuppressSes: async (requests) => void cleared.push(...requests) },
+        { teamId: t.teamId, inboxId: back.id, actor: api, patch, admin: true },
+      );
+    const blocked = async (teamId: string) => [
+      ...(await findSuppressed(db, teamId, [back.email_address, `else@${t.receiving}`])),
+    ];
+    await set({ receiving: "enabled" });
+    await set({ receiving: "disabled" });
+    await set({ name: "Renamed" });
+    expect(await blocked(t.teamId)).toHaveLength(2);
+    await set({ receiving: "enabled" });
+    expect(await blocked(t.teamId)).toEqual([`else@${t.receiving}`]);
+    expect(await blocked(other.teamId)).toEqual([back.email_address]);
+    expect(cleared).toEqual([{ teamId: t.teamId, email: back.email_address, sourceEmailId: null }]);
+    expect(await deliveries(hook)).toHaveLength(1);
+    // One a person made is theirs to remove.
+    await block(t.teamId, back.email_address, "manual");
+    await set({ receiving: "disabled" });
+    await set({ receiving: "enabled" });
+    expect(await blocked(t.teamId)).toContain(back.email_address);
   });
 
   it("renames, renews and announces; refuses expired inboxes", async () => {
@@ -712,7 +788,7 @@ describe("updateInbox and updateInboxSafety", () => {
       inboxId: inbox.id,
       actor: person,
       patch: { name: "Desk", from_name: "Acme Desk", expires_in: "7d" },
-      mayShorten: true,
+      admin: true,
     });
     expect(result.ok && result.inbox).toMatchObject({ name: "Desk", from_name: "Acme Desk" });
     expect(result.ok && result.inbox.expires_at).toBeTruthy();
@@ -721,7 +797,7 @@ describe("updateInbox and updateInboxSafety", () => {
       inboxId: inbox.id,
       actor: person,
       patch: { from_name: "", expires_in: null },
-      mayShorten: false,
+      admin: false,
     });
     expect(cleared.ok && cleared.inbox).toMatchObject({ from_name: null, expires_at: null });
     // Expiring sooner deletes the inbox sooner: owners and admins only, as delete is.
@@ -730,7 +806,7 @@ describe("updateInbox and updateInboxSafety", () => {
       inboxId: inbox.id,
       actor: person,
       patch: { expires_in: "1h" },
-      mayShorten: false,
+      admin: false,
     });
     expect(sooner.ok ? null : sooner.error).toMatchObject({ status: 403, name: "forbidden" });
     const [first] = await deliveries(hook);
@@ -746,7 +822,7 @@ describe("updateInbox and updateInboxSafety", () => {
       inboxId: inbox.id,
       actor: person,
       patch: { name: "x" },
-      mayShorten: true,
+      admin: true,
     });
     expect(gone.ok ? null : gone.error).toEqual({
       status: 404,
@@ -766,7 +842,7 @@ describe("updateInbox and updateInboxSafety", () => {
         inboxId: inbox.id,
         actor: api,
         patch: { name },
-        mayShorten: false,
+        admin: false,
       });
     expect((await rename(inbox.name)).ok).toBe(true);
     expect((await rename("Desk")).ok).toBe(true);
@@ -787,7 +863,7 @@ describe("updateInbox and updateInboxSafety", () => {
         inboxId,
         actor: person,
         patch,
-        mayShorten: false,
+        admin: false,
       });
     // Any date on a permanent inbox is sooner: owners and admins only.
     expect((await update({ expires_in: "7d" })).ok).toBe(false);

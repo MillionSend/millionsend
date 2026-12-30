@@ -1,7 +1,7 @@
 import type { Db } from "@millionsend/db";
 import { schema } from "@millionsend/db";
 import { createTeam, createTestDb } from "@millionsend/test-utils";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { INBOX_FLOOD_PER_HOUR } from "../src/inboxes/limits.js";
 import { defaultSafety } from "../src/inboxes/safety.js";
@@ -553,6 +553,62 @@ describe("decideRecipient with inboxes (S1, S29, S30)", () => {
     });
     // A shared subdomain is never a catch-all.
     expect(await decide("guess@team-a.shared.example")).toMatchObject({ code: 550, ttlSeconds: 0 });
+  });
+
+  it("refuses an inbox whose receiving is off with 5.2.1, uncached, before any catch-all", async () => {
+    const strict = await addDomain(team, "off.inbox.test", { receiving: true, catchAll: false });
+    const open = await addDomain(team, "off-open.inbox.test", { receiving: true, catchAll: true });
+    const [shared] = await db
+      .insert(schema.sharedInboxDomains)
+      .values({ teamId: await createTeam(db, "rcpt-off"), name: "team-off.shared.example" })
+      .returning({ id: schema.sharedInboxDomains.id, teamId: schema.sharedInboxDomains.teamId });
+    const ids = [
+      await addInbox(team, { emailAddress: "bot@off.inbox.test", domainId: strict }),
+      await addInbox(team, { emailAddress: "bot@off-open.inbox.test", domainId: open }),
+      await addInbox(shared?.teamId as string, {
+        emailAddress: "bot@team-off.shared.example",
+        sharedDomainId: shared?.id ?? null,
+        receivingAddress: "fwd-0a0b0c0d@team-off.shared.example",
+      }),
+    ];
+    await addInbox(team, { emailAddress: "bot+vip@off.inbox.test", domainId: strict });
+    await addInbox(team, { emailAddress: "desk@off.inbox.test", domainId: strict });
+    const set = (values: Partial<typeof schema.inboxes.$inferInsert>) =>
+      db.update(schema.inboxes).set(values).where(inArray(schema.inboxes.id, ids));
+    await set({ receivingEnabled: false });
+    const off = [
+      "bot@off.inbox.test",
+      "BOT+signup@Off.Inbox.Test",
+      "bot@off-open.inbox.test",
+      "bot+signup@off-open.inbox.test",
+      "bot@team-off.shared.example",
+      "fwd-0a0b0c0d@team-off.shared.example",
+    ];
+    for (const recipient of off) {
+      expect(await decide(recipient), recipient).toEqual({
+        accept: false,
+        code: 550,
+        enhanced: "5.2.1",
+        message: "This mailbox is not accepting mail",
+        ttlSeconds: 0,
+      });
+    }
+    // An inbox at the exact +tag, and every other address, answer for themselves.
+    for (const recipient of [
+      "bot+vip@off.inbox.test",
+      "desk@off.inbox.test",
+      "anyone@off-open.inbox.test",
+    ]) {
+      expect(await decide(recipient), recipient).toEqual({ accept: true, ttlSeconds: 0 });
+    }
+    // Expired, it is an address without an inbox.
+    await set({ expiresAt: new Date(NOW.getTime() - 1000) });
+    expect(await decide("bot@off.inbox.test")).toMatchObject({ code: 550, enhanced: "5.1.1" });
+    expect(await decide("bot@off-open.inbox.test")).toMatchObject({ accept: true });
+    await set({ expiresAt: null, receivingEnabled: true });
+    for (const recipient of off) {
+      expect(await decide(recipient), recipient).toEqual({ accept: true, ttlSeconds: 0 });
+    }
   });
 
   it("never routes an address to another team's inbox (S2)", async () => {
