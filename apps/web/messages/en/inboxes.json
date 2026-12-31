@@ -530,7 +530,6 @@
     "replyAll": "Reply all",
     "replyAllHint": "Also goes to {addresses}",
     "replyPlaceholder": "Write a reply…",
-    "attach": "Attach files",
     "removeFile": "Remove {name}",
     "filesTooLarge": "Files can't add up to more than {max}. Remove one to attach another.",
     "fileUnreadable": "A file couldn't be read. Remove it and attach it again.",

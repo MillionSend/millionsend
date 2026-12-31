@@ -138,7 +138,7 @@ const { ThreadsTab } = await vi.importActual<
 const { LabelColorField, LabelEditor } = await import("@/app/(dashboard)/inboxes/[id]/labels");
 const { InboxesView } = await import("@/app/(dashboard)/inboxes/inboxes-view");
 const {
-  AttachmentPicker,
+  AttachedFiles,
   approvalReasonWords,
   FromLine,
   QuarantinedBadge,
@@ -1799,9 +1799,9 @@ describe("the team's own domains in the create dialog", () => {
 
 describe("attaching files to a send", () => {
   const file = new File(["%PDF-1.4"], "invoice.pdf", { type: "application/pdf" });
-  const picker = (over: Record<string, unknown> = {}) =>
+  const list = (over: Record<string, unknown> = {}) =>
     renderToStaticMarkup(
-      createElement(AttachmentPicker, {
+      createElement(AttachedFiles, {
         attached: {
           files: [file],
           reading: false,
@@ -1815,10 +1815,9 @@ describe("attaching files to a send", () => {
       }),
     );
 
-  it("lists each file with its size and a named remove, behind one attach button", () => {
-    const html = picker();
-    expect(html).toContain("Attach files");
-    expect(html).toMatch(/<input[^>]*type="file"[^>]*multiple/);
+  it("lists each file with its size and a named remove, and nothing without one", () => {
+    expect(list({ files: [] })).toBe("");
+    const html = list();
     expect(html).toContain("invoice.pdf");
     expect(html).toContain("8 B");
     expect(html).toContain('aria-label="Remove invoice.pdf"');
@@ -1826,14 +1825,14 @@ describe("attaching files to a send", () => {
   });
 
   it("says the total cap in the composer when a pick would pass it", () => {
-    expect(picker({ files: [], tooLarge: true })).toContain(
+    expect(list({ files: [], tooLarge: true })).toContain(
       "Files can&#x27;t add up to more than 10 MB.",
     );
   });
 
   it("has the composer's file copy in both languages", async () => {
     const pt = (await import("../messages/pt-BR/inboxes.json")).default.compose;
-    for (const key of ["attach", "removeFile", "filesTooLarge", "fileUnreadable"] as const) {
+    for (const key of ["removeFile", "filesTooLarge", "fileUnreadable"] as const) {
       expect(en.inboxes.compose[key]).toBeTruthy();
       expect(pt[key]).toBeTruthy();
     }

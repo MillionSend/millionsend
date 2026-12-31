@@ -83,6 +83,10 @@ export interface MailyEditorCompact {
   autoFocus?: boolean;
   /** Read-only while a send or save is in flight, so no keystroke is lost to it. */
   disabled?: boolean;
+  /** Puts a paperclip in the toolbar and takes the files picked with it. */
+  onAttach?: (files: File[]) => void;
+  /** Under the text, in the same frame: the files that go with it. */
+  footer?: React.ReactNode;
 }
 
 export interface MailyEditorProps {
@@ -360,6 +364,7 @@ export function MailyEditor({
         editor={editor}
         fields={fields}
         compact={isCompact}
+        attach={compact?.onAttach && { onPick: compact.onAttach, disabled }}
         {...(isCompact ? { expand: { on: expanded, toggle: () => setExpanded((on) => !on) } } : {})}
       />
       <div className="ms-maily-surface">
@@ -372,6 +377,21 @@ export function MailyEditor({
           onCreate={onCreate}
           onUpdate={onUpdate}
         />
+        {compact?.footer ? (
+          // Its buttons take a file off and go with it: the text keeps focus on
+          // a click, and gets it after a key press, so ⌘↵ still sends.
+          // biome-ignore lint/a11y/noStaticElementInteractions: focus routing for the buttons inside, not a control
+          // biome-ignore lint/a11y/useKeyWithClickEvents: a key press on a button inside arrives here as its click
+          <div
+            className="ms-maily-footer"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              if (event.detail === 0) editor?.view.dom.focus();
+            }}
+          >
+            {compact.footer}
+          </div>
+        ) : null}
       </div>
     </div>
   );

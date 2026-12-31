@@ -49,7 +49,7 @@ import { useTeamRole } from "@/lib/use-team-role";
 import type { AppRouter } from "@/server/routers";
 import { AddressField } from "../../address-field";
 import {
-  AttachmentPicker,
+  AttachedFiles,
   FromLine,
   heldWhy,
   LINKS_REFETCH_MS,
@@ -845,7 +845,12 @@ function ComposeModal({
       title={mode === "forward" ? t("detail.forward") : t("detail.reply")}
     >
       <form
-        style={{ display: "grid", gap: 14, marginTop: 12 }}
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr)",
+          gap: 14,
+          marginTop: 12,
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           confirm();
@@ -892,6 +897,12 @@ function ComposeModal({
               ariaLabel: mode === "forward" ? t("compose.note") : t("compose.message"),
               onSubmit: submit,
               disabled: pending,
+              ...(mode === "reply"
+                ? {
+                    onAttach: attached.add,
+                    footer: <AttachedFiles attached={attached} disabled={pending} />,
+                  }
+                : {}),
             }}
             onChange={(change) => {
               if (mode) setTyped((all) => ({ ...all, [mode]: change.html ?? "" }));
@@ -899,7 +910,6 @@ function ComposeModal({
           />
         </div>
         <SignatureNote signature={inbox.data?.signature} />
-        {mode === "reply" ? <AttachmentPicker attached={attached} disabled={pending} /> : null}
         {error || unreadable ? (
           <div className="ms-field-error" style={{ margin: 0 }}>
             {unreadable ? t("compose.fileUnreadable") : error?.message}

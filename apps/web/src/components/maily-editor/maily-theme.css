@@ -103,6 +103,10 @@ body:has(.ms-modal-overlay):not(:has(.ms-modal-overlay .ms-maily))
   flex: 1 1 auto;
   min-width: 8px;
 }
+/* Wrapped onto a line of its own, it stays on the right. */
+.ms-maily-toolbar-spacer + .ms-maily-tool {
+  margin-left: auto;
+}
 
 /* ---- editing surface ---------------------------------------------------- */
 .ms-maily-surface {
@@ -138,7 +142,7 @@ body:has(.ms-modal-overlay):not(:has(.ms-modal-overlay .ms-maily))
    push a dialog's footer or a thread's buttons off the screen. Two classes, so
    the phone gutter below (for the block handle it has none of) never applies. */
 .ms-maily.ms-maily-compact .ProseMirror {
-  min-height: 120px;
+  min-height: calc(120px - var(--ms-maily-files, 0px));
   max-height: 45vh;
   overflow-y: auto;
   padding: 10px 12px;
@@ -147,6 +151,18 @@ body:has(.ms-modal-overlay):not(:has(.ms-modal-overlay .ms-maily))
    height meanwhile, as after a send, when a remount clears the editor. */
 .ms-maily-compact .ms-maily-surface {
   min-height: 120px;
+}
+/* Its files, inside the frame on the text's inset; with none, it takes no room. */
+.ms-maily-footer {
+  padding: 0 12px 10px;
+}
+.ms-maily-footer:empty {
+  display: none;
+}
+/* A first row of files (35px) takes its room from under a short text, so the
+   send buttons below stay where they were. */
+.ms-maily-compact:has(.ms-maily-footer:not(:empty)) {
+  --ms-maily-files: 35px;
 }
 /* Expanded for a long message: still short of the screen, or of the thread
    pane under --ms-fill-top, so the send buttons below stay in reach. */
@@ -157,7 +173,7 @@ body:has(.ms-modal-overlay):not(:has(.ms-modal-overlay .ms-maily))
   );
 }
 .ms-maily.ms-maily-compact.ms-maily-expanded .ProseMirror {
-  min-height: var(--ms-maily-expanded-h);
+  min-height: calc(var(--ms-maily-expanded-h) - var(--ms-maily-files, 0px));
   max-height: max(200px, min(70vh, calc(100dvh - var(--ms-fill-top, 0px) - 160px)));
 }
 .ms-maily-compact.ms-maily-expanded .ms-maily-surface {
@@ -569,6 +585,19 @@ body:has(.ms-modal-overlay):not(:has(.ms-modal-overlay .ms-maily))
    second row inside a phone screen instead of running off its edge; Maily
    positions the toolbar from its measured size. */
 @media (max-width: 639px) {
+  /* A message body's tools close up, to keep to one line on most phones. */
+  .ms-maily-compact .ms-maily-toolbar {
+    gap: 0;
+  }
+  .ms-maily-compact .ms-maily-tool {
+    min-width: 28px;
+  }
+  .ms-maily-compact .ms-maily-sep {
+    margin: 0 1px;
+  }
+  .ms-maily-compact .ms-maily-toolbar-spacer {
+    min-width: 0;
+  }
   .ms-maily-compact [data-tippy-root] [class~="mly:flex"][class~="mly:rounded-lg"] {
     flex-wrap: wrap;
     max-width: calc(100vw - 48px);

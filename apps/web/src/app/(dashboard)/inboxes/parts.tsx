@@ -636,8 +636,8 @@ export function useAttachedFiles() {
   return { files, reading, tooLarge, add, remove, clear, read };
 }
 
-/** The composer's attach button, a chip per file with its size and ✕, and the total-size refusal. */
-export function AttachmentPicker({
+/** The files picked for a send: a chip each with its size and ✕, and the total-size refusal. */
+export function AttachedFiles({
   attached,
   disabled = false,
 }: {
@@ -645,36 +645,15 @@ export function AttachmentPicker({
   disabled?: boolean;
 }) {
   const t = useTranslations("inboxes");
-  const input = useRef<HTMLInputElement>(null);
+  if (attached.files.length === 0 && !attached.tooLarge) return null;
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-      <button
-        type="button"
-        className="ms-btn ms-btn-sm ms-btn-ghost"
-        disabled={disabled}
-        onClick={() => input.current?.click()}
-      >
-        <PaperclipIcon size={12} strokeWidth={2} />
-        {t("compose.attach")}
-      </button>
-      <input
-        ref={input}
-        type="file"
-        multiple
-        hidden
-        tabIndex={-1}
-        onChange={(event) => {
-          attached.add([...(event.target.files ?? [])]);
-          // Lets the same file be picked again after its chip was removed.
-          event.target.value = "";
-        }}
-      />
       {attached.files.map((file) => (
         <span key={fileKey(file)} className="ms-chip">
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {file.name}
           </span>
-          <span style={{ color: "var(--ms-faint)" }}>{formatBytes(file.size)}</span>
+          <span style={{ color: "var(--ms-faint)", flex: "none" }}>{formatBytes(file.size)}</span>
           <button
             type="button"
             aria-label={t("compose.removeFile", { name: file.name })}

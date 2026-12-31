@@ -606,8 +606,11 @@ table.ms-table {
 }
 /* The last rows, and the end of an open thread, scroll clear of the bulk bar,
    which floats over them: three lines of it on a phone. */
+.ms-thread-split:has(.picking) {
+  --ms-thread-end: 168px;
+}
 .ms-thread-split:has(.picking) > :is(div, section) {
-  padding-bottom: 168px;
+  padding-bottom: var(--ms-thread-end);
 }
 /* The open thread's row: a full step above the ground and a bone edge, so it
    reads at a glance beside the pane. */
@@ -724,6 +727,8 @@ table.ms-table {
   container-type: inline-size;
 }
 .ms-thread-split {
+  /* What the list and the open thread keep under their last line. */
+  --ms-thread-end: var(--ms-fill-gap, 32px);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
@@ -739,8 +744,8 @@ table.ms-table {
    in view with it). The split runs to the viewport's bottom edge
    (useFillViewport), its negative margin taking back main's bottom padding.
    The 2px side and top padding, given back by the margin, keeps a row's focus
-   ring inside the scroller's clip; none at the bottom, which would overflow
-   the page by 2px. */
+   ring inside the scroller's clip. main's bottom padding goes inside each
+   scroller instead, so what ends there stops short of the viewport's edge. */
 @container (min-width: 760px) {
   .ms-thread-split {
     align-items: stretch;
@@ -754,7 +759,7 @@ table.ms-table {
   .ms-thread-split > section {
     min-height: 0;
     margin: -2px -2px 0;
-    padding: 2px 2px 0;
+    padding: 2px 2px var(--ms-thread-end);
     overflow-y: auto;
     overscroll-behavior: contain;
   }

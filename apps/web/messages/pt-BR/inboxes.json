@@ -530,7 +530,6 @@
     "replyAll": "Responder a todos",
     "replyAllHint": "Também vai para {addresses}",
     "replyPlaceholder": "Escreva uma resposta…",
-    "attach": "Anexar arquivos",
     "removeFile": "Remover {name}",
     "filesTooLarge": "Os arquivos não podem passar de {max} no total. Remova um para anexar outro.",
     "fileUnreadable": "Não foi possível ler um arquivo. Remova e anexe de novo.",

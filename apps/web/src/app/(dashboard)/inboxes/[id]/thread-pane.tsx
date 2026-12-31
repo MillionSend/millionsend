@@ -33,8 +33,8 @@ import { useEscape } from "@/lib/use-escape";
 import { useRefreshInboxUnread } from "@/lib/use-inbox-unread";
 import { StateCard } from "../../emails/list-parts";
 import {
+  AttachedFiles,
   AttachmentList,
-  AttachmentPicker,
   approvalReasonWords,
   confirmDiscard,
   FOLDER_ICONS,
@@ -773,6 +773,7 @@ export function DraftCard({
   const body = draft.data?.text ?? "";
   const editingText = editing === null ? "" : htmlToText(editing);
   const stored = draft.data?.attachments ?? [];
+  const keepsFiles = stored.length > 0 && !dropFiles;
   const saveDraft = (html: string) => {
     setUnreadable(false);
     attached.read().then(
@@ -824,39 +825,37 @@ export function DraftCard({
               },
               autoFocus: true,
               disabled: busy,
+              ...(keepsFiles ? {} : { onAttach: attached.add }),
+              footer: keepsFiles ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                  <AttachmentList attachments={stored} />
+                  <button
+                    type="button"
+                    className="ms-btn ms-btn-sm ms-btn-ghost"
+                    disabled={busy}
+                    onClick={() => setDropFiles(true)}
+                  >
+                    {t("draft.removeFiles")}
+                  </button>
+                </div>
+              ) : (
+                <AttachedFiles attached={attached} disabled={busy} />
+              ),
             }}
             onChange={(change) => setEditing(change.html ?? "")}
           />
-        </div>
-      ) : (
-        <p style={{ margin: "10px 0 0", fontSize: 13.5, whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
-          {draft.isPending ? <Skeleton width="70%" /> : body}
-        </p>
-      )}
-      {editing === null || (stored.length > 0 && !dropFiles) ? (
-        <AttachmentList attachments={stored} />
-      ) : null}
-      {editing !== null ? (
-        <div style={{ marginTop: 8 }}>
-          {stored.length > 0 && !dropFiles ? (
-            <button
-              type="button"
-              className="ms-btn ms-btn-sm ms-btn-ghost"
-              disabled={busy}
-              onClick={() => setDropFiles(true)}
-            >
-              {t("draft.removeFiles")}
-            </button>
-          ) : (
-            <AttachmentPicker attached={attached} disabled={busy} />
-          )}
           {unreadable ? (
             <div className="ms-field-error" style={{ margin: "6px 0 0" }}>
               {t("compose.fileUnreadable")}
             </div>
           ) : null}
         </div>
-      ) : null}
+      ) : (
+        <p style={{ margin: "10px 0 0", fontSize: 13.5, whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
+          {draft.isPending ? <Skeleton width="70%" /> : body}
+        </p>
+      )}
+      {editing === null ? <AttachmentList attachments={stored} /> : null}
       <span style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
         <button
           type="button"

@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { useRef } from "react";
+import { PaperclipIcon } from "@/components/icons/mail-icons";
 import { can, chain, type TiptapEditor } from "./commands";
 import {
   AlignCenterIcon,
@@ -24,12 +26,13 @@ export type { TiptapEditor } from "./commands";
 
 function ToolButton({
   onClick,
-  active = false,
+  active,
   disabled = false,
   title,
   children,
 }: {
   onClick: () => void;
+  /** Only for a tool that toggles: whether it is on. */
   active?: boolean;
   disabled?: boolean;
   title: string;
@@ -53,6 +56,41 @@ function ToolButton({
   );
 }
 
+/** Opens the browser's own file picker. */
+function AttachButton({
+  onPick,
+  disabled,
+}: {
+  onPick: (files: File[]) => void;
+  disabled: boolean;
+}) {
+  const t = useTranslations("block-editor");
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <ToolButton
+        title={t("toolbar.attach")}
+        disabled={disabled}
+        onClick={() => input.current?.click()}
+      >
+        <PaperclipIcon strokeWidth={2.4} />
+      </ToolButton>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        tabIndex={-1}
+        onChange={(event) => {
+          onPick([...(event.target.files ?? [])]);
+          // Lets the same file be picked again after it was removed.
+          event.target.value = "";
+        }}
+      />
+    </>
+  );
+}
+
 function Sep() {
   return <span className="ms-maily-sep" aria-hidden="true" />;
 }
@@ -61,12 +99,14 @@ export function EditorToolbar({
   editor,
   fields,
   compact = false,
+  attach,
   expand,
 }: {
   editor: TiptapEditor | null;
   fields: PickerField[];
   /** A message body's toolbar: no variables, and no headings or alignment until expanded. */
   compact?: boolean;
+  attach?: { onPick: (files: File[]) => void; disabled: boolean } | undefined;
   expand?: { on: boolean; toggle: () => void };
 }) {
   const t = useTranslations("block-editor");
@@ -202,6 +242,12 @@ export function EditorToolbar({
       >
         <ClearFormatIcon />
       </ToolButton>
+      {attach ? (
+        <>
+          <Sep />
+          <AttachButton {...attach} />
+        </>
+      ) : null}
 
       {compact ? null : (
         <>

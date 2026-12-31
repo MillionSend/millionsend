@@ -18,7 +18,7 @@ import { useTRPC } from "@/lib/trpc";
 import { useLocalDraft } from "@/lib/use-local-draft";
 import { AddressField, CopyFields, CopyLink } from "../address-field";
 import {
-  AttachmentPicker,
+  AttachedFiles,
   FromLine,
   type InboxDetail,
   nameReviewError,
@@ -197,7 +197,12 @@ export function SendDialog({
   return (
     <Modal open={open} onClose={close} onConfirm={confirm} title={t("sendEmail")}>
       <form
-        style={{ display: "grid", gap: 14, marginTop: 12 }}
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr)",
+          gap: 14,
+          marginTop: 12,
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           confirm();
@@ -208,7 +213,7 @@ export function SendDialog({
             inbox={inbox}
             pick={pick}
             onPick={setPick}
-            disabled={send.isPending}
+            disabled={pending}
             after={
               naming ? null : (
                 <>
@@ -278,10 +283,8 @@ export function SendDialog({
           inboxId={inboxId}
           value={to}
           onChange={(value) => edit({ to: value })}
-          disabled={send.isPending}
-          action={
-            copies ? null : <CopyLink onClick={() => setCopies(true)} disabled={send.isPending} />
-          }
+          disabled={pending}
+          action={copies ? null : <CopyLink onClick={() => setCopies(true)} disabled={pending} />}
         />
         {copies ? (
           <CopyFields
@@ -291,7 +294,7 @@ export function SendDialog({
             bcc={bcc}
             onCc={(value) => edit({ cc: value })}
             onBcc={(value) => edit({ bcc: value })}
-            disabled={send.isPending}
+            disabled={pending}
           />
         ) : null}
         <div className="ms-field">
@@ -302,7 +305,7 @@ export function SendDialog({
             style={{ width: "100%" }}
             value={subject}
             maxLength={2000}
-            disabled={send.isPending}
+            disabled={pending}
             onChange={(event) => edit({ subject: event.target.value })}
           />
         </div>
@@ -317,7 +320,9 @@ export function SendDialog({
               ariaLabel: t("compose.message"),
               onSubmit: submit,
               autoFocus: seed > 0,
-              disabled: send.isPending,
+              disabled: pending,
+              onAttach: attached.add,
+              footer: <AttachedFiles attached={attached} disabled={pending} />,
             }}
             onChange={(change) => edit({ html: change.html ?? "" })}
           />
@@ -341,7 +346,6 @@ export function SendDialog({
           ) : null}
         </div>
         <SignatureNote signature={inbox.signature} />
-        <AttachmentPicker attached={attached} disabled={pending} />
         <div
           style={{
             border: "1px solid var(--ms-line)",

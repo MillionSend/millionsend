@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, createElement, useSyncExternalStore } from "react";
+import { act, createElement, Fragment, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxDetail } from "@/app/(dashboard)/inboxes/parts";
@@ -71,21 +71,34 @@ vi.mock("@/lib/trpc", () => {
   const root = at("");
   return { useTRPC: () => root };
 });
-// The editor's html as a plain field: what it is seeded with and what it reports.
+// The editor's html as a plain field: what it is seeded with, what it reports,
+// and the files its paperclip picks (message-editor.test.ts mounts the real one).
+const picked = vi.hoisted(() => ({ files: [] as File[] }));
 vi.mock("@/components/maily-editor/lazy", () => ({
   MessageEditor: (p: {
     value: { html: string };
     onChange: (change: { document: null; html: string }) => void;
     compact: MailyEditorCompact;
   }) =>
-    createElement("input", {
-      "aria-label": p.compact.ariaLabel,
-      contentEditable: true,
-      defaultValue: p.value.html,
-      autoFocus: p.compact.autoFocus,
-      onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
-        p.onChange({ document: null, html: event.target.value }),
-    }),
+    createElement(
+      Fragment,
+      null,
+      createElement("input", {
+        "aria-label": p.compact.ariaLabel,
+        contentEditable: true,
+        defaultValue: p.value.html,
+        autoFocus: p.compact.autoFocus,
+        onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+          p.onChange({ document: null, html: event.target.value }),
+      }),
+      p.compact.onAttach &&
+        createElement(
+          "button",
+          { type: "button", onClick: () => p.compact.onAttach?.(picked.files) },
+          "Attach files",
+        ),
+      p.compact.footer,
+    ),
 }));
 
 const { ReviewTab } = await import("@/app/(dashboard)/inboxes/[id]/review-tab");
@@ -362,6 +375,25 @@ describe("answering from a received email's page", () => {
     ]);
     await open(forward);
     expect(field(t.compose.note).value).toBe("For you to answer");
+  });
+
+  it("sends a reply's files, and offers none on a forward, which carries its own", async () => {
+    await mount({});
+    await open(forward);
+    expect(button("Attach files")).toBeUndefined();
+    await press("Escape");
+    await open(reply);
+    await type(field(t.compose.message), "The invoice is attached.");
+    picked.files = [new File(["%PDF"], "invoice.pdf", { type: "application/pdf" })];
+    await click(button("Attach files"));
+    expect(dialogs()[0]?.textContent).toContain("invoice.pdf");
+    await submit(reply);
+    await vi.waitFor(() => expect(rq.calls.at(-1)?.[0]).toBe(SEND.reply));
+    expect(rq.calls.at(-1)?.[1]).toMatchObject({
+      attachments: [
+        { filename: "invoice.pdf", content: btoa("%PDF"), contentType: "application/pdf" },
+      ],
+    });
   });
 
   it("quotes only mail that was let in and not flagged", async () => {
