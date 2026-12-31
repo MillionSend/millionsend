@@ -11,10 +11,10 @@ export const LEAD_GLYPH = { size: 14, strokeWidth: 2 } as const;
 /**
  * A list row's first cell, on one line: an optional status tile, the row's
  * value (an address or a title) ending in an ellipsis where the column runs
- * out and whole in a tooltip, "+N" for the addresses behind the first, and
- * an optional muted tail that gives way before the value does, then an
- * optional action that never does. Phones keep the whole line and scroll the
- * list sideways.
+ * out and whole in a tooltip, "+N" for the addresses behind the first, an
+ * optional state that is never cut, and an optional muted tail that gives way
+ * before the value does, then an optional action that never does. Phones keep
+ * the whole line and scroll the list sideways.
  */
 export function LeadCell({
   tile,
@@ -24,6 +24,7 @@ export function LeadCell({
   onOpen,
   mono = false,
   more = [],
+  state,
   tail,
   action,
 }: {
@@ -39,6 +40,8 @@ export function LeadCell({
   mono?: boolean;
   /** The addresses behind the first: counted as "+N" and listed in its tooltip. */
   more?: readonly string[];
+  /** What must be read at any width, such as an address that is off: kept whole, before the tail. */
+  state?: string | undefined;
   /** A string tail shows whole in a tooltip once cut. */
   tail?: React.ReactNode;
   /** A link after the tail, kept whole. */
@@ -79,6 +82,7 @@ export function LeadCell({
             <span className="ms-lead-more">+{more.length}</span>
           </Tooltip>
         ) : null}
+        {state ? <span className="ms-lead-state">{state}</span> : null}
         {tail ? (
           <span className="ms-lead-tail">
             {typeof tail === "string" ? <Truncated text={tail} /> : tail}

@@ -301,8 +301,8 @@ export function InboxesView() {
                     : []),
                 ];
                 const detail = [
-                  ...(inbox.name ? [inbox.name] : []),
-                  ...(inbox.receiving === "disabled" ? [t("notReceiving")] : []),
+                  // An inbox nobody named has its address for a name.
+                  ...(inbox.name && inbox.name !== inbox.email_address ? [inbox.name] : []),
                   ...(inbox.expires_at
                     ? [
                         t("expiresIn", {
@@ -332,6 +332,7 @@ export function InboxesView() {
                       value={inbox.email_address}
                       href={href}
                       mono
+                      state={inbox.receiving === "disabled" ? t("notReceiving") : undefined}
                       tail={detail.join(" · ")}
                     />
                     <td>{kindWord(t, inbox.kind)}</td>
