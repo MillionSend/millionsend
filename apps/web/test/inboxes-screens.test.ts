@@ -791,6 +791,8 @@ describe("inbox screens", () => {
     expect(html.match(/ms-lead-state/g)).toHaveLength(2);
     const css = readFileSync(new URL("../src/styles/components.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.ms-lead-state \{\s*flex: none;/);
+    // Nor does it take the address's room in a narrow window.
+    expect(css).toMatch(/td\.ms-cell-fill:has\(\.ms-lead-state\) \{\s*min-width: 260px;/);
     // The catch-all's turn-off link follows its tail, kept whole as the tail
     // gives way; the where is in its tooltip.
     expect(html).toContain(tail("Addresses with no inbox"));
