@@ -747,8 +747,16 @@ describe("inbox screens", () => {
               name: "Support",
               forward_to: ["ops@example.com"],
             }),
+            // Nobody named these two, so their name is their address.
+            inbox("human", "frontdesk@acme.example", { name: "frontdesk@acme.example" }),
+            inbox("human", "closed@acme.example", {
+              name: "closed@acme.example",
+              receiving: "disabled",
+              forward_to: ["ops@example.com"],
+            }),
+            inbox("human", "sales@acme.example", { name: "Sales", receiving: "disabled" }),
           ],
-          counts: { agent: 1, human: 1 },
+          counts: { agent: 1, human: 4 },
           overview: {
             allReceived: { received30d: 12, lastReceived: null },
             catchAll: [
@@ -773,6 +781,18 @@ describe("inbox screens", () => {
     expect(html).toContain(tail("Every email your domains received"));
     expect(html).toContain(tail("Orders agent"));
     expect(html).toContain(tail("Support · forwards to ops@example.com"));
+    // A name that is only the address isn't said again.
+    expect(html).toMatch(/>frontdesk@acme\.example<\/span><\/a><\/span><\/td>/);
+    // Not receiving comes right after the address, in a part of its own that is never cut.
+    const off = (address: string, rest: string) =>
+      `>${address}</span></a><span class="ms-lead-state">not receiving</span><span ${tail(rest)}`;
+    expect(html).toContain(off("closed@acme.example", "forwards to ops@example.com"));
+    expect(html).toContain(off("sales@acme.example", "Sales"));
+    expect(html.match(/ms-lead-state/g)).toHaveLength(2);
+    const css = readFileSync(new URL("../src/styles/components.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.ms-lead-state \{\s*flex: none;/);
+    // Nor does it take the address's room in a narrow window.
+    expect(css).toMatch(/td\.ms-cell-fill:has\(\.ms-lead-state\) \{\s*min-width: 260px;/);
     // The catch-all's turn-off link follows its tail, kept whole as the tail
     // gives way; the where is in its tooltip.
     expect(html).toContain(tail("Addresses with no inbox"));

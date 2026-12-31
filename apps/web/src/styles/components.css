@@ -2291,6 +2291,7 @@ summary:focus-visible,
 .ms-lead-more {
   color: var(--ms-muted);
 }
+.ms-lead-state,
 .ms-lead-tail,
 .ms-lead-action {
   font-family: var(--ms-font-sans);
@@ -2298,11 +2299,27 @@ summary:focus-visible,
   color: var(--ms-muted);
   white-space: nowrap;
 }
+.ms-lead-state {
+  flex: none;
+}
 .ms-lead-tail {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A tail after a state reads on from it. */
+.ms-lead-state + .ms-lead-tail {
+  margin-left: -6px;
+}
+.ms-lead-state + .ms-lead-tail .ms-truncate::before {
+  content: "· ";
+}
+/* The state is never cut, so its column keeps room for the address beside it,
+   but no more than lets the inbox list fit a 1024px window unscrolled in
+   Portuguese, whose words are the longest. */
+.ms-table td.ms-cell-fill:has(.ms-lead-state) {
+  min-width: 260px;
 }
 /* An action after the tail (the catch-all row's "turn off") stays whole and
    right after the tail's words, which grow no wider than they are. */
